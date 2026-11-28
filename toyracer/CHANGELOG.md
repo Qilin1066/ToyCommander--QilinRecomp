@@ -6,6 +6,11 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-28
+
+### Fixed
+- **The launcher's build cache works when your data folder's path is very long**: past Windows' 260-character limit it used to fail without a word, so every build compiled everything again; a file it can't cache is now noted in build.log (launcher 4).
+
 ## [0.9.0] - 2026-11-28
 
 ### Added
