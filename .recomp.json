@@ -44,5 +44,5 @@
   "tags": [
     "in-progress"
   ],
-  "notes": "Plays from the movies through the menus into its missions, with sound, saves, the settings menu, four pads and the Jump Pack; it has not been played to the end yet. The Mac download can also build it for an iPad (Play on iPad), untested on a real iPad, and the Linux ARM64 download is for the Raspberry Pi."
+  "notes": "The game runs and is playable, and has been play-tested by the maintainer. Bugs are still common, so feedback and bug reports are greatly appreciated. The Mac download can also build it for an iPad (Play on iPad), and the Linux ARM64 download is for the Raspberry Pi."
 }
