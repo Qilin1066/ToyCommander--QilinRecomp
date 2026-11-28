@@ -6,6 +6,9 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Fixed
+- **Messages about the data folder and texture packs work when your Windows user name has characters outside the system's code page** (Japanese or Cyrillic on an English Windows): the paths in the messages are written in UTF-8 instead of with question marks for those characters (an MSVC build stopped on them instead), and a texture pack file is matched by its name the same way. A test now saves and reads a memory card and a settings file in a data folder with a Japanese name.
+
 ## [0.16.1] - 2026-11-28
 
 ### Fixed
