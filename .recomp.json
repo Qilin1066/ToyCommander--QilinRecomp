@@ -1,0 +1,48 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Toy Commander",
+  "wikidata": "Q2722848",
+  "system": "Dreamcast",
+  "type": "recomp",
+  "original": {
+    "region": "USA",
+    "revision": "1.022",
+    "serial": "MK-57020",
+    "sha1": "551856fac168df49145caf7d5e230955ddbc5218"
+  },
+  "project": "ToyCommander--QilinRecomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS",
+    "iOS"
+  ],
+  "maintainers": [
+    {
+      "name": "Qilin1066",
+      "link": "https://github.com/Qilin1066"
+    }
+  ],
+  "links": [
+    {
+      "label": "Downloads",
+      "url": "https://github.com/Qilin1066/ToyCommander--QilinRecomp/releases"
+    }
+  ],
+  "launchers": [
+    {
+      "path": "ToyCommander--QilinRecomp/kit/game.txt",
+      "in": "release",
+      "format": "qilin-game.txt"
+    }
+  ],
+  "help": [
+    "Raspberry Pi testing",
+    "iPad testing"
+  ],
+  "tags": [
+    "in-progress"
+  ],
+  "notes": "Plays from the movies through the menus into its missions, with sound, saves, the settings menu, four pads and the Jump Pack; it has not been played to the end yet. The Mac download can also build it for an iPad (Play on iPad), untested on a real iPad, and the Linux ARM64 download is for the Raspberry Pi."
+}
