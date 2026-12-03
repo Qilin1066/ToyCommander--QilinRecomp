@@ -8,6 +8,7 @@
 #include <fstream>
 #include <string>
 #include <stdexcept>
+#include <vector>
 
 #include "qilin/host/pad.hpp"
 #include "settings.hpp"
@@ -144,6 +145,27 @@ int main() {
     check(error_of("[controls]\r\na = pad:A\r\n").empty(), "Windows line endings");
     check(error_of("\xEF\xBB\xBF[controls]\na = pad:A\n").empty(), "UTF-8 BOM from Windows editors");
     {
+        // Quoted values (from Mario Kart: Double Dash!!'s): a name with a # in it.
+        tc::Settings s;
+        std::string e;
+        check(tc::parse_settings("[display]\nmonitor = LG (HDMI #2)\n", s, e) && s.monitor == "LG (HDMI",
+              "without quotes a # starts a comment, in a value too");
+        check(tc::parse_settings("[display]\nmonitor = \"  LG \"\"27\"\" #1 \"   # the second one\ngpu = \"Card #2\"\n", s, e) &&
+                  s.monitor == "  LG \"27\" #1 " && s.gpu == "Card #2",
+              "in double quotes a value keeps its #, its spaces, and a quote written twice");
+        check(tc::parse_settings("[display]\ngpu = \"\"\nvsync = \"false\" # quoted anything\n[controls]\na = \"key:#, pad:B\"\n", s, e) && s.gpu.empty() &&
+                  !s.vsync && s.controls[tc::kCtlA] == std::vector<Binding>{{Binding::kKey, 0, "#"}, {Binding::kPad, host::kPadB, {}}},
+              "any value may be quoted: an empty one, a switch, a list with the # key");
+        check(error_of("[display]\nmonitor = \"LG #2\n").rfind("line 2: a value that opens with a quote needs its closing quote", 0) == 0,
+              "a quote left open is an error, not a guess");
+        check(error_of("[display]\nmonitor = \"LG\" 2\n").find("unexpected text after the closing quote") != std::string::npos,
+              "text after a closing quote");
+        tc::Settings named = d, back;
+        named.monitor = "LG \"27\" #1", named.gpu = "Card #2\t";
+        check(tc::parse_settings(tc::settings_text(named), back, e) && back.monitor == named.monitor && back.gpu == named.gpu,
+              "names with a #, a quote or a tab at the end read back as written");
+    }
+    {
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::filesystem::path(u8"dreamcast_settings_保_é");
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
@@ -156,6 +178,34 @@ int main() {
             changed.volume = i;
             check(tc::save_settings(dir, changed) && tc::load_settings(dir).volume == i, "repeated settings replacement");
         }
+        // A folder nothing can be written in (here: "inside" a file): the defaults, and the game goes on.
+        { std::ofstream(dir / "not-a-folder") << "x"; }
+        const tc::Settings unwritable = tc::load_settings(dir / "not-a-folder");
+        check(same(unwritable, d), "a folder that can't be written: the defaults, without stopping");
+        check(!tc::save_settings(dir / "not-a-folder", changed), "and saving there says it failed");
+        // A file with mistakes: the game starts, the good lines kept, the bad ones at their defaults.
+        const std::string broken = "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\nmsaa = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
+                                   "a = key:Q, pad:Nope\nb = key:W\n[console]\nlanguage = 9\n";
+        { std::ofstream(dir / (QILIN_APP ".ini"), std::ios::binary) << broken; }
+        std::vector<std::string> problems;
+        const tc::Settings kept = tc::load_settings(dir, &problems);
+        check(kept.look == host::Look::crt && kept.vsync == d.vsync && kept.anisotropy == d.anisotropy && kept.msaa == d.msaa && kept.volume == 40 &&
+                  kept.controls[tc::kCtlA] == d.controls[tc::kCtlA] && kept.controls[tc::kCtlB] == std::vector<Binding>{{Binding::kKey, 0, "W"}} &&
+                  kept.language == d.language,
+              "a file with mistakes keeps every line that reads; the others (and a whole unknown section) are the defaults");
+        check(!problems.empty() && problems[0].find("6 lines") != std::string::npos, "and the problems are told: six of them, each once");
+        check(std::filesystem::exists(dir / (QILIN_APP ".ini.bad")) && [&] {
+                  std::ifstream in(dir / (QILIN_APP ".ini.bad"), std::ios::binary);
+                  return std::string(std::istreambuf_iterator<char>(in), {}) == broken;
+              }(),
+              "the file as it was is kept as <game>.ini.bad");
+        std::string e;
+        tc::Settings reread;
+        check([&] {
+                  std::ifstream in(dir / (QILIN_APP ".ini"), std::ios::binary);
+                  return tc::parse_settings(std::string(std::istreambuf_iterator<char>(in), {}), reread, e) && same(reread, kept);
+              }(),
+              "and the settings file is written back clean");
         const auto file = tc::settings_file(dir);
         std::filesystem::remove(file);
         std::filesystem::create_directory(file);

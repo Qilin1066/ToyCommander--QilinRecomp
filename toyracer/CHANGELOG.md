@@ -8,12 +8,16 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ### Changed
 - **Hardware registers are found faster**: an access outside RAM (the PowerVR2's, the sound chip's, the timers') looks its device up in a table of 64 KB pages instead of searching the list of devices (from Metropolis Street Racer; not timed here).
+- **A mistake in the settings file no longer stops the game**: the lines that read are kept, the others go back to their defaults, the file as it was is kept beside it as `.ini.bad`, and the log says which lines. A setting left over from another version is enough to need this (from Mario Kart: Double Dash!!'s 0.1.6).
+- **A data folder that can't be written no longer stops the first start**: the game plays with the default settings and the log says they won't be kept.
 
 ### Fixed
 - **Sound no longer stops after about five days of play, and the game's clock can't jump when the settings menu opens or closes**: the clock's pause and resume are now read as one consistent state by the sound thread, and the conversion from time to sound samples no longer overflows (from Metropolis Street Racer's 0.9.3, with its test).
 - **A damaged copy in the saves' history can no longer replace a working save**: a backup that isn't a complete 128 KB image is refused, whether the restore is asked from the menu or by a hand-written `restore-save.txt` (from Metropolis Street Racer's 0.9.2).
 - **A memory card's buzzer command is answered** instead of stopping the game, and any other command the card doesn't know is named in the log before the stop (from Metropolis Street Racer; neither game is known to send one).
 - **A screenshot that can't be written stops the run with a message** (`QILIN_SHOT`, a development switch): the picture is written in one piece and the write is checked, where a full drive used to leave cut-off files without a word (from Metropolis Street Racer).
+- **A display or graphics device with a `#` in its name is remembered**: the settings file writes such a name in double quotes, where it used to be cut at the `#` as a comment and lost at the next start.
+- **A refused value in the settings file leaves nothing of itself behind** (`anisotropy = 3` no longer stores 3, a control with one bad input keeps its old list).
 
 ## [0.9.2] - 2026-11-29
 
