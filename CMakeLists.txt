@@ -318,7 +318,7 @@ if(QILIN_HOST)
     # messages, the window's title, the data folder and the settings file.
     # (The tests use Toy Commander's.)
     function(qilin_game_host game title version)
-        add_library(qilin_host_${game} STATIC host/src/vulkan.cpp host/src/display.cpp host/src/audio.cpp host/src/paths.cpp host/src/image.cpp)
+        add_library(qilin_host_${game} STATIC host/src/vulkan.cpp host/src/display.cpp host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp)
         target_include_directories(qilin_host_${game} PUBLIC host/include)
         target_compile_definitions(qilin_host_${game} PUBLIC QILIN_APP="${game}" QILIN_APP_TITLE="${title}")
         target_link_libraries(qilin_host_${game} PUBLIC qilin_volk PRIVATE SDL3::SDL3-static qilin_warnings)
@@ -390,6 +390,13 @@ if(QILIN_HOST)
     target_link_libraries(dreamcast_clock_test PRIVATE qilin_warnings Threads::Threads)
     add_test(NAME dreamcast_clock_test COMMAND dreamcast_clock_test)
     set_tests_properties(dreamcast_clock_test PROPERTIES TIMEOUT 20)
+
+    # A capture's files, the PNG and tar writers (capture.cpp), read back by an
+    # independent reading of each format (from Ridge Racer 7's and Mario Kart: Double Dash!!'s).
+    add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp)
+    target_include_directories(qilin_capture_test PRIVATE host/include)
+    target_link_libraries(qilin_capture_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_capture_test COMMAND qilin_capture_test)
 
     add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)
     target_include_directories(qilin_frame_times_test PRIVATE host/include)
