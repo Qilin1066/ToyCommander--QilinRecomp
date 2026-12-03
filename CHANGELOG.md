@@ -6,6 +6,9 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Fixed
+- **Sound no longer stops after about five days of play, and the game's clock can't jump when the settings menu opens or closes**: the clock's pause and resume are now read as one consistent state by the sound thread, and the conversion from time to sound samples no longer overflows (from Metropolis Street Racer's 0.9.3, with its test).
+
 ## [0.16.2] - 2026-11-29
 
 ### Added
