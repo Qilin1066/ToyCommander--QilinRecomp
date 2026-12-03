@@ -382,6 +382,15 @@ if(QILIN_HOST)
     target_link_libraries(dreamcast_save_history_test PRIVATE qilin_warnings qilin_file_store)
     add_test(NAME dreamcast_save_history_test COMMAND dreamcast_save_history_test)
 
+    # Guest time: pauses racing readers, and the sound's sample count after days
+    # of play (from Metropolis Street Racer's).
+    find_package(Threads REQUIRED)
+    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp)
+    target_include_directories(dreamcast_clock_test PRIVATE dreamcast/src)
+    target_link_libraries(dreamcast_clock_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME dreamcast_clock_test COMMAND dreamcast_clock_test)
+    set_tests_properties(dreamcast_clock_test PROPERTIES TIMEOUT 20)
+
     add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)
     target_include_directories(qilin_frame_times_test PRIVATE host/include)
     target_link_libraries(qilin_frame_times_test PRIVATE qilin_warnings)
