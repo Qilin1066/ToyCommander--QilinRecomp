@@ -592,6 +592,21 @@ void test_bus() {
     rt::st32(0x10000020u, 7), eq("device write", last_write, 7);
     rt::st32(0xFF00003Cu, 0x10u);  // QACR1: area 4 (0x10000000)
     rt::pref(0xE0000020u, 0), eq("a store queue to a device", blocks, 32);
+    // Two devices in one 64 KB page of the bus's table, the gap between them, and one in P4.
+    rt::map({0x1F000000u, 0x1F000010u, "first of a page", [](uint32_t, unsigned) { return 1u; }, nullptr});
+    rt::map({0x1F000020u, 0x1F000030u, "second of a page", [](uint32_t, unsigned) { return 2u; }, nullptr});
+    rt::map({0xF4000000u, 0xF4000100u, "a P4 device", [](uint32_t a, unsigned) { return a; }, nullptr});
+    eq("the first device of a shared page", rt::ld32(0xBF00000Cu), 1u);
+    eq("the second device of a shared page", rt::ld32(0x1F000020u), 2u);
+    eq("a P4 device", rt::ld32(0xF40000FCu), 0xF40000FCu);
+    eq("the first device still found", rt::ld32(0xB0000010u), 0x10000010u ^ 0xFFFFFFFFu);
+    bool stopped = false;
+    try {
+        (void)rt::ld32(0x1F000010u);
+    } catch (const rt::Stop&) {
+        stopped = true;
+    }
+    eq("nothing between two devices of a page", stopped ? 1u : 0u, 1u);
 }
 
 // Guest memory: 4 GB reserved, a range committed and usable.
