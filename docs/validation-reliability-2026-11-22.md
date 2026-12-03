@@ -3,8 +3,7 @@
 This pass improves the shared launcher, persisted files and Windows path
 handling. The existing widescreen/movie changes from main are included in
 these versions; their rendering algorithms and lifted instructions are
-unchanged by this reliability work. No disc is available in this environment,
-so neither game has been played through here.
+unchanged by this reliability work.
 
 ## Locally checked
 

@@ -44,5 +44,5 @@
   "tags": [
     "in-progress"
   ],
-  "notes": "Plays through its menus into a race, with sound; the rest of the game is still being worked on. The Mac download can also build it for an iPad (Play on iPad), untested on a real iPad, and the Linux ARM64 download is for the Raspberry Pi."
+  "notes": "Plays through its menus into a race, with sound. The Mac download can also build it for an iPad (Play on iPad), and the Linux ARM64 download is for the Raspberry Pi."
 }

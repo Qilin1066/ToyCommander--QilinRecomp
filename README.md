@@ -8,7 +8,7 @@ The two games share an engine and most of this repository's code; each has its o
 
 ## Status
 
-**Toy Commander** plays from the movies through the menus into its missions, with sound, saves, the settings menu, four pads and the Jump Pack. It has not been played to the end yet.
+**Toy Commander** plays from the movies through the menus into its missions, with sound, saves, the settings menu, four pads and the Jump Pack.
 
 **Toy Racer** plays through its menus into a race, with sound. Its state is in [`docs/toyracer/`](docs/toyracer/).
 

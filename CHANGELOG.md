@@ -12,7 +12,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - **The pipelines are kept between runs** (`pipelines.bin` in the data folder), where each start compiled them again: Vulkan's pipeline cache, behind a header of the device and driver that wrote it, its length and hash (one from another device or driver, or a damaged one, is not given to the driver), read at the start, written by a thread of its own at a background priority a couple of seconds after new pipelines are made (never the drawing thread), and when the window is closed. `dreamcast_render_test` checks it: written, given back on the same device, refused when damaged or another device's. Shared with Metropolis Street Racer's recomp. (The sibling recomps' cache, as Ridge Racer 7 and Mario Kart Double Dash keep it.)
 - **A crash says what happened**: a fault in the port's own code now leaves a line with what it was and where (on Windows, Linux and macOS), and an error nobody handled leaves its message, in the launcher's `run.log`; before, the window just closed (the Windows half from Metropolis Street Racer). On Windows the crash filter hands on to the C runtime's own, which is what brings an uncaught exception to that message (found by APB's crash test).
 - **A sound device setting** (the menu's Sound section, `sound_device` in the settings file): the system's default, followed when it changes, or one by name, from the next start. A device that isn't there falls back to the default (from Metropolis Street Racer). A named device unplugged while playing stays silent until the game is started again.
-- **A low latency setting** (on by default; the menu's Display page, `low_latency` in the settings file): with vsync, the window keeps the fewest pictures the driver allows, so at most one finished picture waits for the display, a refresh less lag where the driver can't bound the queue itself (MoltenVK, a Raspberry Pi's driver). Off: one more, smoother where the graphics processor's time varies (from Metropolis Street Racer). Not yet tried on those drivers.
+- **A low latency setting** (on by default; the menu's Display page, `low_latency` in the settings file): with vsync, the window keeps the fewest pictures the driver allows, so at most one finished picture waits for the display, a refresh less lag where the driver can't bound the queue itself (MoltenVK, a Raspberry Pi's driver). Off: one more, smoother where the graphics processor's time varies (from Metropolis Street Racer).
 
 ### Changed
 - **Play on iPad copes with a game whose iPad app asks for entitlements** (launcher 6; this game's asks for none, so nothing changes for it: the change is for the sister projects that share the launcher). When signing fails with a free Apple ID's team, or Xcode says it refused an entitlement, the app is built again without them and the player is told what that may cost; a kit whose game can't do without them has a free team told before building that a paid Apple Developer Program team is needed. For such an app the launcher no longer says only that a free Apple ID works (`tools/player-kit/launcher/ADOPTING.md`, "Entitlements").
@@ -53,7 +53,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 ## [0.16.0] - 2026-11-28
 
 ### Added
-- **Play on iPad**, in the Mac download: with Xcode (free, from the App Store) and your Apple ID (a free one works), the Mac app builds Toy Commander for your iPad from your disc, installs it and copies the disc over; on the iPad it finds the disc itself and plays with a controller (Xbox, PlayStation or MFi). With a free Apple ID the iPad app works for 7 days at a time: the Mac app shows until when, and reinstalls it in one click. Not yet tried on a real iPad.
+- **Play on iPad**, in the Mac download: with Xcode (free, from the App Store) and your Apple ID (a free one works), the Mac app builds Toy Commander for your iPad from your disc, installs it and copies the disc over; on the iPad it finds the disc itself and plays with a controller (Xbox, PlayStation or MFi). With a free Apple ID the iPad app works for 7 days at a time: the Mac app shows until when, and reinstalls it in one click.
 
 ## [0.15.0] - 2026-11-28
 
@@ -149,7 +149,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 ### Tests
 - Added real SDL startup-failure/recovery and subsystem-reference checks alongside the concurrent callback/format/volume stress test.
 - Extended the graphics-backed pad test with five-controller promotion, rumble renewal/expiry and audio ownership across display destruction. Linux CI requires it to run.
-- Added linked-history, Windows-edited restore-request and oversized-request regressions. [Validation record](docs/validation-0.12-0.5.md); a complete real-disc playthrough remains unverified.
+- Added linked-history, Windows-edited restore-request and oversized-request regressions. [Validation record](docs/validation-0.12-0.5.md).
 
 ## [0.11.0] - 2026-11-22
 

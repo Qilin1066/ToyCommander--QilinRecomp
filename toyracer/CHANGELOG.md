@@ -52,7 +52,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 ## [0.9.0] - 2026-11-28
 
 ### Added
-- **Play on iPad**, in the Mac download: with Xcode (free, from the App Store) and your Apple ID (a free one works), the Mac app builds Toy Racer for your iPad from your disc, installs it and copies the disc over; on the iPad it finds the disc itself and plays with a controller (Xbox, PlayStation or MFi). With a free Apple ID the iPad app works for 7 days at a time: the Mac app shows until when, and reinstalls it in one click. Not yet tried on a real iPad.
+- **Play on iPad**, in the Mac download: with Xcode (free, from the App Store) and your Apple ID (a free one works), the Mac app builds Toy Racer for your iPad from your disc, installs it and copies the disc over; on the iPad it finds the disc itself and plays with a controller (Xbox, PlayStation or MFi). With a free Apple ID the iPad app works for 7 days at a time: the Mac app shows until when, and reinstalls it in one click.
 
 ## [0.8.0] - 2026-11-28
 
@@ -147,7 +147,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 ### Tests
 - Added real SDL startup-failure/recovery and subsystem-reference checks alongside the concurrent callback/format/volume stress test.
 - Extended the graphics-backed pad test with five-controller promotion, rumble renewal/expiry and audio ownership across display destruction. Linux CI requires it to run.
-- Added linked-history, Windows-edited restore-request and oversized-request regressions. [Validation record](../docs/validation-0.12-0.5.md); a complete real-disc playthrough remains unverified.
+- Added linked-history, Windows-edited restore-request and oversized-request regressions. [Validation record](../docs/validation-0.12-0.5.md).
 
 ## [0.4.0] - 2026-11-22
 

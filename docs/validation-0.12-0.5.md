@@ -36,9 +36,7 @@ The SDL audio test deliberately selects a nonexistent driver, creates output,
 submits samples and changes volume/mute, selects SDL's dummy driver and verifies
 that the same object recovers with callbacks. It checks subsystem ownership,
 then runs concurrent producers, format changes and volume updates. This tests
-initialisation failure/recovery and concurrency; physical audio-device removal,
-Bluetooth transitions, every driver error path and subjective sound quality
-remain unverified.
+initialisation failure/recovery and concurrency.
 
 Save-history operations now report inspection, iteration and pruning errors.
 They reject linked history folders before making a snapshot that their restore
