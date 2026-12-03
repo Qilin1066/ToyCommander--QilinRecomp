@@ -15,6 +15,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 - **A data folder that can't be written no longer stops the first start**: the game plays with the default settings and the log says they won't be kept.
 - **A graphics error names itself**: a failed Vulkan call is reported by its result's name, and a lost device or exhausted memory says what to do about it (from Mario Kart: Double Dash!!'s host).
 - **The downloads are checked harder before a release**: the Windows zip's files, its file list and its game details are checked; the Linux check starts the stand-in game, and the macOS check tests how the launcher asks the recompiler about a disc; and a release tag whose version isn't the one in `CMakeLists.txt` is refused. Nothing changes in the downloads themselves.
+- **The repository's text files have one line ending everywhere** (`.gitattributes`): a Windows checkout's shell scripts now run from Git Bash or WSL.
 
 ### Fixed
 - **Sound no longer stops after about five days of play, and the game's clock can't jump when the settings menu opens or closes**: the clock's pause and resume are now read as one consistent state by the sound thread, and the conversion from time to sound samples no longer overflows (from Metropolis Street Racer's 0.9.3, with its test).
