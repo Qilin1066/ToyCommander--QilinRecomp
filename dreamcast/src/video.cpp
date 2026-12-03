@@ -179,6 +179,7 @@ void start() {
         rt::log("saves: the restore asked for wasn't done (%s); restore-save.txt is kept", error.c_str());
     g_settings = load_settings(g_data);
     game::set_console(g_settings.language, g_settings.stereo);
+    sound::set_device(g_settings.sound_device);
     // The game's own sound option writes the console's setting: keep it.
     game::on_sound_mode([](bool stereo) {
         g_settings.stereo = stereo;

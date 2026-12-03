@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <string>
 
 namespace qilin::gdrom {
 class Disc;
@@ -62,5 +63,7 @@ void start();
 void set_volume(unsigned percent, bool muted);
 // The output stopped (the app in the background, iPadOS) or playing again.
 void set_paused(bool paused);
+// The playback device by name (the settings; empty: the system's default), before start.
+void set_device(std::string name);
 
 }  // namespace dreamcast::sound

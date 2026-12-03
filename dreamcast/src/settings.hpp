@@ -71,6 +71,7 @@ struct Settings {
     unsigned rumble_strength = 100;  // how strong, in percent
     unsigned volume = 100;           // the sound's, in percent
     bool mute_unfocused = false;     // silent while another window has the keyboard
+    std::string sound_device;        // the playback device by name (empty: the system's default), from the next start
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Dreamcast's own settings
     unsigned language = 1;  // 1 English, 2 German, 3 French, 4 Spanish (the disc's)

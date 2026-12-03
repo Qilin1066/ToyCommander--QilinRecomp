@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <utility>
 
 namespace qilin::host {
 
@@ -26,9 +27,22 @@ struct StreamLock {
 size_t frames_of(double ms, unsigned rate) { return static_cast<size_t>(ms * double(rate) / 1000.0); }
 }  // namespace
 
-AudioOut::AudioOut() {
+AudioOut::AudioOut(std::string device) : device_(std::move(device)) {
     rate_ = 32000;
     (void)try_open();
+}
+
+std::vector<std::string> AudioOut::playback_devices() {
+    std::vector<std::string> names;
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return names;
+    int n = 0;
+    if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&n)) {
+        for (int i = 0; i < n; ++i)
+            if (const char* name = SDL_GetAudioDeviceName(ids[i])) names.emplace_back(name);
+        SDL_free(ids);
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    return names;
 }
 
 void AudioOut::close() {
@@ -60,7 +74,21 @@ bool AudioOut::try_open() {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { unavailable("SDL audio cannot start"); return false; }
     audio_initialized_ = true;
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, static_cast<int>(rate_)};
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, [](void* self, SDL_AudioStream* stream, int additional, int) {
+    // The device asked for, by name; the default (and SDL then follows the system's) otherwise.
+    SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!device_.empty()) {
+        int n = 0;
+        if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&n)) {
+            for (int i = 0; i < n; ++i)
+                if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && device_ == name) id = ids[i];
+            SDL_free(ids);
+        }
+        if (id == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK && !device_missing_) {
+            std::fprintf(stderr, "sound: the playback device \"%s\" isn't there: the system's default instead\n", device_.c_str());
+            device_missing_ = true;
+        }
+    }
+    stream_ = SDL_OpenAudioDeviceStream(id, &spec, [](void* self, SDL_AudioStream* stream, int additional, int) {
         static_cast<AudioOut*>(self)->feed(stream, additional);
     }, this);
     if (!stream_) { unavailable("no playback device"); close(); return false; }

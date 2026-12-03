@@ -50,7 +50,8 @@ bool same(const tc::Settings& a, const tc::Settings& b) {
         a.performance_overlay != b.performance_overlay || a.match_refresh != b.match_refresh || a.variable_refresh != b.variable_refresh ||
         a.rumble != b.rumble || a.language != b.language || a.stereo != b.stereo || a.anisotropy != b.anisotropy || a.msaa != b.msaa ||
         a.texture_packs != b.texture_packs || a.dump_textures != b.dump_textures ||
-        a.rumble_strength != b.rumble_strength || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused)
+        a.rumble_strength != b.rumble_strength || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
+        a.sound_device != b.sound_device)
         return false;
     for (unsigned c = 0; c < tc::kControlCount; ++c)
         if (a.controls[c] != b.controls[c]) return false;
@@ -161,8 +162,9 @@ int main() {
         check(error_of("[display]\nmonitor = \"LG\" 2\n").find("unexpected text after the closing quote") != std::string::npos,
               "text after a closing quote");
         tc::Settings named = d, back;
-        named.monitor = "LG \"27\" #1", named.gpu = "Card #2\t";
-        check(tc::parse_settings(tc::settings_text(named), back, e) && back.monitor == named.monitor && back.gpu == named.gpu,
+        named.monitor = "LG \"27\" #1", named.gpu = "Card #2\t", named.sound_device = "Speakers (USB Audio #2)";
+        check(tc::parse_settings(tc::settings_text(named), back, e) && back.monitor == named.monitor && back.gpu == named.gpu &&
+                  back.sound_device == named.sound_device,
               "names with a #, a quote or a tab at the end read back as written");
     }
     {

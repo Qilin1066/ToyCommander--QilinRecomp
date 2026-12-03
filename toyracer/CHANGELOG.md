@@ -8,6 +8,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ### Added
 - **A crash says what happened**: a fault in the port's own code now leaves a line with what it was and where (on Windows, Linux and macOS), and an error nobody handled leaves its message, in the launcher's `run.log`; before, the window just closed (the Windows half from Metropolis Street Racer).
+- **A sound device setting** (the menu's Sound section, `sound_device` in the settings file): the system's default, followed when it changes, or one by name, from the next start. A device that isn't there falls back to the default (from Metropolis Street Racer). A named device unplugged while playing stays silent until the game is started again.
 
 ### Changed
 - **Hardware registers are found faster**: an access outside RAM (the PowerVR2's, the sound chip's, the timers') looks its device up in a table of 64 KB pages instead of searching the list of devices (from Metropolis Street Racer; not timed here).
