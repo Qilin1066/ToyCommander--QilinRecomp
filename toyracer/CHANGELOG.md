@@ -12,6 +12,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 ### Fixed
 - **Sound no longer stops after about five days of play, and the game's clock can't jump when the settings menu opens or closes**: the clock's pause and resume are now read as one consistent state by the sound thread, and the conversion from time to sound samples no longer overflows (from Metropolis Street Racer's 0.9.3, with its test).
 - **A damaged copy in the saves' history can no longer replace a working save**: a backup that isn't a complete 128 KB image is refused, whether the restore is asked from the menu or by a hand-written `restore-save.txt` (from Metropolis Street Racer's 0.9.2).
+- **A memory card's buzzer command is answered** instead of stopping the game, and any other command the card doesn't know is named in the log before the stop (from Metropolis Street Racer; neither game is known to send one).
 
 ## [0.9.2] - 2026-11-29
 
