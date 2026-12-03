@@ -150,8 +150,10 @@ void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) rt::fatal("can't write %s", path.c_str());
     std::fprintf(f, "P6\n%u %u\n255\n", w, h);
-    for (size_t k = 0; k < rgba.size(); k += 4) std::fwrite(rgba.data() + k, 1, 3, f);
-    std::fclose(f);
+    std::vector<uint8_t> rgb(rgba.size() / 4 * 3);
+    for (size_t k = 0, o = 0; k + 3 < rgba.size(); k += 4, o += 3) rgb[o] = rgba[k], rgb[o + 1] = rgba[k + 1], rgb[o + 2] = rgba[k + 2];
+    const bool written = std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
+    if (std::fclose(f) != 0 || !written) rt::fatal("can't write %s", path.c_str());
 }
 
 // The texture packs' folders, as the settings say: in the data folder.
@@ -508,6 +510,7 @@ void poll() {
         std::fflush(nullptr);
         std::_Exit(0);
     }
+
     park_in_background(false);
 }
 
