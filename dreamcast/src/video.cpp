@@ -510,7 +510,11 @@ void poll() {
         std::fflush(nullptr);
         std::_Exit(0);
     }
-
+    // Full screen as last left (F11, Alt+Enter), kept for the next start.
+    if (g_display->take_fullscreen_changed() && g_display->fullscreen() != g_settings.fullscreen) {
+        g_settings.fullscreen = g_display->fullscreen();
+        if (!save_settings(g_data, g_settings)) rt::log("settings: couldn't save the full-screen setting");
+    }
     park_in_background(false);
 }
 

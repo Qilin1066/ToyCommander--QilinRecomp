@@ -21,6 +21,10 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - **A screenshot that can't be written stops the run with a message** (`QILIN_SHOT`, a development switch): the picture is written in one piece and the write is checked, where a full drive used to leave cut-off files without a word (from Metropolis Street Racer).
 - **A display or graphics device with a `#` in its name is remembered**: the settings file writes such a name in double quotes, where it used to be cut at the `#` as a comment and lost at the next start.
 - **A refused value in the settings file leaves nothing of itself behind** (`anisotropy = 3` no longer stores 3, a control with one bad input keeps its old list).
+- **The window survives more of what a desktop does to it**: a lost Vulkan surface (the display driver restarted, the window moved to a display another graphics adapter drives) is made again instead of ending the game; a compositor that stops handing out images costs a dropped picture, not a frozen game; a swapchain that stays "suboptimal" is rebuilt three times instead of at every frame; a display change or a restored window rebuilds it; and the settings menu no longer spins a processor core while the window is minimised (from Mario Kart: Double Dash!!'s host).
+- **Full screen switched with F11 or Alt+Enter is remembered at the next start**; before, only if the settings menu was opened afterwards (from Mario Kart: Double Dash!!'s 0.1.5).
+- **Moving a full-screen window to another monitor from the menu stays there** when the desktop's refresh rate isn't a multiple of 60 Hz: the full-screen mode is chosen on the display being moved to (from Billy Hatcher's host).
+- **A mouse click in another program's window is no longer a press in the game**, and integer scaling can't divide by zero for a picture too narrow to have a width (from the sister projects' hosts).
 
 ## [0.16.2] - 2026-11-29
 
