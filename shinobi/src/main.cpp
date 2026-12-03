@@ -13,9 +13,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -29,6 +32,8 @@
 #include "library.hpp"
 #include "memory.hpp"
 #include "build.hpp"
+#include "path.hpp"
+#include "qilin/host/paths.hpp"
 #include "pvr.hpp"
 #include "rtc.hpp"
 #include "sh4.hpp"
@@ -73,17 +78,23 @@ namespace {
 LPTOP_LEVEL_EXCEPTION_FILTER g_runtime_filter = nullptr;
 
 LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
+    for (std::FILE* out : {stderr, rt::log_file()}) {  // (and into the log file)
+        if (!out) continue;
 #ifdef QILIN_CHECKED_MEMORY
-    std::fprintf(stderr, QILIN_APP ": crashed: exception %08lX at host %p; the game was at %08X\n",
-                 static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode), e->ExceptionRecord->ExceptionAddress, rt::g_pc);
+        std::fprintf(out, QILIN_APP ": crashed: exception %08lX at host %p; the game was at %08X\n",
+                     static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode), e->ExceptionRecord->ExceptionAddress, rt::g_pc);
 #else
-    std::fprintf(stderr, QILIN_APP ": crashed: exception %08lX at host %p\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
-                 e->ExceptionRecord->ExceptionAddress);
+        std::fprintf(out, QILIN_APP ": crashed: exception %08lX at host %p\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
+                     e->ExceptionRecord->ExceptionAddress);
 #endif
-    std::fflush(stderr);
+        std::fflush(out);
+    }
     return g_runtime_filter ? g_runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
 }
 #else
+// The log file's descriptor, for the signal handler (open_log).
+int g_log_fd = -1;
+
 // Only what a signal handler may call: the line is put together by hand and
 // written with write(). The handler is taken off as it's entered
 // (SA_RESETHAND), so returning runs the instruction again and the system
@@ -107,6 +118,7 @@ void crashed(int sig, siginfo_t* info, void*) {
 #endif
     text("\n");
     (void)!write(2, line, n);
+    if (g_log_fd >= 0) (void)!write(g_log_fd, line, n);  // (the log file is unbuffered: nothing of it is waiting)
 }
 #endif
 
@@ -118,18 +130,42 @@ void crashed(int sig, siginfo_t* info, void*) {
         try {
             std::rethrow_exception(e);
         } catch (const rt::Stop& s) {
-            std::fprintf(stderr, QILIN_APP ": stopped outside the game's own thread: stop %u at %08X (value %08X)\n", static_cast<unsigned>(s.kind), s.pc,
-                         s.value);
+            rt::log(QILIN_APP ": stopped outside the game's own thread: stop %u at %08X (value %08X)", static_cast<unsigned>(s.kind), s.pc, s.value);
         } catch (const std::exception& x) {
-            std::fprintf(stderr, QILIN_APP ": stopped by an exception nobody caught: %s\n", x.what());
+            rt::log(QILIN_APP ": stopped by an exception nobody caught: %s", x.what());
         } catch (...) {
-            std::fprintf(stderr, QILIN_APP ": stopped by an exception nobody caught\n");
+            rt::log(QILIN_APP ": stopped by an exception nobody caught");
         }
     } else {
-        std::fprintf(stderr, QILIN_APP ": std::terminate was called\n");
+        rt::log(QILIN_APP ": std::terminate was called");
     }
-    std::fflush(stderr);
+    std::fflush(nullptr);
     std::abort();
+}
+
+// The log, beside the settings in the data folder: <game>.log for this run
+// (stderr's lines from rt::log, fatal errors, stop reports and crashes, which
+// F9's capture takes), and <game>.old.log the run before, so that starting the
+// game again after a crash doesn't lose what the crash said (from Punch-Out's
+// and Ridge Racer 7's). Unbuffered: a crash loses none of it.
+void open_log() {
+    const std::filesystem::path dir = qilin::host::user_folder(), log = dir / QILIN_APP ".log";
+    std::error_code ec;
+    std::filesystem::rename(log, dir / QILIN_APP ".old.log", ec);
+#if defined(_WIN32)
+    std::FILE* f = _wfopen(log.c_str(), L"w");  // (by its wide name: a user's folder may be outside the code page)
+#else
+    std::FILE* f = std::fopen(log.c_str(), "w");
+#endif
+    if (!f) {
+        std::fprintf(stderr, QILIN_APP ": the log %s can't be written: only here\n", qilin::utf8_path(log).c_str());
+        return;
+    }
+    std::setvbuf(f, nullptr, _IONBF, 0);
+#if !defined(_WIN32)
+    g_log_fd = fileno(f);
+#endif
+    rt::set_log_file(f);  // open until the process ends
 }
 
 void report_crashes() {
@@ -154,6 +190,7 @@ int run(int argc, char** argv) {
         return 2;
     }
 #if !defined(QILIN_IOS)
+    open_log();
     report_crashes();
 #endif
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
@@ -236,9 +273,16 @@ int run(int argc, char** argv) {
         shinobi::boot(c, boot_file->image());
     } catch (const rt::Stop& s) {
         if (const rt::Context* t = shinobi::thread_stop_context()) {
-            std::fprintf(stderr, "(in a guest thread of bu's thread library)\n");
-            rt::report(stderr, s, t);
+            for (std::FILE* out : {stderr, rt::log_file()}) {  // (and into the log file)
+                if (!out) continue;
+                std::fprintf(out, "(in a guest thread of bu's thread library)\n");
+                rt::report(out, s, t);
+            }
             rt::end(3);
+        }
+        if (std::FILE* log = rt::log_file()) {
+            rt::report(log, s, &c);
+            if (c.r[15] >= 0x8C00C000u && c.r[15] < 0x8C00F400u) rt::backtrace(log, c, 0x8C00F400u);
         }
         rt::report(stderr, s, &c);
         if (c.r[15] >= 0x8C00C000u && c.r[15] < 0x8C00F400u) {
@@ -270,7 +314,7 @@ int run(int argc, char** argv) {
 #endif
         rt::end(3);  // the sound mixer and the display's threads still run: no static destructors
     }
-    std::fprintf(stderr, "qilin_run: the game returned from main\n");
+    rt::log("qilin_run: the game returned from main");
     rt::end(0);
 }
 

@@ -2,6 +2,7 @@
 #include "system.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdarg>
 #include <cstdlib>
@@ -157,9 +158,13 @@ void backtrace(std::FILE* out, const Context& c, uint32_t stack_top, unsigned mo
 
 namespace {
 void (*g_show_fatal)(const char*) = nullptr;
+std::atomic<std::FILE*> g_log_file{nullptr};
 }
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal = show; }
+
+void set_log_file(std::FILE* file) { g_log_file.store(file, std::memory_order_release); }
+std::FILE* log_file() { return g_log_file.load(std::memory_order_acquire); }
 
 void fatal(const char* format, ...) {
     va_list args;
@@ -169,6 +174,14 @@ void fatal(const char* format, ...) {
         va_list again;
         va_copy(again, args);
         std::vsnprintf(text, sizeof text, format, again);
+        va_end(again);
+    }
+    if (std::FILE* f = log_file()) {
+        va_list again;
+        va_copy(again, args);
+        std::fputs("qilin_run: ", f);
+        std::vfprintf(f, format, again);
+        std::fputc('\n', f);
         va_end(again);
     }
     std::fputs("qilin_run: ", stderr);
@@ -190,6 +203,13 @@ void end(int code) {
 void log(const char* format, ...) {
     va_list args;
     va_start(args, format);
+    if (std::FILE* f = log_file()) {
+        va_list again;
+        va_copy(again, args);
+        std::vfprintf(f, format, again);
+        std::fputc('\n', f);
+        va_end(again);
+    }
     std::vfprintf(stderr, format, args);
     std::fputc('\n', stderr);
     va_end(args);
