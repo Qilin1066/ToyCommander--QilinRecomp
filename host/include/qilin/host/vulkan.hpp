@@ -18,7 +18,8 @@
 namespace qilin::host {
 
 [[noreturn]] void die(const char* format, ...);
-void check(VkResult r, const char* what);  // dies with the call's name and the error
+void check(VkResult r, const char* what);  // dies with the call's name and the error, by name
+const char* result_name(VkResult r);       // "VK_ERROR_DEVICE_LOST", or "an unknown result"
 
 struct Gpu {
     VkInstance instance = VK_NULL_HANDLE;
