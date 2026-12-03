@@ -26,6 +26,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - **Full screen switched with F11 or Alt+Enter is remembered at the next start**; before, only if the settings menu was opened afterwards (from Mario Kart: Double Dash!!'s 0.1.5).
 - **Moving a full-screen window to another monitor from the menu stays there** when the desktop's refresh rate isn't a multiple of 60 Hz: the full-screen mode is chosen on the display being moved to (from Billy Hatcher's host).
 - **A mouse click in another program's window is no longer a press in the game**, and integer scaling can't divide by zero for a picture too narrow to have a width (from the sister projects' hosts).
+- **On iPad, a log file that can't be opened no longer silences every later message**: the log is opened first and then put in stderr's place (from Billy Hatcher's host).
 
 ## [0.16.2] - 2026-11-29
 
