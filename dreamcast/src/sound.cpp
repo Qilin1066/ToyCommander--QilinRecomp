@@ -24,7 +24,9 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "clock.hpp"
@@ -328,13 +330,16 @@ void set_volume(unsigned percent, bool muted) {
     if (g_device) g_device->set_volume(percent, muted);
 }
 
+std::string g_device_name;  // set_device's
+void set_device(std::string name) { g_device_name = std::move(name); }
+
 void set_paused(bool paused) {
     if (g_device) g_device->set_paused(paused);
 }
 
 void start() {
     const char* headless = std::getenv("QILIN_HEADLESS");
-    if (!(headless && *headless && *headless != '0')) g_device = std::make_unique<qilin::host::AudioOut>();
+    if (!(headless && *headless && *headless != '0')) g_device = std::make_unique<qilin::host::AudioOut>(g_device_name);
     if (const char* path = std::getenv("QILIN_WAV")) {
         g_wav = std::fopen(path, "wb");
         if (!g_wav) rt::fatal("QILIN_WAV: cannot write %s", path);

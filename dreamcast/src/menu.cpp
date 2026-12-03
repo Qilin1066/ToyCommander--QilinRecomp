@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "qilin/host/audio.hpp"
 #include "system.hpp"
 
 #ifndef QILIN_VERSION
@@ -634,6 +635,17 @@ void Menu::game_page() {
     int volume = int(s_.volume);
     if (ImGui::SliderInt("Volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.volume = unsigned(volume);
     ImGui::Checkbox("Mute when another window has the keyboard", &s_.mute_unfocused);
+#if !defined(QILIN_IOS)
+    // The playback device: the system's default (followed when it changes), or one by name.
+    // (Not on iPadOS: the system chooses where sound goes.)
+    static const std::vector<std::string> devices = qilin::host::AudioOut::playback_devices();
+    if (ImGui::BeginCombo("Sound device (from the next start)", s_.sound_device.empty() ? "The system's default" : s_.sound_device.c_str())) {
+        if (ImGui::Selectable("The system's default", s_.sound_device.empty())) s_.sound_device.clear();
+        for (const std::string& name : devices)
+            if (ImGui::Selectable(name.c_str(), s_.sound_device == name)) s_.sound_device = name;
+        ImGui::EndCombo();
+    }
+#endif
 
     ImGui::SeparatorText("About");
     ImGui::TextWrapped(QILIN_APP_TITLE " QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.",

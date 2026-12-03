@@ -336,10 +336,14 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             if (!boolean(s.mute_unfocused)) return false;
             return true;
         }
+        if (name == "sound_device") {
+            s.sound_device = value;
+            return true;
+        }
         unsigned c = 0;
         while (c < kControlCount && name != kControlNames[c]) ++c;
         if (c == kControlCount)
-            return fail("'" + name + "' isn't a control (a b x y start up down left right stick_up stick_down stick_left stick_right l r), rumble, rumble_strength, volume or mute_unfocused");
+            return fail("'" + name + "' isn't a control (a b x y start up down left right stick_up stick_down stick_left stick_right l r), rumble, rumble_strength, volume, mute_unfocused or sound_device");
         if (seen[c]) return fail("'" + name + "' is set twice");
         seen[c] = true;
         std::vector<Binding> bindings;
@@ -457,6 +461,8 @@ std::string settings_text(const Settings& s) {
         "# The sound's volume, 0 to 100, and whether it's silent while another window has the keyboard.\n"
         "volume = " + std::to_string(s.volume) + "\n"
         "mute_unfocused = " + b(s.mute_unfocused) + "\n"
+        "# The playback device, by name (empty: the system's default, followed when it changes), from the next start.\n"
+        "sound_device = " + q(s.sound_device) + "\n"
         "# The Dreamcast controller on port A. A gamepad's left stick and triggers work its stick and triggers\n"
         "# in full; the inputs below press its buttons, its stick all the way or its triggers all the way in.\n"
         "# Each control takes a list of inputs, separated by commas; an empty list leaves it unused. The\n"
