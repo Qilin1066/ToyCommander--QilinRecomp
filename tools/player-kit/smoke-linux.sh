@@ -8,7 +8,7 @@
 # reads it ($kit, the native line) compiles, links and runs a small C++23
 # program; the kit's library links into a game program with an empty
 # function table (tools/player-kit/link_check.cpp, as the launcher links the
-# lifted code; not run); the recompiler starts and reads a stand-in boot
+# lifted code), which runs as far as its usage; the recompiler starts and reads a stand-in boot
 # file; and the launcher, the recompiler and that program need nothing newer
 # than the given glibc, and no C++ or SDL library from the system.
 set -eu
@@ -91,11 +91,18 @@ cd "$scratch"
 [ "$(./hello)" = "hello 48 odd" ] || fail "the compiled program said: $(./hello)"
 echo "compile, link and run: ok"
 
-# The kit's library with an empty function table: the launcher's link.
+# The kit's library with an empty function table: the launcher's link. Run
+# with no disc, the game stops at once with its usage (exit 2,
+# shinobi/src/main.cpp), having loaded every library it links.
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c "$here/link_check.cpp" -o link_check.o
 # shellcheck disable=SC2086
 "$zig" c++ $ldflags -o "$exe" link_check.o $libs
+set +e
+"./$exe" > run.txt 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] && grep -q '^usage: ' run.txt || { cat run.txt; fail "the stand-in game ended with $code, not its usage"; }
 echo "kit link: ok ($(du -h "$exe" | cut -f1))"
 
 # The recompiler starts and reads a boot file (a stand-in: not a supported build).
