@@ -175,6 +175,7 @@ host::Picture picture_of(const Settings& s) {
     p.scanlines = float(s.scanlines) / 100.0f;
     p.mask = float(s.mask) / 100.0f;
     p.vsync = s.vsync;
+    p.low_latency = s.low_latency;
     p.match_refresh = s.match_refresh;
     p.variable_refresh = s.variable_refresh;
     return p;
@@ -291,6 +292,8 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.dump_textures)) return false;
             } else if (name == "vsync") {
                 if (!boolean(s.vsync)) return false;
+            } else if (name == "low_latency") {
+                if (!boolean(s.low_latency)) return false;
             } else if (name == "gpu") {
                 s.gpu = value;
             } else if (name == "performance_overlay") {
@@ -302,7 +305,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (preset fullscreen monitor scaling smooth look scanlines mask internal_scale anisotropy msaa texture_packs "
-                            "dump_textures vsync gpu "
+                            "dump_textures vsync low_latency gpu "
                             "performance_overlay match_refresh variable_refresh)");
             }
             return true;
@@ -440,8 +443,10 @@ std::string settings_text(const Settings& s) {
         "# texture the game draws to textures/dump, so named, to make one from.\n"
         "texture_packs = " + b(s.texture_packs) + "\n"
         "dump_textures = " + b(s.dump_textures) + "\n"
-        "# vsync: true, no tearing; false, the lowest latency.\n"
+        "# vsync: true, no tearing; false, the lowest latency. low_latency, with vsync: at most one finished\n"
+        "# picture waits for the display (false: one more, smoother where the GPU's time varies).\n"
         "vsync = " + b(s.vsync) + "\n"
+        "low_latency = " + b(s.low_latency) + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"

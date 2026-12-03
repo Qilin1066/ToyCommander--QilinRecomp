@@ -62,6 +62,7 @@ struct Settings {
     bool texture_packs = true;        // draw the replacements in textures/load in the data folder
     bool dump_textures = false;       // save every texture to textures/dump in the data folder
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
+    bool low_latency = true;          // with vsync: at most one finished picture waiting for the display
     std::string gpu;                  // the graphics device's name (empty: the best one)
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
