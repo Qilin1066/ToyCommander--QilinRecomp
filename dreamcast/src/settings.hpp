@@ -62,6 +62,7 @@ struct Settings {
     bool texture_packs = true;        // draw the replacements in textures/load in the data folder
     bool dump_textures = false;       // save every texture to textures/dump in the data folder
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
+    bool low_latency = true;          // with vsync: at most one finished picture waiting for the display
     std::string gpu;                  // the graphics device's name (empty: the best one)
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
@@ -71,6 +72,7 @@ struct Settings {
     unsigned rumble_strength = 100;  // how strong, in percent
     unsigned volume = 100;           // the sound's, in percent
     bool mute_unfocused = false;     // silent while another window has the keyboard
+    std::string sound_device;        // the playback device by name (empty: the system's default), from the next start
     std::vector<Binding> controls[kControlCount];
     // [console]: what the game reads as the Dreamcast's own settings
     unsigned language = 1;  // 1 English, 2 German, 3 French, 4 Spanish (the disc's)
@@ -86,13 +88,19 @@ qilin::host::Picture picture_of(const Settings& s);
 // Read settings from text. On a problem: false, with `error` saying what
 // and where ("line 12: ...").
 bool parse_settings(const std::string& text, Settings& out, std::string& error);
+// The same, reading on past problems: each bad line said in `errors` and left
+// out (its setting stays the default), every good one kept.
+Settings parse_settings_keeping_going(const std::string& text, std::vector<std::string>& errors);
 
 // The file's text for the given settings, with comments explaining each part.
 std::string settings_text(const Settings& s);
 
 // <game>.ini in `folder`: read it, or write the defaults there if it's
-// missing. A file that doesn't read stops the program.
-Settings load_settings(const std::filesystem::path& folder);
+// missing. Lines that don't read are left at their defaults: the file as it
+// was is copied to <game>.ini.bad, the rest written back, and what was wrong
+// added to `problems` and the log. A file that can't be read at all stops
+// the program, so that it isn't overwritten.
+Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems = nullptr);
 // Write it back (through a temporary file, so a failure leaves the old one);
 // false if it can't be written.
 bool save_settings(const std::filesystem::path& folder, const Settings& s);

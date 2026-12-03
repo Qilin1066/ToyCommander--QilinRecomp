@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <map>
 #include <string>
@@ -39,6 +40,11 @@
 #include "command_line.hpp"
 #include "video.hpp"
 
+#if !defined(_WIN32) && !defined(QILIN_IOS)
+#include <signal.h>
+#include <unistd.h>
+#endif
+
 #if defined(QILIN_IOS)
 // iPadOS and iOS: SDL's own main starts UIKit and calls this file's main
 // (renamed SDL_main) on the main thread.
@@ -54,6 +60,92 @@ namespace rt = qilin::rt;
 
 namespace {
 
+#if !defined(QILIN_IOS)
+// A crash in native code has no stop report: say what it was and where (and,
+// in a checked build, the game's last noted instruction) before the system
+// ends the program, so the launcher's run log has a line to send. The Windows
+// filter is Metropolis Street Racer's; the signals are the same for Linux
+// and macOS. (iPadOS has its own report, host/src/ios.cpp.)
+#if defined(_WIN32)
+// The C runtime's own filter, which this one takes the place of: it is what turns an exception
+// nobody caught into std::terminate (and so into `terminated`'s line), so it is called on
+// (APB's crash.cpp found the filter without it ended the program before std::terminate ran).
+LPTOP_LEVEL_EXCEPTION_FILTER g_runtime_filter = nullptr;
+
+LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
+#ifdef QILIN_CHECKED_MEMORY
+    std::fprintf(stderr, QILIN_APP ": crashed: exception %08lX at host %p; the game was at %08X\n",
+                 static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode), e->ExceptionRecord->ExceptionAddress, rt::g_pc);
+#else
+    std::fprintf(stderr, QILIN_APP ": crashed: exception %08lX at host %p\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
+                 e->ExceptionRecord->ExceptionAddress);
+#endif
+    std::fflush(stderr);
+    return g_runtime_filter ? g_runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
+}
+#else
+// Only what a signal handler may call: the line is put together by hand and
+// written with write(). The handler is taken off as it's entered
+// (SA_RESETHAND), so returning runs the instruction again and the system
+// ends the program as it would have (with its core dump or crash report).
+void crashed(int sig, siginfo_t* info, void*) {
+    char line[160];
+    size_t n = 0;
+    const auto text = [&](const char* t) {
+        while (*t && n < sizeof line - 1) line[n++] = *t++;
+    };
+    const auto hex = [&](unsigned long long v, int digits) {
+        for (int k = digits - 1; k >= 0 && n < sizeof line - 1; --k) line[n++] = "0123456789ABCDEF"[(v >> (4 * k)) & 15u];
+    };
+    text(QILIN_APP ": crashed: signal ");
+    hex(static_cast<unsigned>(sig), 2);
+    text(" (hex) at host address ");
+    hex(reinterpret_cast<unsigned long long>(info ? info->si_addr : nullptr), 16);
+#ifdef QILIN_CHECKED_MEMORY
+    text("; the game was at ");
+    hex(rt::g_pc, 8);
+#endif
+    text("\n");
+    (void)!write(2, line, n);
+}
+#endif
+
+// An exception nobody caught (a std::filesystem error, no memory, a stop
+// thrown on a thread that has no report of its own): what it says, before
+// the program ends as it would have.
+[[noreturn]] void terminated() {
+    if (const std::exception_ptr e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const rt::Stop& s) {
+            std::fprintf(stderr, QILIN_APP ": stopped outside the game's own thread: stop %u at %08X (value %08X)\n", static_cast<unsigned>(s.kind), s.pc,
+                         s.value);
+        } catch (const std::exception& x) {
+            std::fprintf(stderr, QILIN_APP ": stopped by an exception nobody caught: %s\n", x.what());
+        } catch (...) {
+            std::fprintf(stderr, QILIN_APP ": stopped by an exception nobody caught\n");
+        }
+    } else {
+        std::fprintf(stderr, QILIN_APP ": std::terminate was called\n");
+    }
+    std::fflush(stderr);
+    std::abort();
+}
+
+void report_crashes() {
+    std::set_terminate(terminated);
+#if defined(_WIN32)
+    if (const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed); before != crashed) g_runtime_filter = before;
+#else
+    struct sigaction action {};
+    action.sa_sigaction = crashed;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
+#endif
+}
+#endif
+
 int run(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
@@ -61,6 +153,9 @@ int run(int argc, char** argv) {
         std::fprintf(stderr, "usage: " QILIN_APP " <the game's disc image: .cue, .gdi or .chd>\n");
         return 2;
     }
+#if !defined(QILIN_IOS)
+    report_crashes();
+#endif
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
     auto disc = qilin::gdrom::Disc::open(qilin::native_path(argv[1]));
     if (!disc) rt::fatal("%s", disc.error().c_str());

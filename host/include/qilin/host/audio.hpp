@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 struct SDL_AudioStream;
@@ -96,7 +97,12 @@ public:
     // sound in pieces too large for that (twice a piece and 10 ms). The cap is twice the target.
     static constexpr double kTargetMs = 40.0;
 
-    AudioOut();  // playback outages are reported and retried; the game keeps running
+    // On the playback device of that name (empty: the system's default, followed when it changes);
+    // one that isn't there is reported and the default used. Playback outages are reported and
+    // retried; the game keeps running.
+    explicit AudioOut(std::string device = {});
+    // The playback devices' names, for choosing one (the settings menu).
+    static std::vector<std::string> playback_devices();
     ~AudioOut();
     AudioOut(const AudioOut&) = delete;
     AudioOut& operator=(const AudioOut&) = delete;
@@ -138,6 +144,8 @@ private:
 
     SDL_AudioStream* stream_ = nullptr;
     unsigned rate_ = 0;
+    std::string device_;           // the device asked for by name; empty: the default
+    bool device_missing_ = false;  // it wasn't there (reported once)
     double target_ms_ = kTargetMs, device_period_ms_ = 0;
     double smoothed_ms_ = kTargetMs, ratio_ = 1.0;  // the pushing thread's own
     // SDL stream lock protects the queue, format and resampler state, including callbacks.

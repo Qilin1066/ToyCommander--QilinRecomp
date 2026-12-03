@@ -6,6 +6,32 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Added
+- **A crash says what happened**: a fault in the port's own code now leaves a line with what it was and where (on Windows, Linux and macOS), and an error nobody handled leaves its message, in the launcher's `run.log`; before, the window just closed (the Windows half from Metropolis Street Racer). On Windows the crash filter hands on to the C runtime's own, which is what brings an uncaught exception to that message (found by APB's crash test).
+- **A sound device setting** (the menu's Sound section, `sound_device` in the settings file): the system's default, followed when it changes, or one by name, from the next start. A device that isn't there falls back to the default (from Metropolis Street Racer). A named device unplugged while playing stays silent until the game is started again.
+- **A low latency setting** (on by default; the menu's Display page, `low_latency` in the settings file): with vsync, the window keeps the fewest pictures the driver allows, so at most one finished picture waits for the display, a refresh less lag where the driver can't bound the queue itself (MoltenVK, a Raspberry Pi's driver). Off: one more, smoother where the graphics processor's time varies (from Metropolis Street Racer). Not yet tried on those drivers.
+
+### Changed
+- **Hardware registers are found faster**: an access outside RAM (the PowerVR2's, the sound chip's, the timers') looks its device up in a table of 64 KB pages instead of searching the list of devices (from Metropolis Street Racer; not timed here).
+- **A mistake in the settings file no longer stops the game**: the lines that read are kept, the others go back to their defaults, the file as it was is kept beside it as `.ini.bad`, and the log says which lines. A setting left over from another version is enough to need this (from Mario Kart: Double Dash!!'s 0.1.6).
+- **A data folder that can't be written no longer stops the first start**: the game plays with the default settings and the log says they won't be kept.
+- **A graphics error names itself**: a failed Vulkan call is reported by its result's name, and a lost device or exhausted memory says what to do about it (from Mario Kart: Double Dash!!'s host).
+- **The downloads are checked harder before a release**: the Windows zip's files, its file list and its game details are checked; the Linux check starts the stand-in game, and the macOS check tests how the launcher asks the recompiler about a disc; and a release tag whose version isn't the one in `CMakeLists.txt` is refused. Nothing changes in the downloads themselves.
+- **The repository's text files have one line ending everywhere** (`.gitattributes`): a Windows checkout's shell scripts now run from Git Bash or WSL.
+
+### Fixed
+- **Sound no longer stops after about five days of play, and the game's clock can't jump when the settings menu opens or closes**: the clock's pause and resume are now read as one consistent state by the sound thread, and the conversion from time to sound samples no longer overflows (from Metropolis Street Racer's 0.9.3, with its test).
+- **A damaged copy in the saves' history can no longer replace a working save**: a backup that isn't a complete 128 KB image is refused, whether the restore is asked from the menu or by a hand-written `restore-save.txt` (from Metropolis Street Racer's 0.9.2).
+- **A memory card's buzzer command is answered** instead of stopping the game, and any other command the card doesn't know is named in the log before the stop (from Metropolis Street Racer; neither game is known to send one).
+- **A screenshot that can't be written stops the run with a message** (`QILIN_SHOT`, a development switch): the picture is written in one piece and the write is checked, where a full drive used to leave cut-off files without a word (from Metropolis Street Racer).
+- **A display or graphics device with a `#` in its name is remembered**: the settings file writes such a name in double quotes, where it used to be cut at the `#` as a comment and lost at the next start.
+- **A refused value in the settings file leaves nothing of itself behind** (`anisotropy = 3` no longer stores 3, a control with one bad input keeps its old list).
+- **The window survives more of what a desktop does to it**: a lost Vulkan surface (the display driver restarted, the window moved to a display another graphics adapter drives) is made again instead of ending the game; a compositor that stops handing out images costs a dropped picture, not a frozen game; a swapchain that stays "suboptimal" is rebuilt three times instead of at every frame; a display change or a restored window rebuilds it; and the settings menu no longer spins a processor core while the window is minimised (from Mario Kart: Double Dash!!'s host).
+- **Full screen switched with F11 or Alt+Enter is remembered at the next start**; before, only if the settings menu was opened afterwards (from Mario Kart: Double Dash!!'s 0.1.5).
+- **Moving a full-screen window to another monitor from the menu stays there** when the desktop's refresh rate isn't a multiple of 60 Hz: the full-screen mode is chosen on the display being moved to (from Billy Hatcher's host).
+- **A mouse click in another program's window is no longer a press in the game**, and integer scaling can't divide by zero for a picture too narrow to have a width (from the sister projects' hosts).
+- **On iPad, a log file that can't be opened no longer silences every later message**: the log is opened first and then put in stderr's place (from Billy Hatcher's host).
+
 ## [0.16.2] - 2026-11-29
 
 ### Added

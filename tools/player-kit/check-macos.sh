@@ -70,6 +70,14 @@ grep -E '^Contents/Resources/(kit|ios-kit|LICENSES)/' "$kit/files.txt" > "$scrat
 diff "$scratch/listed.txt" "$scratch/found.txt" || fail "files.txt and the app disagree"
 
 "$kit/qilin" --version
+# The launcher's identify contract: JSON on standard output, exit 3 for a
+# boot file that isn't the supported build (a stand-in), as smoke-linux.sh.
+printf '\011\000' > "$scratch/standin.bin"
+set +e
+"$kit/qilin" identify "$scratch/standin.bin" --json > "$scratch/identify.json" 2> "$scratch/identify.log"
+code=$?
+set -e
+[ "$code" -eq 3 ] && grep -q '"ok": false' "$scratch/identify.json" || { cat "$scratch/identify.json" "$scratch/identify.log"; fail "qilin identify said $code"; }
 
 # The game's build, as the launcher does it (build.cpp): from work/, the
 # flags with $kit for the kit's folder, this Mac's own `<name>.<arch>`.

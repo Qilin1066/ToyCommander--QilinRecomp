@@ -125,6 +125,9 @@ public:
     const Picture& picture() const;
     bool fullscreen() const;
     void set_fullscreen(bool on);
+    // The window went into or out of full screen since the last call (F11, Alt+Enter, the menu,
+    // the window manager), so the setting can follow it.
+    bool take_fullscreen_changed();
     // The displays connected, by name, and moving the window to one (empty: the main one).
     std::vector<std::string> monitors() const;
     void move_to(const std::string& monitor);
@@ -142,6 +145,7 @@ public:
     void set_overlay(std::function<void(VkCommandBuffer)> overlay);
 
 private:
+    void fullscreen_on(bool on, uint32_t display);  // (set_fullscreen and move_to: the mode chosen on that display)
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
