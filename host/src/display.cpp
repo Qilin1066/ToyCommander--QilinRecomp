@@ -135,6 +135,7 @@ struct Display::Impl {
     Image target;     // headless: what's presented
     bool need_rebuild = false;
     bool vsync_built = true;  // the present mode the swapchain has
+    bool low_latency_built = true;  // and its image count's rule
     // Rebuilds for a suboptimal swapchain since the window last changed size:
     // a few, then it is used as it is (a surface that stays suboptimal would
     // otherwise cost a rebuild, with a wait for the GPU, every frame).
@@ -434,9 +435,15 @@ struct Display::Impl {
                                    : has(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                                                         : VK_PRESENT_MODE_FIFO_KHR;
         vsync_built = picture.vsync;
+        low_latency_built = picture.low_latency;
         VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         sci.surface = surface;
-        sci.minImageCount = std::min(caps.minImageCount + 1, caps.maxImageCount ? caps.maxImageCount : 8u);
+        // Low latency with vsync: the fewest images FIFO allows (two at least), so at most one
+        // finished picture waits for the display; otherwise one more than the least.
+        // (From Metropolis Street Racer's host.)
+        const uint32_t least = std::max(caps.minImageCount, 2u);
+        const uint32_t want = picture.vsync && picture.low_latency ? least : least + 1;
+        sci.minImageCount = std::min(want, caps.maxImageCount ? caps.maxImageCount : 8u);
         sci.imageFormat = chosen.format;
         sci.imageColorSpace = chosen.colorSpace;
         sci.imageExtent = extent;
@@ -850,7 +857,7 @@ void Display::Impl::show(VkImage src, VkImageView view, uint32_t sw, uint32_t sh
     uint32_t index = 0;
     if (d.window) {
         if (d.background) return;  // iPadOS: nothing drawn in the background
-        if (d.need_rebuild || d.vsync_built != d.picture.vsync || !d.swapchain) d.build_swapchain();
+        if (d.need_rebuild || d.vsync_built != d.picture.vsync || d.low_latency_built != d.picture.low_latency || !d.swapchain) d.build_swapchain();
         if (d.extent.width == 0 || !d.swapchain) {  // minimised
             d.wait_hidden();
             return;

@@ -9,6 +9,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 ### Added
 - **A crash says what happened**: a fault in the port's own code now leaves a line with what it was and where (on Windows, Linux and macOS), and an error nobody handled leaves its message, in the launcher's `run.log`; before, the window just closed (the Windows half from Metropolis Street Racer).
 - **A sound device setting** (the menu's Sound section, `sound_device` in the settings file): the system's default, followed when it changes, or one by name, from the next start. A device that isn't there falls back to the default (from Metropolis Street Racer). A named device unplugged while playing stays silent until the game is started again.
+- **A low latency setting** (on by default; the menu's Display page, `low_latency` in the settings file): with vsync, the window keeps the fewest pictures the driver allows, so at most one finished picture waits for the display, a refresh less lag where the driver can't bound the queue itself (MoltenVK, a Raspberry Pi's driver). Off: one more, smoother where the graphics processor's time varies (from Metropolis Street Racer). Not yet tried on those drivers.
 
 ### Changed
 - **Hardware registers are found faster**: an access outside RAM (the PowerVR2's, the sound chip's, the timers') looks its device up in a table of 64 KB pages instead of searching the list of devices (from Metropolis Street Racer; not timed here).

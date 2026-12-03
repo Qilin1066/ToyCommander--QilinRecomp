@@ -517,6 +517,9 @@ void Menu::display_page() {
         ImGui::SameLine();
     }
     ImGui::Checkbox("Vsync", &s_.vsync);
+    ImGui::BeginDisabled(!s_.vsync);
+    ImGui::Checkbox("Low latency (with vsync: at most one frame waiting)", &s_.low_latency);
+    ImGui::EndDisabled();
     ImGui::Checkbox("Frame times (F3)", &s_.performance_overlay);
 #if !defined(QILIN_IOS)  // iPadOS: the display's own refresh, no modes to choose
     ImGui::SeparatorText("Refresh rate");
