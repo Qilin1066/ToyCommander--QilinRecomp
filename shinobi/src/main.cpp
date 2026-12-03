@@ -67,6 +67,11 @@ namespace {
 // filter is Metropolis Street Racer's; the signals are the same for Linux
 // and macOS. (iPadOS has its own report, host/src/ios.cpp.)
 #if defined(_WIN32)
+// The C runtime's own filter, which this one takes the place of: it is what turns an exception
+// nobody caught into std::terminate (and so into `terminated`'s line), so it is called on
+// (APB's crash.cpp found the filter without it ended the program before std::terminate ran).
+LPTOP_LEVEL_EXCEPTION_FILTER g_runtime_filter = nullptr;
+
 LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
 #ifdef QILIN_CHECKED_MEMORY
     std::fprintf(stderr, QILIN_APP ": crashed: exception %08lX at host %p; the game was at %08X\n",
@@ -76,7 +81,7 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
                  e->ExceptionRecord->ExceptionAddress);
 #endif
     std::fflush(stderr);
-    return EXCEPTION_CONTINUE_SEARCH;
+    return g_runtime_filter ? g_runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
 }
 #else
 // Only what a signal handler may call: the line is put together by hand and
@@ -130,7 +135,7 @@ void crashed(int sig, siginfo_t* info, void*) {
 void report_crashes() {
     std::set_terminate(terminated);
 #if defined(_WIN32)
-    SetUnhandledExceptionFilter(crashed);
+    if (const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed); before != crashed) g_runtime_filter = before;
 #else
     struct sigaction action {};
     action.sa_sigaction = crashed;
