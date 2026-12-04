@@ -279,7 +279,7 @@ jobs:
       - name: Attach to the release
         if: env.BUILD == 'yes'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}   # the owner's token: releases are credited to the owner
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           GH_REPO: ${{ github.repository }}
           PACKAGE: ${{ matrix.package }}
           TITLE: ${{ matrix.title }}
