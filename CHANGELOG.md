@@ -6,6 +6,8 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-04
+
 ### Added
 - **F9 captures the next frames for a bug report**: the next four pictures shown as PNG (with the settings menu open, the paused one; with the game showing no new picture for a second after F9, the picture as it is, marked as stuck), the log so far, the settings and what the program knows of the machine, in one `.tar` in `captures` in the data folder; where it went is shown on screen and logged. F9 can no longer be bound to a control. From Mario Kart: Double Dash!!'s and Ridge Racer 7's, with their writers' test (`qilin_capture_test`).
 - **The game keeps a log of its own**: `toycommander.log` (`toyracer.log`) in the data folder for this run and `.old.log` for the run before, so starting the game again after a crash keeps what the crash said, and a game started without the launcher leaves one too. It holds the log's lines, fatal errors, stop reports and crash lines, as stderr does (from Punch-Out's and Ridge Racer 7's). The iPad keeps its `log.txt`.
