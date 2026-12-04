@@ -206,9 +206,9 @@ The game runs into a race and is driven there with a controller: from its start-
 ### Changed
 - **The game's program is `toycommander`** (Toy Racer's `toyracer`), no longer `qilin_run`, built with `-DQILIN_TOYCOMMANDER_BOOT=<1GUTH.BIN or the .cue>` (`-DQILIN_TOYRACER_BOOT`) in place of `-DQILIN_GAME_BOOT`. Its window, data folder (`qilin/<game>`) and settings file are each game's own.
 - A shared runtime piece Toy Commander hasn't written is no longer waited for: it is written in Toy Commander's repo and moved here (the owner, 2026-11-21: "i'd rather it didnt wait").
-- **The first pictures**, from Toy Commander (written there from this project's session): the Vulkan 1.3 renderer of the tile accelerator's scenes, the PowerVR2's texture formats, an SDL3 window, and the sister projects' host layer (`host/`). The game draws its start-up screens and its title screen.
+- **The first pictures**, from Toy Commander (written there for this project): the Vulkan 1.3 renderer of the tile accelerator's scenes, the PowerVR2's texture formats, an SDL3 window, and the sister projects' host layer (`host/`). The game draws its start-up screens and its title screen.
 - **Toy Commander's answer to the sound driver's mailbox** (`aica.cpp`), moved here.
-- **Controllers and the first races**, from Toy Commander (written there from this project's session): the Maple bus answered from the host's first pad and the keyboard, with the standard pad's product name this game requires; frame buffers kept between renders, so the races' frames, rendered in two parts, compose. The game goes from the title through the menus into a race and drives.
+- **Controllers and the first races**, from Toy Commander (written there for this project): the Maple bus answered from the host's first pad and the keyboard, with the standard pad's product name this game requires; frame buffers kept between renders, so the races' frames, rendered in two parts, compose. The game goes from the title through the menus into a race and drives.
 - **Calls made with `bra` and PR loaded by hand** are found as calls (Toy Commander's core change, moved here): no function here changed.
 - Toy Commander's level-4 interrupts and bu threads at their caller's mask, and the drive's release command, moved here.
 
