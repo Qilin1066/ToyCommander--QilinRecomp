@@ -6,6 +6,28 @@ The two games share an engine and most of this repository's code; each has its o
 
 > **No game data is included, and none ever will be.** You need your own copy: Toy Commander's USA disc (`MK-57020`, `V1.022`) or Toy Racer's European disc (`MK-5114950`, `V1.050`, its only release), as a Redump-style dump (a `.cue` beside one `.bin` per track), a `.gdi` with its track files, or a `.chd`. The tools read it from a path you give them.
 
+## Features
+
+Both games have all of these.
+
+### Picture
+
+- **Widescreen at any shape** — the picture widened to fill the screen (16:9, 21:9, 32:9 and beyond), never stretched; the movies stay 4:3
+- **Higher resolution** — 1 to 8 times the Dreamcast's 640 by 480, or chosen to match the screen
+- **Anti-aliasing and filtering** — MSAA at 2x, 4x or 8x, and 2x to 16x anisotropic filtering
+- **Texture packs** — replacement PNGs at any size; the game's own textures can be saved out to make one
+- **A CRT look** — raster lines and phosphor stripes, each adjustable
+- **Presets** — original, low-end (a Raspberry Pi 4-class board) and desktop
+
+### Play
+
+- **Up to four controllers** — any gamepads, the keyboard on player one, and the Jump Pack as rumble with its strength adjustable; every control rebindable in the game
+- **Low latency** — vsync with at most one picture waiting, or vsync off; even frames on 144 Hz-class displays (120 Hz in full screen) and G-Sync, FreeSync and VRR support
+- **Settings menu in the game** — F1, Esc or Back + Start
+- **Save history** — a copy of each save is kept before it changes, and the menu puts an earlier one back
+- **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your disc; and the iPad, built and installed from the Mac
+- **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
+
 ## Status
 
 **Toy Commander** plays from the movies through the menus into its missions, with sound, saves, the settings menu, four pads and the Jump Pack.
