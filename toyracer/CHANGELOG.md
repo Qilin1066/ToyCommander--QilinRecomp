@@ -9,6 +9,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 ### Changed
 
 - PowerVR DMA writes now copy linear VRAM in one operation or put interleaved words straight into their two banks. Each transfer marks its affected texture-cache pages once. Channel 2 feeds the tile accelerator straight from guest RAM when its source is contiguous.
+- Texture uploads read paired PowerVR bank words, build twiddled address tables with a bit counter, and convert contiguous 16-bit texels without per-pixel stride checks.
 
 ## [0.10.0] - 2026-12-04
 
