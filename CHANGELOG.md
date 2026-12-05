@@ -6,6 +6,10 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Changed
+
+- PowerVR DMA writes now copy linear VRAM in one operation or put interleaved words straight into their two banks. Each transfer marks its affected texture-cache pages once. Channel 2 feeds the tile accelerator straight from guest RAM when its source is contiguous.
+
 ## [0.17.0] - 2026-12-04
 
 ### Added

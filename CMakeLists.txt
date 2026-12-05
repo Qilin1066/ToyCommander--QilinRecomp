@@ -159,6 +159,11 @@ target_compile_definitions(qilin PRIVATE QILIN_VERSION="${PROJECT_VERSION}")
 
 # ---- Tests (no game files needed) ----
 enable_testing()
+
+add_executable(dreamcast_pvr_vram_test dreamcast/tests/pvr_vram_test.cpp)
+target_include_directories(dreamcast_pvr_vram_test PRIVATE dreamcast/src)
+target_link_libraries(dreamcast_pvr_vram_test PRIVATE qilin_warnings)
+add_test(NAME dreamcast_pvr_vram_test COMMAND dreamcast_pvr_vram_test)
 add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_tests)

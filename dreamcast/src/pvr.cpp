@@ -4,6 +4,7 @@
 // behaviour (starting a render, the list initialisation, the display, the
 // interrupt status, DMA) get it as the bring-up reaches them.
 #include "pvr.hpp"
+#include "pvr_vram.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -99,16 +100,15 @@ void dma_to_chip() {
     if (from_ram) rt::check(ch.sar, bytes);
     uint8_t block[32];
     for (uint32_t k = 0; k < bytes; k += 32) {
-        if (from_ram) {
-            std::memcpy(block, rt::g_mem + ch.sar + k, 32);
-        } else {
+        const uint8_t* const data = from_ram ? rt::g_mem + ch.sar + k : block;
+        if (!from_ram) {
             for (uint32_t i = 0; i < 32; i += 4) {
                 const uint32_t w = rt::ld32(ch.sar + k + i);
                 std::memcpy(block + i, &w, 4);
             }
         }
-        if (to_ta) ta::feed(block, 32);
-        else vram_block(0x04000000u | ((to + k) & 0x00FFFFFFu), block, 32);
+        if (to_ta) ta::feed(data, 32);
+        else vram_block(0x04000000u | ((to + k) & 0x00FFFFFFu), data, 32);
     }
     end_dma_channel2(bytes);
     reg(kC2Dst) = 0;
@@ -171,6 +171,7 @@ void vram_write(uint32_t a, uint32_t v, unsigned n) {
 }
 void vram_block(uint32_t a, const uint8_t* data, unsigned n) {
     ++g_writes;
+    if (detail::write_vram_block(g_vram, g_page_written, g_writes, a, data, n)) return;
     for (unsigned k = 0; k < n; k += 4) {
         const uint32_t at = vram_offset(a + k, 4);
         std::memcpy(g_vram + at, data + k, 4);
