@@ -173,6 +173,25 @@ int main(int argc, char** argv) {
     // A download of one game: the download's names are the game's, its folders as always.
     CHECK(!kit.one_of_several() && kit.download == "fixturegame" && kit.download_title == "Fixture" && kit.ios_settings.empty());
     CHECK(kit.user == top / "user" && kit.work == top / "work");
+#if defined(_WIN32)
+    {
+        const std::string old_save = environment("QILIN_SAVE_DIR"), old_appdata = environment("LOCALAPPDATA");
+        set_env("QILIN_SAVE_DIR", nullptr);
+        set_env("LOCALAPPDATA", show(top / "unused-appdata").c_str());
+        const auto portable = load_kit(launcher);
+        CHECK(portable && portable->user == top / "data" / "fixturegame");
+        CHECK(portable && fs::is_directory(portable->user));
+        CHECK(!fs::exists(top / "unused-appdata"));
+        const std::string custom = show(top / fs::path(u8"custom 保存"));
+        set_env("QILIN_SAVE_DIR", custom.c_str());
+        const auto override = load_kit(launcher);
+        CHECK(override && override->user == from_utf8(custom));
+        set_env("QILIN_SAVE_DIR", old_save.empty() ? nullptr : old_save.c_str());
+        set_env("LOCALAPPDATA", old_appdata.empty() ? nullptr : old_appdata.c_str());
+    }
+#endif
+    put(kit.user / "fixturegame.ini", "msaa = 4\n");
+    put(kit.user / "memory_card_a1.bin", "saved progress");
     {
         const auto all = load_kits(launcher, top / "user");
         CHECK(all && all->size() == 1 && all->front().game == "fixturegame");
@@ -321,6 +340,10 @@ int main(int argc, char** argv) {
         const auto launched = read_file(kit.work / "launched.txt");  // the stand-in writes beside itself: the game is in work.
         CHECK(launched && *launched == show(disc));
         CHECK(fs::exists(kit.run_errors()));
+#if defined(_WIN32)
+        const auto save_dir = read_file(kit.work / "save-dir.txt");
+        CHECK(save_dir && *save_dir == show(fs::absolute(kit.user)));
+#endif
     }
 
     // Tidying: what older downloads left behind goes; the release's files,
@@ -588,6 +611,19 @@ int main(int argc, char** argv) {
         CHECK(a.wanted() == "Alpha (USA), A-1 version 1" && b.wanted() == "Beta (USA), B-1");
         // Each its own data folder and build folder; the kit is one.
         CHECK(a.user == top3 / "user" / "alpha" && b.user == top3 / "user" / "beta");
+#if defined(_WIN32)
+        {
+            const std::string old_save = environment("QILIN_SAVE_DIR");
+            set_env("QILIN_SAVE_DIR", nullptr);
+            const auto portable = load_kits(launcher3);
+            CHECK(portable && portable->size() == 2);
+            if (portable && portable->size() == 2) {
+                CHECK((*portable)[0].user == top3 / "data" / "alpha");
+                CHECK((*portable)[1].user == top3 / "data" / "beta");
+            }
+            set_env("QILIN_SAVE_DIR", old_save.empty() ? nullptr : old_save.c_str());
+        }
+#endif
         CHECK(a.work == top3 / "work" / "alpha" && b.work == top3 / "work" / "beta");
         CHECK(a.disc_file() != b.disc_file() && a.cache() != b.cache() && a.kit == b.kit && a.qilin() == b.qilin());
         CHECK(a.ios_settings.empty() && b.ios_settings == std::vector<std::string>({"QILIN_GAME=beta", "QILIN_DISPLAY_NAME=Beta Game"}));
@@ -701,6 +737,9 @@ int main(int argc, char** argv) {
         const auto text = read_file(c.out);
         CHECK(text && text->find("\"ok\": false") != std::string::npos && text->find("\"message\": \"") != std::string::npos);
     }
+
+    CHECK(read_file(kit.user / "fixturegame.ini") == std::string("msaa = 4\n"));
+    CHECK(read_file(kit.user / "memory_card_a1.bin") == std::string("saved progress"));
 
     // The object cache in a data folder whose files' paths pass Windows' 260
     // characters (long paths off, as by default): written, renamed and

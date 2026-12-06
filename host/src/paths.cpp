@@ -7,6 +7,12 @@
 #include <system_error>
 
 #include "qilin/host/vulkan.hpp"
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #if defined(QILIN_IOS)
 #include "qilin/host/ios.hpp"
 #endif
@@ -14,10 +20,30 @@
 namespace qilin::host {
 
 namespace {
-std::filesystem::path user_data_base() {
 #if defined(_WIN32)
-    if (const wchar_t* p = _wgetenv(L"LOCALAPPDATA"); p && *p) return p;
-#elif defined(QILIN_IOS)
+std::filesystem::path portable_data_base() {
+    std::wstring name(512, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size()));
+        if (!n) die("can't find the executable's folder for saves");
+        if (n < name.size()) {
+            name.resize(n);
+            break;
+        }
+        name.resize(name.size() * 2);
+    }
+    auto folder = std::filesystem::path(name).parent_path();
+    // The downloaded game lives in work/ (or work/<game>/ in a shared
+    // kit). Starting it directly must use the launcher's data/ too.
+    auto work = folder.filename() == QILIN_APP ? folder.parent_path() : folder;
+    std::error_code ec;
+    if (work.filename() == "work" && std::filesystem::is_regular_file(work.parent_path() / "kit" / "game.txt", ec))
+        folder = work.parent_path();
+    return folder / "data";
+}
+#else
+std::filesystem::path user_data_base() {
+#if defined(QILIN_IOS)
     // The app's Documents, which the Files app shows (UIFileSharingEnabled):
     // the player can copy saves and texture packs in and out.
     return ios::documents();
@@ -29,6 +55,7 @@ std::filesystem::path user_data_base() {
 #endif
     return {};
 }
+#endif
 
 // For messages: UTF-8 everywhere (path::string() is the ANSI code page on
 // Windows, which can't spell every user name).
@@ -50,9 +77,13 @@ std::filesystem::path user_folder() {
 #endif
             p = env;
         } else {
+#if defined(_WIN32)
+            p = portable_data_base() / QILIN_APP;
+#else
             const std::filesystem::path base = user_data_base();
             if (base.empty()) die("can't find a folder for saves: no LOCALAPPDATA, HOME or XDG_DATA_HOME");
             p = base / "qilin" / QILIN_APP;
+#endif
         }
         std::filesystem::create_directories(p, ec);
         if (ec) die("can't create %s: %s", utf8(p).c_str(),ec.message().c_str());

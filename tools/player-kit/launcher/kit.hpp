@@ -9,17 +9,18 @@
 //   <folder>/work/                 made here: the game, its logs (run.log,
 //                                  run-errors.log) and the build (gen/, obj/,
 //                                  logs/, build.log, built-with.txt)
+//   <folder>/data/<game>/           Windows: saves, settings, runtime logs,
+//                                  the chosen disc and the object cache
 //
 // macOS: <Title>.app, the launcher in Contents/MacOS, the kit in
 // Contents/Resources/kit, and work/ in the data folder (an app may be
 // read-only, or run from a copy Gatekeeper makes).
 //
-// The per-user data folder is the game's too (the runtime's own paths):
-// %LOCALAPPDATA%\qilin\<game> on Windows, ~/Library/Application
-// Support/qilin/<game> on macOS, ~/.local/share/qilin/<game> on Linux (or
-// QILIN_SAVE_DIR). The launcher keeps the chosen disc or folder there
-// (launcher-disc.txt) and the compiled objects' cache (build-cache/), so a
-// new download folder knows both.
+// The data folder is the game's too: data/<game> beside the launcher on
+// Windows, ~/Library/Application Support/qilin/<game> on macOS,
+// ~/.local/share/qilin/<game> on Linux (or QILIN_SAVE_DIR). The launcher
+// keeps the chosen disc or folder there (launcher-disc.txt) and the
+// compiled objects' cache (build-cache/). Updates leave data/ alone.
 //
 // Everything about the game is kit/game.txt's (ADOPTING.md lists its keys):
 // nothing in the launcher's code names a game.
@@ -28,7 +29,7 @@
 // kit/ for all of them (the recompiler, the compiler, the runtime's
 // libraries), and each game's own kit/games/<id>.txt, whose keys go over
 // game.txt's. Each game is then a Kit of its own, with its own data folder
-// (qilin/<game>: its remembered disc, its object cache, the game's saves) and
+// (its remembered disc, its object cache, the game's saves) and
 // its own work/<game>/ (macOS: the data folder's work/), so each is set up,
 // built and removed on its own.
 #pragma once
@@ -53,7 +54,7 @@ struct Kit {
     std::filesystem::path kit;       // top/kit (macOS: in the app's resources)
     std::filesystem::path work;      // top/work (macOS: in the data folder)
     std::filesystem::path launcher;  // this program
-    std::filesystem::path user;      // the per-user data folder
+    std::filesystem::path user;      // the game's data folder (Windows: top/data/<game>)
     // From kit/game.txt.
     std::string game;          // toycommander: the data folder's and the tags' name
     std::string title;         // Toy Commander
