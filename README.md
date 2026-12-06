@@ -161,7 +161,7 @@ Toy Commander's releases are tagged `toycommander-vX.Y.Z` and recorded in [`CHAN
 
 ## Licence
 
-This project's own code and documentation are under the [GNU General Public License, version 3](LICENSE) (GPL-3.0): you may use, share, change and sell it, but anything you distribute that is built from it must come with its full source under the same licence. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk and Dear ImGui keep their own licences, which the Windows downloads carry in `LICENSES/`.
+All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk and Dear ImGui keep their own licences, which the Windows downloads carry in `LICENSES/`.
 
 The games themselves are Sega's and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
 
