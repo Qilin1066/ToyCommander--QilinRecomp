@@ -197,8 +197,9 @@ Floating point is lifted in the mode `fpmode` proves at each instruction. An ins
 **Denormals and rounding.** The SH-4 with DN = 1 treats a denormal operand as zero and flushes a denormal result to zero. The host does the same once `rt::host_fp_setup()` has set its mode: FTZ and DAZ on x86-64, FZ on ARM64, round to nearest on both. The runtime calls it on every thread that runs lifted code. Generated code is compiled with `-ffp-contract=off` (MSVC doesn't contract by default), so no multiply and add are fused into one rounding. With those, single and double arithmetic is IEEE 754's, which is the SH-4's for these operations.
 
 **What stops:**
-- `ftrc` of a value outside the 32-bit integer range, or of a NaN;
 - an `lds` to FPSCR that sets an exception enable (the port doesn't model FPU traps).
+
+`ftrc` truncates towards zero in both precisions. Positive overflow and positive infinity produce `0x7FFFFFFF`; negative overflow, negative infinity and every NaN produce `0x80000000`, as defined in the [SH-4 Software Manual, section 9.46, pages 303–305](https://www.renesas.com/en/document/mas/sh-4-software-manual?r=1055166#page=325). The range checks happen before the host integer conversion, which would otherwise be undefined for those inputs. The previous stop on these values caused the gameplay crashes reported by sxdot and TCB13 in [issue #2](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/2), at `8C012D7A` and `8C011DAE` respectively. FPSCR cause and flag bits remain unmodelled, as for the other FPU instructions below.
 
 **What isn't modelled:**
 - the bit patterns of NaNs that arithmetic produces (the host's; the tests compare NaNs as a class);
@@ -216,7 +217,7 @@ The output compiles without a warning under Clang for x86-64 and ARM64, with and
 
 **End-to-end tests for the slice:**
 - `farith`: single-precision arithmetic, comparisons, `fneg`, `fabs`, `fldi1`. It runs 2,000 random operand sets against the host and exact bit patterns for 1/3, √2, denormal operands, a denormal result and −denormal + 0.
-- `ftrc`: `ftrc` and `float` at the range's edges, with stops outside it.
+- `ftrc`: `ftrc` and `float` at the range's edges, saturation outside it, both infinities and signed NaN payloads in both FPU banks. `ftrc_double` checks the same conversions in double precision, including fractional values at the integer limits.
 - `fpair`: 64-bit moves to and from memory, DR and XD pairs, `frchg` and FPSCR across a bank change. It moves a signalling NaN and a denormal and checks their bits are kept.
 - `fdouble`: `lds` to FPSCR setting PR, then `fcnvsd`, double-precision add, multiply, divide and compare, and `fcnvds`, over 1,000 random pairs; 1/3 is checked exactly.
 

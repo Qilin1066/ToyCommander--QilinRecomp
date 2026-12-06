@@ -291,10 +291,14 @@ inline void stf(uint32_t a, float f) { stf(g_mem, a, f); }
 inline float fabs_bits(float f) { return flt(bits(f) & 0x7FFFFFFFu); }
 inline float fneg_bits(float f) { return flt(bits(f) ^ 0x80000000u); }
 
-// ftrc: truncation towards zero. Out of range or NaN the result depends on
-// rules no clean source here pins down: stop.
-inline uint32_t ftrc(double v, uint32_t pc) {
-    if (!(v > -2147483649.0 && v < 2147483648.0)) unsupported(pc, 0);
+// ftrc: truncation towards zero, saturating as in SH-4 Software Manual 9.46.
+// With exceptions disabled, +overflow/+infinity give INT_MAX; -overflow,
+// -infinity and either sign/kind of NaN give INT_MIN. Check before casting:
+// a host floating-to-integer conversion outside its range is undefined.
+// Keep the PC argument for compatibility with already generated code.
+inline uint32_t ftrc(double v, uint32_t /*pc*/) {
+    if (std::isnan(v) || v <= -2147483648.0) return 0x80000000u;
+    if (v >= 2147483648.0) return 0x7FFFFFFFu;
     return static_cast<uint32_t>(static_cast<int32_t>(v));
 }
 

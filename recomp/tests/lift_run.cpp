@@ -397,16 +397,49 @@ void test_ftrc() {
         eq("ftrc", c.r[0], static_cast<uint32_t>(static_cast<int32_t>(v)));
         eq("float", c.r[1], fbits(static_cast<float>(static_cast<int32_t>(v))));
     }
-    const uint32_t ftrc_pc = g_p.entry.at("ftrc") + 4;
-    for (const float v : {2147483648.0f, -2147483904.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
-        Context c = fresh();
-        c.r[4] = fbits(v);
-        try {
-            qilin::rt::call(c, g_p.entry.at("ftrc"), 0);
-            ++g_failures, std::printf("FAIL ftrc out of range returned\n");
-        } catch (const Stop& st) {
-            eq("ftrc out of range", st.kind, Stop::Unsupported), eq("ftrc stop pc", st.pc, ftrc_pc);
+    // SH-4 manual 9.46: positive overflow/+infinity -> INT_MAX;
+    // negative overflow/-infinity and either sign/kind of NaN -> INT_MIN.
+    // Issue #2 stopped in both FPU banks; check both through lifted code.
+    const struct { uint32_t in, out; } single[] = {
+        {0x00000000u, 0}, {0x80000000u, 0}, {0x00000001u, 0}, {0x807FFFFFu, 0},
+        {0x4EFFFFFFu, 0x7FFFFF80u}, {0xCF000000u, 0x80000000u},
+        {0x4F000000u, 0x7FFFFFFFu}, {0xCF000001u, 0x80000000u},
+        {0x7F7FFFFFu, 0x7FFFFFFFu}, {0xFF7FFFFFu, 0x80000000u},
+        {0x7F800000u, 0x7FFFFFFFu}, {0xFF800000u, 0x80000000u},
+        {0x7FC00001u, 0x80000000u}, {0xFFC00001u, 0x80000000u},
+        {0x7F800001u, 0x80000000u}, {0xFF800001u, 0x80000000u},
+    };
+    for (const uint32_t bank : {0u, qilin::rt::kFpscrFR}) {
+        for (const auto& v : single) {
+            Context c = fresh();
+            c.fpscr |= bank;
+            c.r[4] = v.in;
+            if (!run(c, "ftrc")) continue;
+            eq("ftrc single special case", c.r[0], v.out);
+            eq("float after ftrc", c.r[1], fbits(static_cast<float>(static_cast<int32_t>(v.out))));
+            eq("ftrc preserves bank", c.fpscr, 0x00040000u | bank);
         }
+    }
+    const double inf = std::numeric_limits<double>::infinity();
+    const struct { double in; uint32_t out; } doubles[] = {
+        {0.0, 0}, {-0.0, 0}, {1.5, 1}, {-1.5, 0xFFFFFFFFu},
+        {2147483647.0, 0x7FFFFFFFu}, {2147483647.75, 0x7FFFFFFFu},
+        {std::nextafter(2147483648.0, 0.0), 0x7FFFFFFFu}, {2147483648.0, 0x7FFFFFFFu},
+        {-2147483648.0, 0x80000000u}, {-2147483648.75, 0x80000000u},
+        {std::nextafter(-2147483649.0, 0.0), 0x80000000u}, {-2147483649.0, 0x80000000u},
+        {1e300, 0x7FFFFFFFu}, {-1e300, 0x80000000u}, {inf, 0x7FFFFFFFu}, {-inf, 0x80000000u},
+        {std::bit_cast<double>(0x7FF8000000000001ull), 0x80000000u},
+        {std::bit_cast<double>(0xFFF8000000000001ull), 0x80000000u},
+        {std::bit_cast<double>(0x7FF0000000000001ull), 0x80000000u},
+        {std::bit_cast<double>(0xFFF0000000000001ull), 0x80000000u},
+    };
+    for (const auto& v : doubles) {
+        Context c = fresh();
+        const uint64_t b = std::bit_cast<uint64_t>(v.in);
+        c.r[4] = static_cast<uint32_t>(b >> 32), c.r[5] = static_cast<uint32_t>(b);
+        if (!run(c, "ftrc_double")) continue;
+        eq("ftrc double", c.r[0], v.out);
+        eq("ftrc double restores FPSCR", c.fpscr, 0x00040000u);
     }
 }
 

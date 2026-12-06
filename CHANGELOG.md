@@ -6,6 +6,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+- Fixed the unsupported-operation gameplay stops reported by sxdot and TCB13 in [issue #2](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/2): SH-4 `ftrc` now returns the hardware's defined integer limits for overflow, infinity and NaN instead of stopping. Covered in single and double precision by the lifted-code and differential tests.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.17.0] - 2026-12-04

@@ -6,6 +6,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+- Fixed the shared SH-4 runtime's `ftrc` conversion: overflow, infinity and NaN now return the hardware's defined integer limits instead of stopping (the gameplay stops reported in Toy Commander's issue #2). Covered in single and double precision by the lifted-code and differential tests.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.10.0] - 2026-12-04
