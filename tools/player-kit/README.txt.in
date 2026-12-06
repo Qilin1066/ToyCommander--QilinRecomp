@@ -21,8 +21,8 @@ Playing
 5. Click Play. The window hides while the game runs. "Add a desktop
    shortcut" puts Play @TITLE@ on your desktop.
 
-After that, Play @TITLE@.exe remembers your disc (even in a new download
-folder), and Play starts the game straight away. After an update it builds
+After that, Play @TITLE@.exe remembers your disc, and Play starts the game
+straight away. After an update it builds
 the game again first, recompiling only what changed.
 
 The game's output is in work\run.log and work\run-errors.log, and the
@@ -55,9 +55,16 @@ Alt+Enter or F11: full screen. A controller that rumbles plays the Jump Pack.
 F9: captures the next pictures for a bug report, with the log and the
 settings, in one file in captures (in the folder below). Send it.
 
-Settings and memory-card saves are kept in %LOCALAPPDATA%\qilin\@GAME@, with
+Settings and memory-card saves are kept in data\@GAME@ beside the launcher, with
 the disc you chose and the build's cache of compiled files (build-cache).
 The game's log is there too: @GAME@.log, and @GAME@.old.log the run before.
+The F1 menu saves its settings there in @GAME@.ini. Copy the whole download
+folder to carry your settings and saves with it. The disc image must still
+be available; choose it again if its path changes.
+
+Upgrading from an older version: copy the contents of
+%LOCALAPPDATA%\qilin\@GAME@ into data\@GAME@ to keep your existing settings,
+saves and remembered disc. QILIN_SAVE_DIR still overrides the data folder.
 
 
 What's in here
@@ -70,6 +77,7 @@ kit\toolchain       LLVM-MinGW, a C++ compiler for Windows (Clang)
 kit\files.txt       every file this release holds (see below)
 work\               made when building: the game (@EXE@), built from your
                     disc, the recompiled code, the build's files and the logs
+data\@GAME@\        made at first start: settings, saves, logs and caches
 LICENSES\           the licences of everything included
 
 Source, changes and issues: https://github.com/Qilin1066/ToyCommander--QilinRecomp
@@ -81,12 +89,13 @@ Updates and recovery
 downloads it, unpacks it beside this folder and swaps in the new kit and
 launcher, then starts again and builds the game for the new version. If
 anything fails on the way, the old version is left as it was. You can also
-unzip a new download anywhere, even over this folder: it finds your disc
-and the cache by itself, and at its first start it removes what an older
+unzip a new download over this folder: it keeps your disc choice and cache,
+and at its first start it removes what an older
 version left behind (the .bat of the first downloads, files the new kit no
 longer has: anything in kit\ or LICENSES\ that kit\files.txt doesn't name).
-Your saves and settings are never in this folder, so nothing of yours is
-touched.
+The data\ folder is preserved through updates and recompilation. If you
+unzip into a separate folder, copy data\ across too. Deleting the whole
+download folder also deletes its settings and saves: back up data\ first.
 
 The game is compiled for this PC's processor; moved to another PC, it is
 built again. Compiled files come from the cache when nothing they're made

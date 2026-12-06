@@ -215,6 +215,13 @@ int main(int argc, char** argv) {
     if (n == 2 && fs::exists(native(args[1]))) launched = args[1];
     else if (n == 4 && args[1] == "--data" && fs::is_directory(native(args[2])) && args[3] == "--fullscreen") launched = args[2];
     if (!launched.empty()) {
+#if defined(_WIN32)
+        if (const wchar_t* save = _wgetenv(L"QILIN_SAVE_DIR"); save && *save) {
+            const std::u8string path = fs::path(save).u8string();
+            std::ofstream(native(self).parent_path() / "save-dir.txt", std::ios::binary)
+                << std::string(path.begin(), path.end());
+        }
+#endif
         std::ofstream log(native(self).parent_path() / "launched.txt", std::ios::binary);
         log << launched;
         return log ? 0 : 5;

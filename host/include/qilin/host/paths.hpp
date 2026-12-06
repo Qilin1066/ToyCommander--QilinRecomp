@@ -7,11 +7,11 @@
 
 namespace qilin::host {
 
-// The game's data folder, as the other Qilin recomps keep theirs:
-// qilin/<the game> in the platform's per-user application data (Windows:
-// %LOCALAPPDATA%; macOS: ~/Library/Application Support; iPadOS and iOS: the
-// app's Documents, which the Files app shows; elsewhere $XDG_DATA_HOME or
-// ~/.local/share), or QILIN_SAVE_DIR if set. Created if missing.
+// The game's data folder: data/<game> beside the launcher on Windows (or
+// beside a standalone executable). On other systems, qilin/<game> in the
+// platform's per-user application data: macOS's ~/Library/Application
+// Support, iOS's Documents, or $XDG_DATA_HOME / ~/.local/share elsewhere.
+// QILIN_SAVE_DIR overrides the location. Created if missing.
 std::filesystem::path user_folder();
 
 }  // namespace qilin::host

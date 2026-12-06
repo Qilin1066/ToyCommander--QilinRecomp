@@ -39,6 +39,7 @@ symbols.txt
 # ---- Build output ----
 /build*/
 /out/
+/data/
 CMakeUserPresets.json
 compile_commands.json
 .cache/

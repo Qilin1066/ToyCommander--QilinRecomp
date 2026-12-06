@@ -359,6 +359,12 @@ if(QILIN_HOST)
     target_include_directories(qilin_paths_test PRIVATE recomp/runtime)
     target_link_libraries(qilin_paths_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
     add_test(NAME qilin_paths_test COMMAND qilin_paths_test)
+    if(WIN32)
+        add_test(NAME qilin_portable_paths_test COMMAND ${CMAKE_COMMAND}
+                 "-DPROGRAM=$<TARGET_FILE:qilin_paths_test>"
+                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/portable-paths-check/$<CONFIG>"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/portable_paths_test.cmake")
+    endif()
 
     # The texture decoder and the renderer, without the game (the renderer's part
     # skips where there's no Vulkan 1.3 device; the test then exits 77).

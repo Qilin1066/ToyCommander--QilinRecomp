@@ -392,6 +392,11 @@ std::expected<Command, std::string> game_command(const Kit& kit, const fs::path&
     c.out = kit.run_log();
     c.err = kit.run_errors();
     c.build_tool = false;
+#if defined(_WIN32)
+    // The game runs from work/, while its saves, settings, log and caches
+    // belong to the same data folder as the launcher.
+    c.environment.emplace_back("QILIN_SAVE_DIR", show(fs::absolute(kit.user)));
+#endif
     return c;
 }
 

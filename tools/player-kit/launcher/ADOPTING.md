@@ -36,7 +36,7 @@ Every project's recompiler implements it. The launcher runs `game.txt`'s `identi
 
 | Key | Default | What |
 |---|---|---|
-| `game` | (required) | short name: the per-user data folder (`qilin/<game>`), the release tags. A plain name. |
+| `game` | (required) | short name: the data folder (`data/<game>` beside the launcher on Windows, per-user `qilin/<game>` elsewhere), the release tags. A plain name. |
 | `title` | (required) | "Toy Commander": the window, `Play <title>`, the shortcut. |
 | `exe` | (required) | the game's program in `work/` (`ToyCommander.exe`; no `.exe` on Linux and macOS). |
 | `build` | (required) | the supported build's name, "Toy Commander (USA)". |
@@ -161,7 +161,7 @@ ios_settings = QILIN_GAME=wiiplay "QILIN_DISPLAY_NAME=Wii Play" PRODUCT_NAME=wii
 
 What changes for a game of several:
 
-- **Its own folders.** Its data folder is `qilin/<game>` (its remembered disc, its object cache, `file-hashes.txt`, the game's saves); with `QILIN_SAVE_DIR`, `<that folder>/<game>`. Its build is `work/<game>/` (macOS: the data folder's `work/`, as before), so `{gen}` is `work/<game>/gen`.
+- **Its own folders.** On Windows its data folder is `data/<game>` beside the launcher; on other systems it is the per-user `qilin/<game>` (its remembered disc, its object cache, `file-hashes.txt`, the game's saves). With `QILIN_SAVE_DIR`, `<that folder>/<game>`. Its build is `work/<game>/` (macOS: the data folder's `work/`, as before), so `{gen}` is `work/<game>/gen`. On Windows the launcher passes each game's resolved data folder to it as `QILIN_SAVE_DIR`, so the runtime and launcher agree even for several games or a relative override.
 - **`build-flags.txt` is the kit's, for every game**, with `$game` for the game's name: `libs = $kit/lib/lib$game.a $kit/lib/libwii_kit.a ...` links the runtime the games share and the game's own small part. (`$game` works in a download of one game too.) The game's identity takes in its own `games/<name>.txt` as well, so a change to one game's definition rebuilds that game alone.
 - **The window** lists every game with its state (not set up, waiting, building, ready, failed) and its buttons: choose its disc, Play, choose another, build again, a shortcut, "Play on iPad" (macOS), Remove. Remove deletes `work/<game>`, its object cache and its remembered disc; its saves and settings stay. One build runs at a time; others wait their turn. At start-up only the games with a remembered disc are checked and, if the kit changed (an update), built again; the rest stay "not set up".
 - **Identification routes the disc.** A disc dropped onto the window is checked with each game's `identify` in turn, and sets up the first game whose identify says it is its build. If none does, the player is told what it is (the `title`, `id` and `version` identify gave) and which game it would have to be: the one whose `build` (or `title`) has the same name before its region in brackets ("Wii Sports (Europe)" for "Wii Sports (USA)"), else all of them. A disc chosen with one game's button is checked for that game first; if it is another game's, that game is set up, and if it is none, that game's identify's message is shown. So identify's message for a wrong disc should name what it is.
@@ -220,6 +220,8 @@ What changes for a game of several:
 - Placeholders are replaced after splitting: `{input}` with spaces is safe unquoted, but a literal argument with spaces needs quotes.
 
 ## Changes that need the projects
+
+- Launcher 9: Windows downloads use `data/<game>` beside the launcher instead of AppData, and pass that folder to the game through `QILIN_SAVE_DIR`. The runtime must honour that variable. Copy existing `%LOCALAPPDATA%/qilin/<game>` contents into `data/<game>` once to retain old saves and settings. Updates and builds preserve `data/`; new downloads in separate folders need that folder copied across. macOS and Linux keep their existing per-user locations.
 
 - Launcher 8: nothing for projects with one game per download; copy the folder again. A download may now carry several games (above, "Several games in one download"): `games` in game.txt and a `kit/games/<name>.txt` per game. New and optional everywhere: `$game` in `build-flags.txt`, `ios_settings` in game.txt, `game_lib` (and `$game` in `kit_lib`) in the iOS kit's `build-flags.txt`. The test stub's `identify` also answers `for:<build>` inputs (right for `--build <build>`).
 

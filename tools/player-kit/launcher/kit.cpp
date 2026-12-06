@@ -233,9 +233,13 @@ std::expected<Kit, std::string> make_kit(const fs::path& launcher, const Layout&
         k.user = from_utf8(save);  // as the game has it
         if (!definition.empty()) k.user /= from_utf8(k.game);
     } else {
+#if defined(_WIN32)
+        k.user = k.top / "data" / from_utf8(k.game);
+#else
         const fs::path base = user_data_base();
         if (base.empty()) return std::unexpected(std::string("This system names no folder for your saves (no LOCALAPPDATA or HOME)."));
         k.user = base / "qilin" / from_utf8(k.game);
+#endif
     }
     if (layout.app_bundle) k.work = k.user / "work";
     else k.work = definition.empty() ? k.top / "work" : k.top / "work" / from_utf8(k.game);
