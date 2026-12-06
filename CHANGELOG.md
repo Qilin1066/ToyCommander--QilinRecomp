@@ -6,7 +6,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
-- Windows downloads keep settings, saves, logs, captures and caches in `data/<game>/` beside the launcher, preserved through updates and recompilation (issue #5). Existing AppData files can be copied there; `QILIN_SAVE_DIR` still overrides the location.
+- Windows downloads keep settings, saves, logs, captures and caches in `data/<game>/` beside the launcher, preserved through updates and recompilation (issue #5). The switch from AppData starts fresh once and leaves the old files alone; `QILIN_SAVE_DIR` still overrides the location.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.17.0] - 2026-12-04

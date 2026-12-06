@@ -221,7 +221,7 @@ What changes for a game of several:
 
 ## Changes that need the projects
 
-- Launcher 9: Windows downloads use `data/<game>` beside the launcher instead of AppData, and pass that folder to the game through `QILIN_SAVE_DIR`. The runtime must honour that variable. Copy existing `%LOCALAPPDATA%/qilin/<game>` contents into `data/<game>` once to retain old saves and settings. Updates and builds preserve `data/`; new downloads in separate folders need that folder copied across. macOS and Linux keep their existing per-user locations.
+- Launcher 9: Windows downloads use `data/<game>` beside the launcher instead of AppData, and pass that folder to the game through `QILIN_SAVE_DIR`. The runtime must honour that variable. The switch starts fresh once; existing AppData files are left alone. Subsequent updates and builds preserve `data/`; new downloads in separate folders need that folder copied across. macOS and Linux keep their existing per-user locations.
 
 - Launcher 8: nothing for projects with one game per download; copy the folder again. A download may now carry several games (above, "Several games in one download"): `games` in game.txt and a `kit/games/<name>.txt` per game. New and optional everywhere: `$game` in `build-flags.txt`, `ios_settings` in game.txt, `game_lib` (and `$game` in `kit_lib`) in the iOS kit's `build-flags.txt`. The test stub's `identify` also answers `for:<build>` inputs (right for `--build <build>`).
 

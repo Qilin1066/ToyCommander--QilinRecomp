@@ -62,9 +62,10 @@ The F1 menu saves its settings there in @GAME@.ini. Copy the whole download
 folder to carry your settings and saves with it. The disc image must still
 be available; choose it again if its path changes.
 
-Upgrading from an older version: copy the contents of
-%LOCALAPPDATA%\qilin\@GAME@ into data\@GAME@ to keep your existing settings,
-saves and remembered disc. QILIN_SAVE_DIR still overrides the data folder.
+The switch from AppData starts fresh once: choose your disc again and set
+your preferences. Old AppData files are left alone. Subsequent updates and
+recompilation keep the portable settings and saves. QILIN_SAVE_DIR still
+overrides the data folder.
 
 
 What's in here
