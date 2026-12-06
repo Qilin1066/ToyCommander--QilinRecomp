@@ -364,7 +364,7 @@ if(QILIN_HOST)
     # skips where there's no Vulkan 1.3 device; the test then exits 77).
     add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp)
     target_include_directories(dreamcast_render_test PRIVATE dreamcast/src recomp/runtime)
-    target_link_libraries(dreamcast_render_test PRIVATE qilin_host_toycommander qilin_warnings)
+    target_link_libraries(dreamcast_render_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
     add_test(NAME dreamcast_render_test COMMAND dreamcast_render_test)
     set_tests_properties(dreamcast_render_test PROPERTIES SKIP_RETURN_CODE 77)
 
