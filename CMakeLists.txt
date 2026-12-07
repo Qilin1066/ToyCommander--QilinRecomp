@@ -653,3 +653,29 @@ if(QILIN_DCREF)
     target_link_libraries(qilin_dcref PRIVATE qilin_warnings ${CMAKE_DL_LIBS})
     qilin_tool(qilin_dcref)
 endif()
+
+# Executable loading must reject oversized files before allocating their contents.
+add_executable(qilin_boot_load_test recomp/tests/boot_load_test.cpp)
+target_link_libraries(qilin_boot_load_test PRIVATE qilin_disc qilin_warnings)
+qilin_tool(qilin_boot_load_test)
+add_test(NAME qilin_boot_load_test COMMAND qilin_boot_load_test "${CMAKE_CURRENT_BINARY_DIR}/boot-load-check-$<CONFIG>")
+
+add_executable(qilin_audio_range_test recomp/tests/audio_range_test.cpp)
+target_link_libraries(qilin_audio_range_test PRIVATE qilin_disc qilin_warnings)
+qilin_tool(qilin_audio_range_test)
+add_test(NAME qilin_audio_range_test COMMAND qilin_audio_range_test "${CMAKE_CURRENT_BINARY_DIR}/audio-range-check-$<CONFIG>")
+
+add_executable(qilin_byte_read_test recomp/tests/byte_read_test.cpp)
+target_link_libraries(qilin_byte_read_test PRIVATE qilin_disc qilin_warnings)
+qilin_tool(qilin_byte_read_test)
+add_test(NAME qilin_byte_read_test COMMAND qilin_byte_read_test)
+
+add_executable(qilin_cue_time_test recomp/tests/cue_time_test.cpp)
+target_link_libraries(qilin_cue_time_test PRIVATE qilin_disc qilin_warnings)
+qilin_tool(qilin_cue_time_test)
+add_test(NAME qilin_cue_time_test COMMAND qilin_cue_time_test "${CMAKE_CURRENT_BINARY_DIR}/cue-time-check-$<CONFIG>")
+
+add_executable(qilin_disc_text_test recomp/tests/disc_text_test.cpp)
+target_link_libraries(qilin_disc_text_test PRIVATE qilin_disc qilin_warnings)
+qilin_tool(qilin_disc_text_test)
+add_test(NAME qilin_disc_text_test COMMAND qilin_disc_text_test "${CMAKE_CURRENT_BINARY_DIR}/disc-text-check-$<CONFIG>")

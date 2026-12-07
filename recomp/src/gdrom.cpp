@@ -38,7 +38,9 @@ std::expected<uint32_t, std::string> parse_msf(std::string_view s) {
         at = colon + 1;
     }
     if (v[1] >= 60 || v[2] >= 75) return fail("bad time '" + std::string(s) + "'");
-    return (v[0] * 60 + v[1]) * 75 + v[2];
+    const uint64_t sectors = (uint64_t(v[0]) * 60 + v[1]) * 75 + v[2];
+    if (sectors > UINT32_MAX) return fail("bad time '" + std::string(s) + "'");
+    return static_cast<uint32_t>(sectors);
 }
 
 constexpr uint8_t kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
@@ -67,6 +69,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     };
     while (std::getline(f, raw)) {
         ++line_no;
+        if (line_no == 1 && raw.starts_with("\xEF\xBB\xBF")) raw.erase(0, 3);
         const std::string line = trimmed(raw);
         if (line.empty()) continue;
         std::istringstream words(line);
@@ -273,6 +276,7 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
     Disc disc;
     while (std::getline(f, raw)) {
         ++line_no;
+        if (line_no == 1 && raw.starts_with("\xEF\xBB\xBF")) raw.erase(0, 3);
         const std::string line = trimmed(raw);
         if (line.empty()) continue;
         const std::string where = name + " line " + std::to_string(line_no) + ": ";
@@ -486,6 +490,15 @@ std::expected<std::vector<int16_t>, std::string> Disc::read_audio(uint32_t secto
 }
 
 std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) {
+    // Validate the whole request before resizing samples: guest counts can be malformed.
+    const uint64_t end = uint64_t(sector) + count;
+    if (end > (uint64_t{1} << 32)) return fail("audio read crosses the sector address space");
+    for (uint64_t at = sector; at < end;) {
+        const Track* track = track_at(*disc_, static_cast<uint32_t>(at));
+        if (!track) return fail("sector " + std::to_string(at) + " is not on the disc");
+        if (!track->audio) return fail("sector " + std::to_string(at) + " is in data track " + std::to_string(track->number));
+        at = std::min(end, uint64_t(track->file_start) + track->sectors);
+    }
     out.resize(size_t{count} * (kRawSector / 2));
     uint8_t raw[kRawSector];
     for (uint32_t n = 0; n < count; ++n, ++sector) {
@@ -512,7 +525,7 @@ std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t cou
 }
 
 std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uint64_t bytes) const {
-    const uint64_t sectors = (bytes + kSectorData - 1) / kSectorData;
+    const uint64_t sectors = bytes / kSectorData + (bytes % kSectorData != 0);
     if (sectors > 0xFFFFFFFFu) return fail("a read of " + std::to_string(bytes) + " bytes");
     std::vector<uint8_t> out(sectors * kSectorData);
     DataReader reader(*this);
