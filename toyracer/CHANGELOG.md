@@ -6,6 +6,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+- Fixed the shared renderer's MSAA transparency seams: sample coverage is preserved and transparent fragments are blended per sample before resolving. GPUs without optional post-depth coverage support use triangle sorting with MSAA; the Vulkan 1.3 baseline is unchanged. Includes GPU ribbon, occlusion and fallback regressions.
 - The shared renderer supports optional per-player HUD placement for Toy Commander. Toy Racer keeps its existing placement and does not show the new controls.
 
 ## [0.10.1] - 2026-12-07

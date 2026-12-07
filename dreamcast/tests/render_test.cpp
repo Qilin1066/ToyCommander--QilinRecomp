@@ -579,6 +579,67 @@ int renderer() {
         expect(pixel_is(by_triangle, 44, 4, 127, 64, 0), "triangle sort: the upper-left triangle, farther, blended first");
         expect(pixel_is(by_triangle, 60, 24, 0, 0, 255), "triangle sort: nothing behind an opaque surface");
     }
+    std::printf("render_test: post-depth coverage %s\n", display.gpu().post_depth_coverage ? "available" : "unavailable (MSAA fallback)");
+    // A uniformly translucent ribbon must not reveal its internal triangle
+    // edges with MSAA. Issue #4's wing trails exposed this as a spider web.
+    for (unsigned samples : {1u, 2u, 4u, 8u}) {
+        if (samples > display.gpu().max_samples) continue;
+        r.set_msaa(samples);
+        ta::Scene ribbon;
+        const uint32_t ge = 6u << 29, no_write = 1u << 26;
+        const uint32_t alpha_blend = 4u << 29 | 5u << 26 | 1u << 20 | no_fog;
+        add_quad(ribbon, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.1f, {0, 0, 0, 1});
+        add_quad(ribbon, ta::kTranslucent, 0, ge | no_write, alpha_blend, 8, 8, 56, 40, 0.5f, {1, 1, 1, 0.4f});
+        draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        const auto sorted = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        const auto reference = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = true; });
+        int worst = 0;
+        for (size_t i = 0; i < sorted.size(); i += 4)
+            for (unsigned c = 0; c < 4; ++c) worst = std::max(worst, std::abs(int(sorted[i + c]) - int(reference[i + c])));
+        if (worst > 2) std::printf("render_test: ribbon at %ux MSAA differs by %d\n", samples, worst);
+        expect(worst <= 2, "auto-sort MSAA: a translucent ribbon has no seams or incorrect edge coverage");
+        if (samples == 4) {
+            r.set_anisotropy(16);
+            const auto filtered = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = false; });
+            expect(filtered == sorted, "auto-sort MSAA: changing texture filtering keeps the background descriptor valid");
+            r.set_anisotropy(1);
+        }
+        // An opaque diagonal hides only some samples of boundary pixels.
+        // The transparent pass must preserve their individual background colours.
+        const size_t occluder = add_quad(ribbon, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.9f, {1, 0, 0, 1});
+        ribbon.strips[occluder].count = 3;
+        const auto occluded = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        const auto expected = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = true; });
+        worst = 0;
+        for (size_t i = 0; i < occluded.size(); i += 4)
+            for (unsigned c = 0; c < 4; ++c) worst = std::max(worst, std::abs(int(occluded[i + c]) - int(expected[i + c])));
+        if (worst > 2) std::printf("render_test: occluded ribbon at %ux MSAA differs by %d\n", samples, worst);
+        expect(worst <= 2, "auto-sort MSAA: opaque edges occlude the right samples of the ribbon");
+    }
+    r.set_msaa(1);
+
+    // Model a GPU without the optional post-depth coverage extension. It
+    // must still render with MSAA, using the established triangle sorter.
+    {
+        const bool post_depth = display.gpu().post_depth_coverage;
+        display.gpu().post_depth_coverage = false;
+        dreamcast::renderer::Renderer fallback(display.gpu(), 1);
+        display.gpu().post_depth_coverage = post_depth;
+        ta::Scene ribbon;
+        const uint32_t ge = 6u << 29, alpha_blend = 4u << 29 | 5u << 26 | 1u << 20 | no_fog;
+        add_quad(ribbon, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.1f, {0, 0, 0, 1});
+        add_quad(ribbon, ta::kTranslucent, 0, ge | 1u << 26, alpha_blend, 8, 8, 56, 40, 0.5f, {1, 1, 1, 0.4f});
+        dreamcast::renderer::Source s;
+        s.scene = &ribbon, s.width = 64, s.height = 48, s.read = read_vram, s.generation = generation;
+        fallback.set_msaa(4);
+        s.presort = false;
+        fallback.draw(s);
+        const auto sorted = fallback.read_back();
+        s.presort = true;
+        fallback.draw(s);
+        expect(fallback.read_back() == sorted, "auto-sort MSAA: a GPU without post-depth coverage uses the seam-free fallback");
+    }
+
     // More fragments a pixel than the lists hold (one a pixel at first):
     // five additive layers of a tenth of red. The renderer reads the count
     // back and makes the lists longer, so the same scene drawn again is

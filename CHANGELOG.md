@@ -6,6 +6,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+- Fixed the spider-web lines inside the plane's wing trails with MSAA (TCB13's [issue #4](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/4)). The transparency sorter now keeps sample coverage and blends against each opaque colour sample before resolving, so adjoining triangles do not blend twice along their shared edges. GPUs without the optional post-depth coverage support use the existing triangle-sort fallback with MSAA. Covered by GPU ribbon, occlusion and fallback regressions at 1x, 2x, 4x and 8x MSAA.
 - Added **Display → HUD** placement (requested by TCB13 in [issue #6](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/6)): Original, or Custom with horizontal and vertical insets from 0 to 25% of each player's viewport. Corner HUD groups keep their size; central messages, menus and movies stay in place. Changes preview on the paused picture and are saved; Reset to original restores the default.
 
 ## [0.17.1] - 2026-12-07

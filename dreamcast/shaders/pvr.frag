@@ -1,4 +1,8 @@
 #version 450
+#ifdef POST_DEPTH_COVERAGE
+#extension GL_ARB_post_depth_coverage : require
+layout(post_depth_coverage) in;
+#endif
 // The PowerVR2's texture and shading processor for one polygon: the texture,
 // combined with the base colour as the TSP word's shading instruction says,
 // plus the offset (specular) colour.
@@ -106,7 +110,7 @@ layout(std430, set = 1, binding = 2) coherent buffer Nodes {
     uint count;
     uint capacity;
     uint width;
-    uint unused;
+    uint samples;
     uvec4 node[];
 } nodes;
 #endif
@@ -118,7 +122,7 @@ layout(push_constant) uniform Push {
                       // the translucent modifier volumes, 10-11 the user tile clip (2 inside, 3 outside), 12 vertex fog,
                       // 13 the fog table's second mode, 14 the colour clamp
     float alpha_ref;  // punch-through: texels below it are dropped
-    uint sort_word;   // SORTED: the source and destination blend factors (bits 31-29, 28-26), the draw's place (25-0)
+    uint sort_word;   // SORTED: blend factors (31-26), draw order (17-0); coverage is added in bits 25-18
     float shift;      // the draw's x on screen: x times screen.w plus this (pvr.vert)
     vec4 clip;        // the user tile clip: x0, y0, x1, y1 in scene pixels (x1, y1 excluded)
 } push;
@@ -168,11 +172,15 @@ void main() {
     c.a = 1.0;
 #endif
 #ifdef SORTED
+    // Shared triangle edges cover disjoint MSAA samples, not two complete
+    // pixels. Preserve that mask for the per-sample blend in sort.comp.
+    const uint coverage = uint(gl_SampleMaskIn[0]) & 255u;
+    if (coverage == 0u) discard;
     const uint n = atomicAdd(nodes.count, 1u);
     if (n < nodes.capacity) {  // over: dropped, and the renderer makes the list longer for the next frame
         const uint pixel = uint(gl_FragCoord.y) * nodes.width + uint(gl_FragCoord.x);
         const uint next = atomicExchange(heads.head[pixel], n);
-        nodes.node[n] = uvec4(packUnorm4x8(c), floatBitsToUint(gl_FragCoord.z), push.sort_word, next);
+        nodes.node[n] = uvec4(packUnorm4x8(c), floatBitsToUint(gl_FragCoord.z), push.sort_word | (coverage << 18), next);
     }
     colour = vec4(0.0);  // not written (the pipeline's mask)
 #else

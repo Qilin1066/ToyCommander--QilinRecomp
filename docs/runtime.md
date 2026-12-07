@@ -24,6 +24,16 @@ The game supplies active player rectangles from its camera records (`0x8C0D5904`
 
 `dreamcast_hud_test` covers percentages, aspect ratios from 4:3 to 32:9, rigid groups, unchanged central/world graphics and two-/four-player layouts. `dreamcast_settings_test` covers persistence and invalid values; `dreamcast_render_test` checks the actual GPU output, tile clips and restoring the original pixels. Gameplay was also checked in the kitchen at 2560×1080 with 5% insets; split-screen placement is covered by synthetic layouts, with multiplayer gameplay still to be checked.
 
+## MSAA transparency coverage
+
+TCB13's [issue #4](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/4) showed a web of lines inside the wing trails with 4x MSAA. The trails themselves are game geometry; the internal seams came from the per-pixel transparency lists treating two triangles' disjoint sample coverage as two whole-pixel layers. The old resolve also blended against the already-resolved opaque colour, losing opaque-edge coverage.
+
+Each 16-byte list node now packs the sample coverage into bits 25–18 of its sort word, with draw order in bits 17–0 and the existing blend factors in bits 31–26. The MSAA fragment variant uses `VK_EXT_post_depth_coverage` to retain only samples that passed early depth/stencil tests. The resolve reads the retained multisampled opaque colour, blends each covered sample independently and averages the finished samples. Node size and list-head count are unchanged. A separate background sampler survives changes to texture filtering. More than 262,144 translucent draws, unavailable post-depth coverage, or an unsupported sampled multisample format use the existing triangle-sort fallback; without MSAA the normal per-pixel path remains available. No additional Vulkan feature is required to run either game.
+
+`dreamcast_render_test` compares a translucent ribbon's RGBA output with ordinary blending at 1x, 2x, 4x and 8x MSAA, including a diagonal opaque occluder, a filtering change, and a simulated GPU without post-depth coverage. The old implementation failed six seam/occlusion checks; the fixed paths pass. Shader sources and their committed SPIR-V are checked by `tools/build_shaders.py --check`.
+
+A headless kitchen flight at 4x internal resolution, 16x anisotropic filtering and 4x MSAA on a GTX 1080 Ti also drew smooth wing trails (picture 2,800, inspected), and ran until the 85-second diagnostic timeout. The original game's vertex data and trail colours are unchanged.
+
 ## The pieces (`recomp/runtime/`)
 - **`guest.hpp`:** the context, memory access and the helpers the lifted code calls, and `rt::replaced`.
 - **`memory.*`:** 4 GB of host address space reserved for the guest's (`base + addr`), with only what is committed backed: RAM, 16 MB at `0x8C000000`, where the game is linked to use it.

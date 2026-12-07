@@ -73,7 +73,7 @@ struct Push {
     float screen[4];
     uint32_t flags;
     float alpha_ref;
-    uint32_t sort_word;  // sorted translucent draws: the blend factors (bits 31-29, 28-26), the draw's place (25-0)
+    uint32_t sort_word;  // sorted translucent draws: blend factors (31-26), draw order (17-0)
     float shift;    // the draw's x on screen: x times screen[3] plus this (the widened picture, Source::widen)
     float clip[4];  // the user tile clip, scene pixels: x0, y0, x1, y1 (exclusive)
 };
@@ -131,6 +131,9 @@ constexpr uint32_t kSortedKey = 0x200u;
 // The per-pixel lists' nodes: 16 bytes each, after a header of 16 (count, capacity, width).
 constexpr VkDeviceSize kNodeBytes = 16, kNodesHeader = 16;
 constexpr uint32_t kNoNode = 0xFFFFFFFFu;
+// A node's sort word: blend factors (31-26), sample coverage (25-18),
+// draw order (17-0). Keep the node at 16 bytes, including with 8x MSAA.
+constexpr uint32_t kSortOrderMask = 0x0003FFFFu;
 // A draw's flag (pvr.frag's bit 6): darken where inside a translucent modifier volume.
 constexpr uint32_t kInVolumesFlag = 0x40u;
 constexpr uint32_t kMaxVolumes = 64;  // pvr.frag's array
@@ -413,6 +416,7 @@ struct Renderer::Impl {
     std::vector<VkDescriptorPool> set_pools;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE, frag_punch = VK_NULL_HANDLE, frag_sorted = VK_NULL_HANDLE;
+    VkShaderModule frag_sorted_msaa = VK_NULL_HANDLE;
     // The translucent list's per-pixel sort (auto-sort mode), where the device
     // has fragment-shader atomics: the lists' heads (one a pixel) and nodes,
     // the node count read back to make the lists longer when a frame wanted
@@ -421,12 +425,14 @@ struct Renderer::Impl {
     bool per_pixel_sort = true;  // set_per_pixel_sort: off, the triangle sort even where the device can do better
     Buffer heads{}, nodes{}, node_count{};
     uint32_t node_capacity = 0;
-    VkShaderModule sort_module = VK_NULL_HANDLE;
+    VkSampleCountFlags sort_sample_counts = VK_SAMPLE_COUNT_1_BIT;
+    VkShaderModule sort_module = VK_NULL_HANDLE, sort_msaa_module = VK_NULL_HANDLE;
     VkDescriptorSetLayout sort_set_layout = VK_NULL_HANDLE;
     VkPipelineLayout sort_layout = VK_NULL_HANDLE;
-    VkPipeline sort_pipeline = VK_NULL_HANDLE;
+    VkPipeline sort_pipeline = VK_NULL_HANDLE, sort_msaa_pipeline = VK_NULL_HANDLE;
     VkDescriptorPool sort_pool = VK_NULL_HANDLE;
     VkDescriptorSet sort_set = VK_NULL_HANDLE;
+    VkSampler sort_sampler = VK_NULL_HANDLE;  // MSAA background; independent of texture-filter settings
     // Bumped whenever a buffer or image the frame's set or the sort's set
     // names is made again: a new one can come back with the old one's handle,
     // so the sets are written again by this, not by comparing handles.
@@ -586,16 +592,28 @@ struct Renderer::Impl {
         std::memset(node_count.mapped, 0, 4);
         if (!sorting) return;
         frag_sorted = module(kPvrFragSorted, sizeof kPvrFragSorted);
+        // MSAA lists need post-depth sample coverage and a sampleable colour
+        // attachment. Otherwise retain the existing triangle-sort fallback.
+        if (gpu.post_depth_coverage) {
+            VkImageFormatProperties properties{};
+            if (vkGetPhysicalDeviceImageFormatProperties(gpu.physical, kColourFormat, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &properties) == VK_SUCCESS) {
+                sort_sample_counts |= properties.sampleCounts;
+                frag_sorted_msaa = module(kPvrFragSortedMsaa, sizeof kPvrFragSortedMsaa);
+            }
+        }
         sort_module = module(kSortComp, sizeof kSortComp);
-        VkDescriptorSetLayoutBinding b[3]{};
-        for (uint32_t k = 0; k < 3; ++k) {
+        sort_msaa_module = module(kSortCompMsaa, sizeof kSortCompMsaa);
+        VkDescriptorSetLayoutBinding b[4]{};
+        for (uint32_t k = 0; k < 4; ++k) {
             b[k].binding = k;
-            b[k].descriptorType = k == 0 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            b[k].descriptorType = k == 0 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE :
+                                  k == 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             b[k].descriptorCount = 1;
             b[k].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         }
         VkDescriptorSetLayoutCreateInfo sli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        sli.bindingCount = 3;
+        sli.bindingCount = 4;
         sli.pBindings = b;
         check(vkCreateDescriptorSetLayout(gpu.device, &sli, nullptr, &sort_set_layout), "vkCreateDescriptorSetLayout");
         const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
@@ -612,10 +630,13 @@ struct Renderer::Impl {
         ci.stage.pName = "main";
         ci.layout = sort_layout;
         check(vkCreateComputePipelines(gpu.device, pipeline_cache, 1, &ci, nullptr, &sort_pipeline), "vkCreateComputePipelines");
-        const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}};
+        ci.stage.module = sort_msaa_module;
+        check(vkCreateComputePipelines(gpu.device, pipeline_cache, 1, &ci, nullptr, &sort_msaa_pipeline), "vkCreateComputePipelines (MSAA)");
+        const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
+                                                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dpi.maxSets = 1;
-        dpi.poolSizeCount = 2;
+        dpi.poolSizeCount = 3;
         dpi.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(gpu.device, &dpi, nullptr, &sort_pool), "vkCreateDescriptorPool");
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -623,6 +644,11 @@ struct Renderer::Impl {
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &sort_set_layout;
         check(vkAllocateDescriptorSets(gpu.device, &ai, &sort_set), "vkAllocateDescriptorSets");
+        VkSamplerCreateInfo sampler_info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler_info.magFilter = sampler_info.minFilter = VK_FILTER_NEAREST;
+        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler_info.addressModeU = sampler_info.addressModeV = sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        check(vkCreateSampler(gpu.device, &sampler_info, nullptr, &sort_sampler), "vkCreateSampler (MSAA background)");
     }
 
     // The lists for a picture of `picture_pixels`: the heads one a pixel, the nodes
@@ -678,9 +704,10 @@ struct Renderer::Impl {
         }
         if (samples > 1 && (!multisampled.image || multisampled.width < w || multisampled.height < h)) {
             wait();
+            ++remade;
             multisampled.destroy(gpu);
             multisampled = Image::create(gpu, std::max(w, multisampled.width), std::max(h, multisampled.height), kColourFormat,
-                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, 1, samples);
+                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | ((sorting && (sort_sample_counts & samples)) ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT), 1, samples);
         }
         return t;
     }
@@ -696,7 +723,7 @@ struct Renderer::Impl {
         stages[0].pName = "main";
         stages[1] = stages[0];
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = key & 0x80u ? frag_punch : key & kSortedKey ? frag_sorted : frag;
+        stages[1].module = key & 0x80u ? frag_punch : key & kSortedKey ? (samples > 1 ? frag_sorted_msaa : frag_sorted) : frag;
         const VkVertexInputBindingDescription binding{0, sizeof(HostVertex), VK_VERTEX_INPUT_RATE_VERTEX};
         const VkVertexInputAttributeDescription attributes[4] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(HostVertex, x)},
@@ -1408,22 +1435,27 @@ struct Renderer::Impl {
     // the next frame's size_lists.
     void resolve_lists(const Image& colour, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
         qilin::host::transition(cmd, colour.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+        if (samples > 1)
+            qilin::host::transition(cmd, multisampled.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         memory_barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
         // (Written while recording: draw waited for the last frame, the only other user of the set.)
         if (sort_set_written != remade || sort_set_view != colour.view) {
             const VkDescriptorImageInfo ii{VK_NULL_HANDLE, colour.view, VK_IMAGE_LAYOUT_GENERAL};
+            const VkDescriptorImageInfo ms{sort_sampler, multisampled.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             const VkDescriptorBufferInfo bi[2] = {{heads.buffer, 0, VK_WHOLE_SIZE}, {nodes.buffer, 0, VK_WHOLE_SIZE}};
-            VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            VkWriteDescriptorSet w[3]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
             w[0].dstSet = sort_set, w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             w[0].pImageInfo = &ii;
             w[1].dstSet = sort_set, w[1].dstBinding = 1, w[1].descriptorCount = 2, w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w[1].pBufferInfo = bi;
-            vkUpdateDescriptorSets(gpu.device, 2, w, 0, nullptr);
+            w[2].dstSet = sort_set, w[2].dstBinding = 3, w[2].descriptorCount = 1, w[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[2].pImageInfo = &ms;
+            vkUpdateDescriptorSets(gpu.device, samples > 1 ? 3u : 2u, w, 0, nullptr);
             sort_set_written = remade, sort_set_view = colour.view;
         }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sort_pipeline);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, samples > 1 ? sort_msaa_pipeline : sort_pipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sort_layout, 0, 1, &sort_set, 0, nullptr);
         const int32_t rect[4] = {int32_t(x0), int32_t(y0), int32_t(x1), int32_t(y1)};
         vkCmdPushConstants(cmd, sort_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof rect, rect);
@@ -1493,7 +1525,8 @@ struct Renderer::Impl {
         // The translucent list in auto-sort mode: sorted for each pixel where
         // the device can (each draw onto the per-pixel lists, with its blend
         // factors and its place in the order sent), else triangle by triangle.
-        const bool sorted = !src.presort && sorting && per_pixel_sort && draws.size() > translucent_draws;
+        const bool sorted = !src.presort && sorting && per_pixel_sort && draws.size() > translucent_draws &&
+                            draws.size() - translucent_draws <= kSortOrderMask + 1u && (sort_sample_counts & samples);
         if (!src.presort && !sorted) sort_translucent(translucent_draws, translucent_indices);
         if (sorted) {
             size_lists(colour.width * colour.height);
@@ -1501,7 +1534,7 @@ struct Renderer::Impl {
                 Draw& d = draws[i];
                 const uint32_t sf = d.pipeline & 1u ? (d.pipeline >> 1) & 7u : 1u, df = d.pipeline & 1u ? (d.pipeline >> 4) & 7u : 0u;
                 d.pipeline = kSortedKey;
-                d.sort_word = sf << 29 | df << 26 | (static_cast<uint32_t>(i - translucent_draws) & 0x03FFFFFFu);
+                d.sort_word = sf << 29 | df << 26 | static_cast<uint32_t>(i - translucent_draws);
             }
         }
         stats.draws = uint32_t(draws.size());
@@ -1578,7 +1611,7 @@ struct Renderer::Impl {
                                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
         if (sorted) {  // empty lists: every head none, no nodes
             vkCmdFillBuffer(cmd, heads.buffer, 0, VkDeviceSize{colour.width} * colour.height * 4, kNoNode);
-            const uint32_t header[4] = {0, node_capacity, colour.width, 0};
+            const uint32_t header[4] = {0, node_capacity, colour.width, samples};
             vkCmdUpdateBuffer(cmd, nodes.buffer, 0, sizeof header, header);
             memory_barrier(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -1589,7 +1622,7 @@ struct Renderer::Impl {
         ca.imageView = msaa ? multisampled.view : colour.view;
         ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        ca.storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        ca.storeOp = msaa && !sorted ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
         ca.clearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
         if (msaa) {  // each pixel's samples averaged into the picture at the end
             ca.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
@@ -1785,10 +1818,14 @@ struct Renderer::Impl {
         vkDestroyShaderModule(gpu.device, frag, nullptr);
         vkDestroyShaderModule(gpu.device, frag_punch, nullptr);
         if (frag_sorted) vkDestroyShaderModule(gpu.device, frag_sorted, nullptr);
+        if (frag_sorted_msaa) vkDestroyShaderModule(gpu.device, frag_sorted_msaa, nullptr);
         if (sort_module) vkDestroyShaderModule(gpu.device, sort_module, nullptr);
+        if (sort_msaa_module) vkDestroyShaderModule(gpu.device, sort_msaa_module, nullptr);
         if (sort_pipeline) vkDestroyPipeline(gpu.device, sort_pipeline, nullptr);
+        if (sort_msaa_pipeline) vkDestroyPipeline(gpu.device, sort_msaa_pipeline, nullptr);
         if (sort_layout) vkDestroyPipelineLayout(gpu.device, sort_layout, nullptr);
         if (sort_pool) vkDestroyDescriptorPool(gpu.device, sort_pool, nullptr);
+        if (sort_sampler) vkDestroySampler(gpu.device, sort_sampler, nullptr);
         if (sort_set_layout) vkDestroyDescriptorSetLayout(gpu.device, sort_set_layout, nullptr);
         heads.destroy(gpu), nodes.destroy(gpu), node_count.destroy(gpu);
         vkDestroyPipelineLayout(gpu.device, layout, nullptr);
