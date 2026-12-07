@@ -79,6 +79,7 @@ int main() {
     check(SDL_InitSubSystem(SDL_INIT_AUDIO), "another component owns audio");
     {
         qilin::host::Display d(o);  // SDL_Init again: counted, harmless
+        std::printf("padtest: test window has input focus: %s\n", d.focused() ? "yes" : "no");
 
         namespace h = qilin::host;
         check(reaches(d, 0), "connected before the window: nothing held");
