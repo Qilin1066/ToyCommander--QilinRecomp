@@ -135,7 +135,7 @@ jobs:
       - name: Attach to the release
         if: env.BUILD == 'yes' && startsWith(github.ref, 'refs/tags/')
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ matrix.package }}
           TITLE: ${{ matrix.title }}
           DISC: ${{ matrix.disc }}
