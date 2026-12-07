@@ -311,8 +311,11 @@ int renderer() {
     r.set_msaa(1);
 
     // Custom HUD placement reaches the GPU with its user tile clip intact;
-    // restoring Original must reproduce the old pixels exactly.
-    {
+    // restoring Original must reproduce the old pixels exactly. Exercise the
+    // combined HUD/transparency paths with and without MSAA.
+    for (unsigned hud_samples : {1u, 4u}) {
+        if (hud_samples > display.gpu().max_samples) continue;
+        r.set_msaa(hud_samples);
         ta::Scene ui;
         const auto panel = [&](float x, float y, float w, float h, float red, float green, float blue) {
             ta::Strip s{};
@@ -351,6 +354,7 @@ int renderer() {
         r.draw(u);
         expect(r.read_back() == original, "HUD: Reset to Original restores the exact picture");
     }
+    r.set_msaa(1);
 
     // Cheap shadows: an opaque red quad over everything and a translucent
     // green one over the left quarter, both taking shadows (PCW bit 7); one
