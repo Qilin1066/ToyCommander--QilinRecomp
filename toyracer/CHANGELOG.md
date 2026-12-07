@@ -6,6 +6,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+- The shared renderer supports optional per-player HUD placement for Toy Commander. Toy Racer keeps its existing placement and does not show the new controls.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.10.0] - 2026-12-04

@@ -113,9 +113,10 @@ struct Draw {
     uint32_t clip = 0;  // the user tile clip's rectangle, a byte each (tiles), when the flags use it
     uint32_t sort_word = 0;  // pvr.frag's, for a sorted translucent draw
     bool overlay = false;    // a 2D overlay: not widened with the scene (Source::widen), centred
+    hud::Placement hud;
     bool same_state(const Draw& o) const {
         return pipeline == o.pipeline && set == o.set && flags == o.flags && depth == o.depth && depth_write == o.depth_write &&
-               stencil == o.stencil && clip == o.clip && sort_word == o.sort_word && overlay == o.overlay;
+               stencil == o.stencil && clip == o.clip && sort_word == o.sort_word && overlay == o.overlay && hud == o.hud;
     }
 };
 
@@ -1104,17 +1105,10 @@ struct Renderer::Impl {
     // picture (a fade, a flash: widened with the scene to cover it). A
     // picture across the whole screen stays a 4:3 picture, never stretched.
     static bool overlay(const Source& src, const ta::Strip& s, const ta::Vertex* v) {
-        const float z = v[0].z;
-        float x0 = v[0].x, x1 = v[0].x;
-        for (uint32_t k = 1; k < s.count; ++k) {
-            if (v[k].z != z) return false;
-            x0 = std::min(x0, v[k].x), x1 = std::max(x1, v[k].x);
-        }
-        if (depth_mode(s.isp) != 7 && !(z >= 0.5f)) return false;
-        return s.textured || x0 > 0.0f || x1 < float(src.width);
+        return hud::overlay(src.width, s, v);
     }
 
-    void add_strip(const Source& src, const ta::Strip& s, const ta::Vertex* v, bool background, int vol = 0) {
+    void add_strip(const Source& src, const ta::Strip& s, const ta::Vertex* v, bool background, int vol = 0, hud::Placement placement = {}) {
         if (s.count < 3) return;
         const uint32_t tsp = s.tsp[vol];
         const bool translucent = s.list == ta::kTranslucent, punch = s.list == ta::kPunchThrough;
@@ -1125,7 +1119,8 @@ struct Renderer::Impl {
                   shading(tsp) << 4;
         d.depth = background ? 7u : depth_mode(s.isp);
         d.depth_write = !z_write_off(s.isp);
-        d.overlay = !background && src.widen != 1.0f && overlay(src, s, v);
+        d.hud = placement;
+        d.overlay = !background && (src.widen != 1.0f || placement.player >= 0) && overlay(src, s, v);
         if (opaque_volumes && !translucent) d.stencil = !background && modified(s) ? Stencil::mark_shadow : Stencil::mark_none;
         if (vol == 1 && !translucent) {
             // Where the first volume's surface is the one seen and inside a
@@ -1164,7 +1159,7 @@ struct Renderer::Impl {
         // vertex's colour on all of them.
         const auto host = [&](const ta::Vertex& a, const ta::Vertex& c) {
             HostVertex h;
-            h.x = a.x, h.y = a.y, h.z = clean_z(a.z), h.u = a.u[vol], h.v = a.v[vol];
+            h.x = a.x, h.y = a.y + d.hud.y, h.z = clean_z(a.z), h.u = a.u[vol], h.v = a.v[vol];
             std::memcpy(h.base, c.base[vol], sizeof h.base), std::memcpy(h.offset, c.offset[vol], sizeof h.offset);
             return h;
         };
@@ -1476,6 +1471,7 @@ struct Renderer::Impl {
         opaque_volumes = any_opaque;
         translucent_volumes = any_translucent && collect_translucent_volumes(src, scene);
         if (src.background.count) add_strip(src, src.background, src.background_vertices, true);
+        const auto hud_positions = hud::place(scene, src.hud_viewports, src.width, src.widen, src.hud_options);
         size_t translucent_draws = 0, translucent_indices = 0;
         for (const ta::List list : {ta::kOpaque, ta::kPunchThrough, ta::kTranslucent}) {
             if (list == ta::kTranslucent) {
@@ -1484,8 +1480,9 @@ struct Renderer::Impl {
             }
             for (const ta::Strip& s : scene.strips) {
                 if (s.list != list) continue;
-                add_strip(src, s, scene.vertices.data() + s.first, false);
-                if (list == ta::kTranslucent && !cheap && modified(s)) add_strip(src, s, scene.vertices.data() + s.first, false, 1);
+                const auto position = hud_positions.empty() ? hud::Placement{} : hud_positions[size_t(&s - scene.strips.data())];
+                add_strip(src, s, scene.vertices.data() + s.first, false, 0, position);
+                if (list == ta::kTranslucent && !cheap && modified(s)) add_strip(src, s, scene.vertices.data() + s.first, false, 1, position);
             }
         }
         // From here on, the buffers, the per-pixel lists and the texture
@@ -1647,7 +1644,21 @@ struct Renderer::Impl {
         Stencil last_stencil = Stencil::off;
         VkDescriptorSet last_set = VK_NULL_HANDLE;
         decltype(push) pushed{};
+        int last_hud_player = -1;
         for (const Draw& d : draws) {
+            if (d.hud.player != last_hud_player) {
+                VkRect2D scissor = clip;
+                if (d.hud.player >= 0) {
+                    const auto& player = src.hud_viewports.player[unsigned(d.hud.player)];
+                    const uint32_t left = std::max(x0, uint32_t(std::max(0.0f, std::floor(player.x * across))));
+                    const uint32_t top = std::max(y0, uint32_t(std::max(0.0f, std::floor(player.y * float(scale)))));
+                    const uint32_t right = std::min(x1, uint32_t(std::ceil((player.x + player.width) * across)));
+                    const uint32_t bottom = std::min(y1, uint32_t(std::ceil((player.y + player.height) * float(scale))));
+                    scissor = {{int32_t(left), int32_t(top)}, {right > left ? right - left : 0, bottom > top ? bottom - top : 0}};
+                }
+                vkCmdSetScissor(cmd, 0, 1, &scissor);
+                last_hud_player = d.hud.player;
+            }
             if (d.pipeline != bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline(d.pipeline)), bound = d.pipeline;
             if (first || d.depth_write != last_depth_write) vkCmdSetDepthWriteEnable(cmd, d.depth_write), last_depth_write = d.depth_write;
             if (first || d.depth != last_depth)  // the hardware's modes are Vulkan's, in order
@@ -1660,9 +1671,11 @@ struct Renderer::Impl {
             // The scene widened about its middle; an overlay moved to the middle, its shape kept.
             push.screen[3] = d.overlay ? 1.0f : src.widen;
             push.shift = d.overlay ? (src.widen - 1.0f) * float(src.width) * 0.5f : 0.0f;
+            push.shift += d.hud.x;
             // The user tile clip, in scene pixels (tiles of 32), its maximum tile included.
             push.clip[0] = float(d.clip & 0xFFu) * 32.0f, push.clip[1] = float(d.clip >> 8 & 0xFFu) * 32.0f;
             push.clip[2] = float((d.clip >> 16 & 0xFFu) + 1) * 32.0f, push.clip[3] = float((d.clip >> 24) + 1) * 32.0f;
+            push.clip[1] += d.hud.y, push.clip[3] += d.hud.y;
             if (first || std::memcmp(&pushed, &push, sizeof push) != 0) {
                 vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
                 pushed = push;

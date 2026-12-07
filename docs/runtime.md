@@ -16,6 +16,14 @@ build/toycommander path/to/game.cue
 
 At build time `qilin lift --files 24` writes the lifted C++ into the build tree (`build/generated/toycommander`, never the source tree), and `toycommander` is linked from it and the library `toycommander_game` (everything else: the game's own code, `dreamcast/`, the runtime; the Windows download ships that library prebuilt, `tools/player-kit`). At run time `toycommander` reads the boot file from the disc dump again, checks that its SHA-256 is the one the program was lifted from (`g_lifted_sha256` in the generated `table.cpp`), and boots it. While the port is being brought up it is built with checked memory (`QILIN_RUN_CHECKED`, on by default), so a stray access stops, naming the instruction.
 
+## HUD placement (Toy Commander)
+
+F1 → Display → HUD offers Original (the default) and Custom. In Custom, horizontal and vertical insets are whole percentages from 0 to 25 of each player's viewport; 0 keeps a minimum padding of two game pixels. The settings file's `[display]` keys are `hud_placement = original|custom`, `hud_inset_x` and `hud_inset_y`. Changes are previewed on the paused picture and saved by the menu. Reset to original clears both insets and restores Original.
+
+The game supplies active player rectangles from its camera records (`0x8C0D5904`, stride `0x26C`, integer x/y/width/height at `+0x64..+0x70`). The mission flags (`0x8C0A4110`) and each camera's player object gate this metadata, so menus, movies and paused/transition screens supply no HUD viewports. `hud.cpp` joins nearby flat overlay pieces into groups, then anchors only corner groups; centred messages, crosshairs, full-screen fades and 3D geometry stay put. The renderer translates groups without scaling and clips each to its own widened player viewport. The normal centred-overlay path remains the default. Toy Racer does not expose this setting.
+
+`dreamcast_hud_test` covers percentages, aspect ratios from 4:3 to 32:9, rigid groups, unchanged central/world graphics and two-/four-player layouts. `dreamcast_settings_test` covers persistence and invalid values; `dreamcast_render_test` checks the actual GPU output, tile clips and restoring the original pixels. Gameplay was also checked in the kitchen at 2560×1080 with 5% insets; split-screen placement is covered by synthetic layouts, with multiplayer gameplay still to be checked.
+
 ## The pieces (`recomp/runtime/`)
 - **`guest.hpp`:** the context, memory access and the helpers the lifted code calls, and `rt::replaced`.
 - **`memory.*`:** 4 GB of host address space reserved for the guest's (`base + addr`), with only what is committed backed: RAM, 16 MB at `0x8C000000`, where the game is linked to use it.

@@ -6,6 +6,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+- Added **Display → HUD** placement (requested by TCB13 in [issue #6](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/6)): Original, or Custom with horizontal and vertical insets from 0 to 25% of each player's viewport. Corner HUD groups keep their size; central messages, menus and movies stay in place. Changes preview on the paused picture and are saved; Reset to original restores the default.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.17.0] - 2026-12-04

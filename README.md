@@ -26,6 +26,7 @@ Both games have all of these.
 - **Up to four controllers** — any gamepads, the keyboard on player one, and the Jump Pack as rumble with its strength adjustable; every control rebindable in the game
 - **Low latency** — vsync with at most one picture waiting, or vsync off; even frames on 144 Hz-class displays (120 Hz in full screen) and G-Sync, FreeSync and VRR support
 - **Settings menu in the game** — F1, Esc or Back + Start
+- **Adjustable Toy Commander HUD** — Display → HUD: Original, or Custom with horizontal and vertical edge insets (0–25% of each player's viewport), a live preview while paused and Reset to original
 - **Save history** — a copy of each save is kept before it changes, and the menu puts an earlier one back
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your disc; and the iPad, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
