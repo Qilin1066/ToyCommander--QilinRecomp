@@ -6,6 +6,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+- Fixed the spider-web lines inside the plane's wing trails with MSAA (TCB13's [issue #4](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/4)). The transparency sorter now keeps sample coverage and blends against each opaque colour sample before resolving, so adjoining triangles do not blend twice along their shared edges. GPUs without the optional post-depth coverage support use the existing triangle-sort fallback with MSAA. Covered by GPU ribbon, occlusion and fallback regressions at 1x, 2x, 4x and 8x MSAA.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.17.0] - 2026-12-04

@@ -6,6 +6,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+- Fixed the shared renderer's MSAA transparency seams: sample coverage is preserved and transparent fragments are blended per sample before resolving. GPUs without optional post-depth coverage support use triangle sorting with MSAA; the Vulkan 1.3 baseline is unchanged. Includes GPU ribbon, occlusion and fallback regressions.
 - Ported Road Rage cache-persistence handling: checked synced replacement preserves the previous cache on failure, pending writes retry without another pipeline, and shader compilation during a save remains pending.
 
 ## [0.10.0] - 2026-12-04

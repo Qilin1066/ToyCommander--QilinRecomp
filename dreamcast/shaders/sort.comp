@@ -7,12 +7,15 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, rgba8) uniform image2D picture;
+#ifdef MSAA
+layout(set = 0, binding = 3) uniform sampler2DMS background_samples;
+#endif
 layout(std430, set = 0, binding = 1) readonly buffer Heads { uint head[]; } heads;
 layout(std430, set = 0, binding = 2) readonly buffer Nodes {
     uint count;
     uint capacity;
     uint width;
-    uint unused;
+    uint samples;
     uvec4 node[];
 } nodes;
 
@@ -43,7 +46,7 @@ vec4 factor(uint f, bool source, vec4 s, vec4 d) {
 // a before b: farther, or as far and sent first.
 bool before(uvec4 a, uvec4 b) {
     const float za = uintBitsToFloat(a.y), zb = uintBitsToFloat(b.y);
-    return za < zb || (za == zb && (a.z & 0x03FFFFFFu) < (b.z & 0x03FFFFFFu));
+    return za < zb || (za == zb && (a.z & 0x0003FFFFu) < (b.z & 0x0003FFFFu));
 }
 
 void main() {
@@ -67,11 +70,20 @@ void main() {
         }
         list[j] = key;
     }
-    vec4 d = imageLoad(picture, q);
-    for (uint i = 0u; i < n; ++i) {
-        const vec4 s = unpackUnorm4x8(list[i].x);
-        const uint word = list[i].z;
-        d = clamp(s * factor(word >> 29, true, s, d) + d * factor((word >> 26) & 7u, false, s, d), 0.0, 1.0);
+    vec4 sum = vec4(0.0);
+    for (uint sample_index = 0u; sample_index < nodes.samples; ++sample_index) {
+#ifdef MSAA
+        vec4 d = texelFetch(background_samples, q, int(sample_index));
+#else
+        vec4 d = imageLoad(picture, q);
+#endif
+        for (uint i = 0u; i < n; ++i) {
+            const uint word = list[i].z;
+            if ((word & (1u << (18u + sample_index))) == 0u) continue;
+            const vec4 s = unpackUnorm4x8(list[i].x);
+            d = clamp(s * factor(word >> 29, true, s, d) + d * factor((word >> 26) & 7u, false, s, d), 0.0, 1.0);
+        }
+        sum += d;
     }
-    imageStore(picture, q, d);
+    imageStore(picture, q, sum / float(nodes.samples));
 }
