@@ -83,7 +83,7 @@ python3 "$here/launcher/make_icon.py" --png "$pkg/kit/icon.png"   # the menu ent
 # Every licence of what's included, by component.
 lic="$pkg/LICENSES"
 mkdir -p "$lic/$PACKAGE" "$lic/zig" "$lic/SDL3" "$lic/Dear ImGui" "$lic/Vulkan-Headers" "$lic/volk"
-cp "$root/LICENSE" "$lic/$PACKAGE/LICENSE.txt"  # GPL-3.0
+cp "$root/LICENSE" "$lic/$PACKAGE/LICENSE.txt"  # All rights reserved
 # zig's (MIT) and those of what it bundles, as zig ships them, at their
 # places in its folder: libc++, libc++abi and libunwind (the LLVM
 # licence), glibc's and musl's notices for their headers and stubs.

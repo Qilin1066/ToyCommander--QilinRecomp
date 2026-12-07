@@ -105,7 +105,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>$TITLE QilinRecomp $version, GPL-3.0. Built from your own disc; no game data included.</string>
+	<string>$TITLE QilinRecomp $version, All rights reserved. Built from your own disc; no game data included.</string>
 </dict>
 </plist>
 EOF
@@ -120,7 +120,7 @@ printf '%s\n' "$version" > "$kit/VERSION"
 # Every licence of what's included, by component.
 lic="$contents/Resources/LICENSES"
 mkdir -p "$lic/$PACKAGE" "$lic/SDL3" "$lic/Dear ImGui" "$lic/Vulkan-Headers" "$lic/volk" "$lic/MoltenVK"
-cp "$root/LICENSE" "$lic/$PACKAGE/LICENSE.txt"  # GPL-3.0
+cp "$root/LICENSE" "$lic/$PACKAGE/LICENSE.txt"  # All rights reserved
 cp "$build/_deps/sdl3-src/LICENSE.txt" "$lic/SDL3/"
 imgui=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_IMGUI:PATH=//p' "$build/CMakeCache.txt")
 [ -n "$imgui" ] || imgui="$build/_deps/imgui-src"
