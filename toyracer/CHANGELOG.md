@@ -6,6 +6,8 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+- The shared renderer supports optional per-player HUD placement for Toy Commander. Toy Racer keeps its existing placement and does not show the new controls.
+
 ## [0.10.1] - 2026-12-07
 
 - Windows downloads keep settings, saves, logs, captures and caches in `data/<game>/` beside the launcher, preserved through updates and recompilation (issue #5). The switch from AppData starts fresh once and leaves the old files alone; `QILIN_SAVE_DIR` still overrides the location.

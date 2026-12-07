@@ -6,6 +6,8 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+- Added **Display → HUD** placement (requested by TCB13 in [issue #6](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/6)): Original, or Custom with horizontal and vertical insets from 0 to 25% of each player's viewport. Corner HUD groups keep their size; central messages, menus and movies stay in place. Changes preview on the paused picture and are saved; Reset to original restores the default.
+
 ## [0.17.1] - 2026-12-07
 
 - Windows downloads keep settings, saves, logs, captures and caches in `data/<game>/` beside the launcher, preserved through updates and recompilation (issue #5). The switch from AppData starts fresh once and leaves the old files alone; `QILIN_SAVE_DIR` still overrides the location.
