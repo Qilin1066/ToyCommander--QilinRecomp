@@ -18,6 +18,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 - A sorted translucent list's depth writes hide nothing: in auto-sort mode one translucent polygon's depth write no longer keeps a farther one sent after it out (Metropolis Street Racer's issue 6, its fix d033b7d). A presorted list keeps its writes; `dreamcast_render_test` checks all three orders.
 - PowerVR: `PT_ALPHA_REF` starts at its reset value, 0xFF, so only opaque punch-through texels pass until the game sets its own threshold (18 Wheeler's fix 2ff3f5b; Toy Commander sets it, Toy Racer's boot file has no constant store to it).
 - Disc reader: a GD-ROM `.chd`'s track list read as chdman writes it: FRAMES includes PAD, the unused gap between tracks, and each track is aligned to four frames on its own in the file (18 Wheeler's fix 7e419db, checked there on chdman's images of a real disc).
+- Sound: the chip's DAC18B mode (MVOL bit 8) scales the mix down by its two extra bits, and a soft limiter replaces the hard clip at full scale (18 Wheeler's 25196dd).
 
 ## [0.10.3] - 2026-12-08
 
