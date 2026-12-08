@@ -91,7 +91,7 @@ void play_movie(rt::Context& c) {
 
 // The screen mode switch (0x8C018F42): the cameras widened for the screen,
 // not for the game's option (game.cpp's widen_to).
-void screen_mode_switch(rt::Context&) { dreamcast::game::widen_to(dreamcast::video::screen_widening()); }
+void screen_mode_switch(rt::Context&) { dreamcast::game::widen_to(dreamcast::game::menu_scene() ? 1.0f : dreamcast::video::screen_widening()); }
 
 const rt::Provided kNatives[] = {
     {0x8C04C700u, "play_movie", play_movie},

@@ -6,6 +6,13 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The original **Options → Graphics → Screen Borders** controls now position Toy Commander's HUD across the current viewport, with the same preview and VMU persistence. Icons, text and shadows move together; crosshairs stay centred within their player's view. No extra F1 page is needed (issue #6, thanks TCB13).
+- Continuous portrait, square and ultrawide camera/renderer geometry, proportional UI fitting on narrow screens, and GPU-bounded image extents replace the fixed aspect-ratio clamp.
+- Apply HUD placement to the 478/479-line split-screen passes as well as the final 480-line pass.
+- Report the retail system-bus revision so Shinobi enables controller port D and four-player multiplayer.
+
 ## [0.18.2] - 2026-12-08
 
 ### Fixed

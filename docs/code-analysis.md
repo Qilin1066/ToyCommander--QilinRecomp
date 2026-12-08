@@ -123,3 +123,19 @@ The conventions it found:
 ## The store-queue memset (v0.7.0)
 `0x8C04EEE0` is the C runtime's `memset`, hand-written. Byte stores reach a 32-byte boundary. Then each 32 bytes are cleared through the SH-4's store queues: zeros are written with `fmov` (64-bit transfers) downwards from `0xE0000040`, the address is turned into a store-queue address by XOR with `0x6C000000`, and `pref` sends the queue to memory. It ends with a computed jump into an unrolled run of `mov.b` stores. `qilin hwaccess` doesn't list it, since its store-queue addresses are computed. The game calls it, so it is among the first native replacements the runtime needs. Until then the lifted code stops at its first store-queue store, naming it.
 
+
+
+## Toy Commander native screen borders
+
+The saved left/top/right/bottom integers are at `0x8C0A5E68/6C/70/74`. `0x8C02848E` copies them to the live adjustment values at `0x8C0D220C/10/14/18`; `0x8C02846C` applies them back. `0x8C032816` includes all four in VMU settings. The Screen Borders renderer is `0x8C028114`, selected by menu bit `0x800` at `0x8C0A5A6C`; four matching thin untextured boundary strips confirm its preview scene. HUD sprites/needles use its high depth layer, the font's shadow sits one hundredth behind its foreground, and menu labels/selectors sit farther back.
+
+`0x8C03DEE0` sets four 0x26C-byte camera records at `0x8C0D5904`: integer x/y/width/height at `+0x64/68/6C/70`, floating-point safe left/top/right/bottom at `+0x74/78/7C/80`. The safe rectangle already incorporates border settings and internal split-screen gaps, so mapping these anchors avoids applying insets twice.
+
+Four-player testing also exposed a missing read-only register: Shinobi's Maple initialization at `0x8C0BF7A0` reads `SB_SBREV` (`0xA05F689C`), selecting only three ports for values <=1. Returning zero disabled D before it was queried. The port now reports `0x0B`, consistent with its existing PVR `REVISION=0x0011`: HOLLY 2.42 in Sega's [Dreamcast/Dev.Box System Architecture, section 1.4, page 15](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=15).
+
+
+## Toy Racer native screen borders
+
+The **Options → Display → Screen Borders** renderer is `0x8C046314`, dispatched on subpage 10 at `0x8C171F60`. It draws eight textured 32-pixel edge/corner patches and an untextured gradient centre at depth `0.00101`, with a selected-corner cursor at `0.00201`. All nine matching patches identify the preview. Their submitted bounds are read from the scene at its frame depth, since native input can update saved integers before that scene is consumed. Instructions are at a separate, higher depth. Insets are edited directly at `0x8C0FE8F0/F4/F8/FC`; `0x8C0464BE` clamps them to 0–50. Native VMU persistence is retained.
+
+`0x8C02C9A0` builds 0x438-byte camera records at `0x8C109124`. The first four represent local players (bit 0, object pointer at `+0x78`); later records can represent AI. Integer x/y/width/height are at `+0x58/5C/60/64`, safe left/top/right/bottom floats at `+0x68/6C/70/74`. These already contain the native race margins and split gaps. Flags at `0x8C0ADDC0` use bit 2 for the race, and `0x1008` for pause/results UI. Menu projection stays at 1; gameplay cameras use the continuous screen factor.

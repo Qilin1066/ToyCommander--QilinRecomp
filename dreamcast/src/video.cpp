@@ -1,8 +1,10 @@
 // The port's screen (video.hpp).
 #include "video.hpp"
+#include "aspect.hpp"
 #include "video_options.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <iterator>
@@ -51,9 +53,42 @@ bool g_drawn = false;  // a render since the last picture shown
 // thread for the guest's.
 std::atomic<float> g_screen_widening{1.0f};
 
+// Headless resize regression runs: QILIN_RESIZE=540x960@3000,720x720@3200,...
+// Uses real display extents and the normal camera/renderer resize path.
+void scripted_resize() {
+    struct Resize { unsigned width, height; uint64_t from; };
+    static const std::vector<Resize> sizes = [] {
+        std::vector<Resize> out;
+        const char* raw = std::getenv("QILIN_RESIZE");
+        if (!raw) return out;
+        const std::string all = raw;
+        for (size_t at = 0; at < all.size();) {
+            size_t end = all.find(',', at);
+            if (end == std::string::npos) end = all.size();
+            const std::string item = all.substr(at, end - at);
+            unsigned width = 0, height = 0;
+            unsigned long long from = 0;
+            int consumed = 0;
+            if (std::sscanf(item.c_str(), "%ux%u@%llu%n", &width, &height, &from, &consumed) != 3 ||
+                size_t(consumed) != item.size() || width < 64 || height < 64 || width > 8192 || height > 8192 ||
+                (!out.empty() && from <= out.back().from))
+                rt::fatal("QILIN_RESIZE: ordered <width>x<height>@<picture>, each side 64 to 8192");
+            out.push_back({width, height, from});
+            at = end + 1;
+        }
+        return out;
+    }();
+    static size_t next = 0;
+    while (next < sizes.size() && g_pictures >= sizes[next].from) {
+        const auto& size = sizes[next++];
+        if (!g_display->resize_headless(size.width, size.height)) rt::fatal("QILIN_RESIZE is for headless runs");
+    }
+}
+
 void measure_screen() {
-    const float aspect = g_display->screen_aspect();
-    if (aspect > 0.0f) g_screen_widening.store(std::clamp(aspect * 0.75f, 1.0f, 3.0f), std::memory_order_relaxed);
+    scripted_resize();
+    const float ratio = g_display->screen_aspect();
+    if (ratio > 0.0f) g_screen_widening.store(aspect::factor(ratio), std::memory_order_relaxed);
 }
 
 // iPadOS: the app in the background (the display saw it at its last poll):
@@ -278,10 +313,20 @@ void render() {
     src.read = vram64_read;
     src.generation = vram64_generation;
     background(src);
-    // The game's camera widened for the screen (game.hpp): the picture too,
-    // but never a movie's, a 4:3 picture as it is.
-    game::widen_to(screen_widening());
-    src.widen = game::movie_playing() ? 1.0f : std::clamp(game::widening(), 1.0f, 3.0f);
+    // Game worlds follow the viewport. Main-menu models and widgets retain
+    // their original projection and fit together with text; the preview HUD
+    // and its border are then placed against the actual viewport's edges.
+    const bool movie = game::movie_playing(), menu = !movie && game::menu_scene();
+    const float target = screen_widening();
+    game::widen_to(menu ? 1.0f : target);
+    const bool main_pass = src.width == 640 && src.height >= 478 && src.height <= 480;
+    src.widen = movie ? 1.0f : menu ? (main_pass ? target : 1.0f) : aspect::valid(game::widening());
+    src.ui_scene = menu && main_pass;
+    // The first split-screen passes can report 478/479 lines; the final
+    // player's clip grows the same main frame buffer to 480. They all use
+    // the same native 640x480 camera coordinates. Smaller RTTs are excluded.
+    if (main_pass)
+        src.hud_viewports = game::hud_viewports(*src.scene);
     // QILIN_TRACE_RENDERS: each render's frame buffer and format, the frame
     // buffer the display reads, and any texture read from where a render wrote.
     static const bool trace = std::getenv("QILIN_TRACE_RENDERS") != nullptr;
@@ -308,6 +353,7 @@ void render() {
         static bool dumped = false;
         if (!dumped) {
             dumped = true;
+            std::fprintf(stderr, "scene source %ux%u clip %u,%u..%u,%u hud players %u\n", src.width,src.height,src.clip_x0,src.clip_y0,src.clip_x1,src.clip_y1,src.hud_viewports.count);
             for (const ta::Strip& s : src.scene->strips) {
                 float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
                 for (uint32_t k = s.first; k < s.first + s.count; ++k) {
@@ -390,11 +436,10 @@ namespace {
 struct Press {
     uint16_t button;
     bool lt, rt;
-    uint64_t from;
+    uint64_t from, duration;
 };
-std::vector<Press> scripted_presses() {
+std::vector<Press> scripted_presses(const char* s) {
     std::vector<Press> out;
-    const char* s = std::getenv("QILIN_PRESS");
     if (!s) return out;
     static constexpr struct {
         const char* name;
@@ -425,7 +470,10 @@ std::vector<Press> scripted_presses() {
                     every = std::strtoull(rest + 1, &rest, 10);
                     if (every < 20) rt::fatal("QILIN_PRESS: %s: presses at least 20 pictures apart", item.c_str());
                 }
-                for (uint64_t at2 = first; at2 <= last; at2 += every) out.push_back({n.button, name == "lt", name == "rt", at2});
+                uint64_t duration = 10;
+                if (*rest == '+') duration = std::strtoull(rest + 1, &rest, 10);
+                if (*rest || duration == 0 || duration > 60000) rt::fatal("QILIN_PRESS: invalid press duration in %s", item.c_str());
+                for (uint64_t at2 = first; at2 <= last; at2 += every) out.push_back({n.button, name == "lt", name == "rt", at2, duration});
             }
                 found = true;
             }
@@ -434,6 +482,23 @@ std::vector<Press> scripted_presses() {
     }
     return out;
 }
+// A scripted port is connected even without a physical gamepad. This exercises
+// the real Maple/multiplayer path in headless regression runs.
+void apply_scripted(maple::Controls& c, unsigned port) {
+    static const std::array<const char*, 4> env = {std::getenv("QILIN_PRESS"), std::getenv("QILIN_PRESS_2"),
+                                                std::getenv("QILIN_PRESS_3"), std::getenv("QILIN_PRESS_4")};
+    static const std::array<std::vector<Press>, 4> presses = {
+        scripted_presses(env[0]), scripted_presses(env[1]), scripted_presses(env[2]), scripted_presses(env[3])};
+    if (!env[port]) return;
+    c.connected = true;
+    for (const auto& p : presses[port])
+        if (g_pictures >= p.from && g_pictures - p.from < p.duration) {
+            c.buttons |= p.button;
+            if (p.lt) c.lt = 255;
+            if (p.rt) c.rt = 255;
+        }
+}
+
 }  // namespace
 
 namespace {
@@ -484,8 +549,18 @@ maple::Controls other_player(unsigned port) {
 
 maple::Controls controls(unsigned port) {
     maple::Controls c;
-    if (!g_display || port > 3) return c;
-    if (port != 0) return other_player(port);
+    if (port > 3) return c;
+    if (!g_display) {
+        // Explicit virtual pads must be present during the guest driver's
+        // initial discovery, which can precede graphics/window creation.
+        apply_scripted(c, port);
+        return c;
+    }
+    if (port != 0) {
+        c = other_player(port);
+        if (!(g_menu && g_menu->is_open())) apply_scripted(c, port);
+        return c;
+    }
     c.connected = true;  // port A always has a pad: the keyboard if nothing else
     if (g_menu && g_menu->is_open()) return c;  // the menu has the input
     if (!g_inputs_ready || (g_menu && g_menu->take_controls_changed())) look_up_controls();
@@ -510,13 +585,7 @@ maple::Controls controls(unsigned port) {
     c.y = static_cast<uint8_t>(std::lround(std::clamp(p.ly, -1.0f, 1.0f) * 127.5f + 127.5f));
     if (on[kCtlStickLeft] != on[kCtlStickRight]) c.x = on[kCtlStickLeft] ? 0 : 255;
     if (on[kCtlStickUp] != on[kCtlStickDown]) c.y = on[kCtlStickUp] ? 0 : 255;
-    static const std::vector<Press> presses = scripted_presses();
-    for (const Press& p2 : presses)
-        if (g_pictures >= p2.from && g_pictures < p2.from + 10) {
-            c.buttons |= p2.button;
-            if (p2.lt) c.lt = 255;
-            if (p2.rt) c.rt = 255;
-        }
+    apply_scripted(c, 0);
     return c;
 }
 

@@ -310,6 +310,213 @@ int renderer() {
     }
     r.set_msaa(1);
 
+    // Native HUD anchors reach the GPU through tile clips in narrow and wide
+    // viewports. Native placement at 4:3 preserves the original pixels exactly.
+    {
+        ta::Scene ui;
+        const auto panel = [&](float x, float y, float w, float h, float red, float green, float blue) {
+            ta::Strip s{};
+            s.list = ta::kTranslucent, s.pcw = gouraud | (2u << 16), s.isp = isp_ge;
+            s.tsp[0] = 1u << 29 | 2u << 22;
+            s.first = uint32_t(ui.vertices.size()), s.count = 4;
+            s.clip[2] = s.clip[3] = 1;
+            ui.vertices.push_back(vertex(x, y, 0.9f, red, green, blue));
+            ui.vertices.push_back(vertex(x + w, y, 0.9f, red, green, blue));
+            ui.vertices.push_back(vertex(x, y + h, 0.9f, red, green, blue));
+            ui.vertices.push_back(vertex(x + w, y + h, 0.9f, red, green, blue));
+            ui.strips.push_back(s);
+        };
+        panel(4, 4, 10, 6, 1, 0, 0);
+        panel(50, 36, 10, 8, 0, 1, 0);
+        panel(30, 22, 4, 4, 0, 0, 1);
+        dreamcast::renderer::Source u = src;
+        u.scene = &ui, u.frame_buffer = 0x1E0000, u.widen = 1;
+        r.draw(u);
+        const auto original = r.read_back();
+        u.hud_viewports.count = 1, u.hud_viewports.player[0] = {0, 0, 64, 48};
+        u.hud_viewports.safe[0] = {4, 4, 56, 40};
+        r.draw(u);
+        expect(r.read_back() == original, "native HUD: 4:3 pixels unchanged");
+        for (float wide : {0.375f, 0.75f, 1.0f, 4.0f / 3, 2.0f, 8.0f / 3, 4.0f, 8.0f}) {
+            u.widen = wide;
+            const auto picture = r.draw(u);
+            const auto pixels = r.read_back();
+            const float ui_scale = std::min(wide, 1.0f), pixels_per_x = float(picture.width) / (64 * wide);
+            const auto pixel = [&](float x, float y, unsigned channel) {
+                const auto ix = std::min(unsigned(x * pixels_per_x), picture.width - 1);
+                const auto iy = std::min(unsigned(y), picture.height - 1);
+                return pixels[size_t(iy * picture.width + ix) * 4 + channel];
+            };
+            expect(pixel(4 * wide + 3 * ui_scale, 4 + 3 * ui_scale, 0) == 255, "native HUD: top-left anchor and tile clip at every tested ratio");
+            expect(pixel(60 * wide - 3 * ui_scale, 44 - 3 * ui_scale, 1) == 255, "native HUD: bottom-right anchor and tile clip at every tested ratio");
+            expect(pixel(32 * wide, 24, 2) == 255, "native HUD: crosshair stays centred at every tested ratio");
+        }
+    }
+
+    // A split-screen fill must stretch with its player, while each player's
+    // corner HUD and crosshair use that player's anchors rather than the
+    // whole frame's centre.
+    {
+        ta::Scene ui;
+        const auto panel = [&](float x, float y, float w, float h, float red, float green, float blue, bool fill = false) {
+            ta::Strip strip{};
+            strip.list = fill ? ta::kOpaque : ta::kTranslucent, strip.pcw = gouraud, strip.isp = isp_ge;
+            strip.tsp[0] = 1u << 29 | 2u << 22;
+            strip.first = uint32_t(ui.vertices.size()), strip.count = 4;
+            const float z = fill ? 0.8f : 0.9f;
+            ui.vertices.push_back(vertex(x, y, z, red, green, blue));
+            ui.vertices.push_back(vertex(x + w, y, z, red, green, blue));
+            ui.vertices.push_back(vertex(x, y + h, z, red, green, blue));
+            ui.vertices.push_back(vertex(x + w, y + h, z, red, green, blue));
+            ui.strips.push_back(strip);
+        };
+        panel(0, 0, 32, 48, 0.1f, 0.1f, 0.1f, true);
+        panel(32, 0, 32, 48, 0.1f, 0.1f, 0.1f, true);
+        panel(2, 4, 4, 4, 1, 0, 0);
+        panel(34, 4, 4, 4, 0, 1, 0);
+        panel(14, 22, 4, 4, 0, 0, 1);
+        panel(46, 22, 4, 4, 0, 0, 1);
+        dreamcast::renderer::Source split = src;
+        split.scene = &ui, split.frame_buffer = 0x1F0000, split.hud_viewports.count = 2;
+        split.hud_viewports.player[0] = {0, 0, 32, 48}, split.hud_viewports.player[1] = {32, 0, 32, 48};
+        split.hud_viewports.safe[0] = {2, 4, 28, 40}, split.hud_viewports.safe[1] = {34, 4, 28, 40};
+        for (float wide : {0.375f, 2.0f, 4.0f}) {
+            split.widen = wide;
+            const auto picture = r.draw(split);
+            const auto image = r.read_back();
+            const auto value = [&](float x, unsigned y, unsigned channel) {
+                const auto column = std::min(uint32_t(x * wide), picture.width - 1);
+                return image[size_t(y * picture.width + column) * 4 + channel];
+            };
+            expect(value(0, 20, 0) > 0 && value(63, 20, 0) > 0, "split aspect: player fills cover the full viewport");
+            const float inside = std::min(wide, 1.0f) / wide;
+            expect(value(2 + inside, 4, 0) == 255 && value(34 + inside, 4, 1) == 255, "split aspect: both corner HUDs reach their own native border");
+            expect(value(16, 24, 2) == 255 && value(48, 24, 2) == 255, "split aspect: crosshairs stay centred in their own viewports");
+        }
+    }
+
+    // The reporter's displaced blue ammo-number shadow: both depth layers
+    // move with the icon, and its old location must be empty.
+    {
+        ta::Scene ammo;
+        const auto piece = [&](float x, float y, float w, float h, float z, float red, float green, float blue) {
+            ta::Strip strip{};
+            strip.list = ta::kTranslucent, strip.isp = 7u << 29, strip.pcw = gouraud;
+            strip.tsp[0] = 1u << 29 | 2u << 22;
+            strip.first = uint32_t(ammo.vertices.size()), strip.count = 4;
+            ammo.vertices.push_back(vertex(x, y, z, red, green, blue));
+            ammo.vertices.push_back(vertex(x + w, y, z, red, green, blue));
+            ammo.vertices.push_back(vertex(x, y + h, z, red, green, blue));
+            ammo.vertices.push_back(vertex(x + w, y + h, z, red, green, blue));
+            ammo.strips.push_back(strip);
+        };
+        piece(4, 34, 8, 8, 0.8998f, 1, 0, 0);
+        piece(4, 44, 4, 4, 0.8898f, 0, 0, 1);
+        piece(6, 42, 4, 4, 0.8998f, 1, 1, 0);
+        dreamcast::renderer::Source label = src;
+        label.scene = &ammo, label.frame_buffer = 0x1F8000, label.hud_viewports.count = 1;
+        label.hud_viewports.player[0] = {0, 0, 64, 48}, label.hud_viewports.safe[0] = {4, 4, 56, 40};
+        for (unsigned wide : {2u, 4u}) {
+            label.widen = float(wide);
+            const auto picture = r.draw(label);
+            const auto image = r.read_back();
+            const auto value = [&](unsigned x, unsigned y, unsigned channel) { return image[size_t(y * picture.width + x) * 4 + channel]; };
+            expect(value(4 * wide + 3, 43, 0) == 255 && value(4 * wide + 3, 43, 1) == 255,
+                   "ammo foreground follows native border");
+            expect(value(4 * wide + 1, 47, 2) == 255 && value(4 * wide + 1, 47, 0) == 0,
+                   "blue ammo shadow follows foreground and icon");
+            expect(value(5 + 32 * (wide - 1), 47, 2) == 0, "no orphaned blue counter remains at the old position");
+        }
+    }
+
+    // Portrait menu widgets can be real 3D models. They must scale/centre
+    // with the labels rather than keeping their old Y positions or stretching.
+    {
+        ta::Scene menu;
+        const auto panel = [&](float x, float y, float w, float h, float red, float green, float blue, bool model) {
+            ta::Strip strip{};
+            strip.list = ta::kOpaque, strip.pcw = gouraud, strip.isp = isp_ge;
+            strip.tsp[0] = 1u << 29 | 2u << 22;
+            strip.first = uint32_t(menu.vertices.size()), strip.count = 4;
+            for (unsigned k = 0; k < 4; ++k)
+                menu.vertices.push_back(vertex(x + (k & 1 ? w : 0), y + (k & 2 ? h : 0),
+                                               model ? 0.1f + float(k) * 0.01f : 0.05f, red, green, blue));
+            menu.strips.push_back(strip);
+        };
+        panel(0, 0, 63, 48, 0, 0, 1, false); // full-width background stays full-frame
+        panel(4, 4, 8, 8, 1, 0, 0, true); // 3D selector, varying depth
+        panel(20, 4, 8, 8, 0, 1, 0, false); // label/arrow in the same menu row
+        dreamcast::renderer::Source m = src;
+        m.scene = &menu, m.frame_buffer = 0x1FC000, m.widen = 0.375f, m.ui_scene = true;
+        const auto picture = r.draw(m);
+        const auto image = r.read_back();
+        const auto value = [&](unsigned x, unsigned y, unsigned channel) { return image[size_t(y * picture.width + x) * 4 + channel]; };
+        expect(value(3, 18, 0) == 255 && value(9, 18, 1) == 255, "portrait menu: 3D selector and label fit on the same row");
+        expect(value(3, 8, 0) == 0 && value(3, 8, 2) == 255, "portrait menu: background fills the screen and old selector position is cleared");
+    }
+
+    // Zero left/right insets make the preview's horizontal border span the
+    // full source width. It is still a UI frame, not a background fill.
+    {
+        ta::Scene frame;
+        const auto line = [&](float x, float y, float w, float h) {
+            ta::Strip strip{};
+            strip.list = ta::kTranslucent, strip.pcw = gouraud, strip.isp = 7u << 29;
+            strip.tsp[0] = 1u << 29 | 2u << 22;
+            strip.first = uint32_t(frame.vertices.size()), strip.count = 4;
+            frame.vertices.push_back(vertex(x, y, 0.9f, 1, 0, 1));
+            frame.vertices.push_back(vertex(x + w, y, 0.9f, 1, 0, 1));
+            frame.vertices.push_back(vertex(x, y + h, 0.9f, 1, 0, 1));
+            frame.vertices.push_back(vertex(x + w, y + h, 0.9f, 1, 0, 1));
+            frame.strips.push_back(strip);
+        };
+        line(-1, 1, 2, 46), line(62, 1, 2, 46), line(0, 0, 63, 2), line(0, 46, 63, 2);
+        dreamcast::renderer::Source f = src;
+        f.scene = &frame, f.frame_buffer = 0x1FE000, f.ui_scene = true;
+        f.hud_viewports.count = 1, f.hud_viewports.preview = true;
+        f.hud_viewports.player[0] = {0, 0, 64, 48}, f.hud_viewports.safe[0] = {0, 1, 63, 46};
+        for (float wide : {0.375f, 4.0f}) {
+            f.widen = wide;
+            const auto picture = r.draw(f);
+            const auto image = r.read_back();
+            const auto column = uint32_t(40 * wide);
+            expect(image[size_t(picture.width + column) * 4] == 255,
+                   "zero-border preview: horizontal line spans the viewport once at every aspect");
+        }
+    }
+
+    // Toy Racer's low-depth nine-slice border must fill the actual preview,
+    // with no seams, including portrait and very wide render targets.
+    {
+        ta::Scene panel;
+        const float xs[] = {1, 5, 58, 62}, ys[] = {1, 5, 42, 46};
+        for (unsigned j = 0; j < 3; ++j) for (unsigned i = 0; i < 3; ++i) {
+            ta::Strip strip{};
+            strip.list = ta::kOpaque, strip.pcw = gouraud | 8u, strip.isp = isp_ge;
+            strip.textured = i != 1 || j != 1, strip.tsp[0] = 1u << 6, strip.tcw[0] = 1u << 27 | 1u << 26;
+            strip.first = uint32_t(panel.vertices.size()), strip.count = 4;
+            panel.vertices.push_back(vertex(xs[i], ys[j], 0.00101f, 1, 1, 1, 0, 0));
+            panel.vertices.push_back(vertex(xs[i + 1], ys[j], 0.00101f, 1, 1, 1, 1, 0));
+            panel.vertices.push_back(vertex(xs[i], ys[j + 1], 0.00101f, 1, 1, 1, 0, 1));
+            panel.vertices.push_back(vertex(xs[i + 1], ys[j + 1], 0.00101f, 1, 1, 1, 1, 1));
+            panel.strips.push_back(strip);
+        }
+        dreamcast::renderer::Source f = src;
+        f.scene = &panel, f.frame_buffer = 0x1FF000, f.ui_scene = true;
+        f.hud_viewports.count = 1, f.hud_viewports.preview = true, f.hud_viewports.frame_tile = 4;
+        f.hud_viewports.player[0] = {0, 0, 64, 48}, f.hud_viewports.safe[0] = {1, 1, 61, 45};
+        for (float wide : {0.375f, 1.0f, 4.0f}) {
+            f.widen = wide;
+            const auto picture = r.draw(f);
+            const auto pixels = r.read_back();
+            bool complete = true;
+            for (unsigned y = 2; y < 46; ++y)
+                for (unsigned x = unsigned(std::ceil(2 * wide)); x < unsigned(61 * wide); ++x)
+                    complete &= pixels[size_t(y * picture.width + x) * 4 + 2] == 255;
+            expect(complete, "textured native border fills every preview pixel without gaps at all shapes");
+        }
+    }
+
     // Cheap shadows: an opaque red quad over everything and a translucent
     // green one over the left quarter, both taking shadows (PCW bit 7); one
     // volume, a box from x 8 to 24 enclosing both surfaces, sent to the
@@ -319,7 +526,7 @@ int renderer() {
         ta::Strip s{};
         s.list = list;
         s.pcw = gouraud | 0x80u;
-        s.isp = list == ta::kOpaque ? isp_ge : 7u << 29;
+        s.isp = isp_ge;  // world surfaces, including the translucent one
         s.tsp[0] = 1u << 29 | 2u << 22;  // one, zero: the colour as it is; no fog
         s.first = uint32_t(shadow.vertices.size()), s.count = 4;
         shadow.vertices.push_back(vertex(x0, 0, z, r_, g_, b_));
@@ -329,7 +536,7 @@ int renderer() {
         shadow.strips.push_back(s);
     };
     shadow_quad(ta::kOpaque, 0, 64, 0.1f, 1, 0, 0);
-    shadow_quad(ta::kTranslucent, 0, 16, 0.5f, 0, 1, 0);
+    shadow_quad(ta::kTranslucent, 0, 16, 0.4f, 0, 1, 0);
     // The box's faces seen from the front: one nearer than both surfaces (z
     // 0.9), one farther (z 0.05); its sides are edge-on.
     const float faces[4][9] = {{8, 8, 0.9f, 24, 8, 0.9f, 8, 40, 0.9f},   {24, 8, 0.9f, 24, 40, 0.9f, 8, 40, 0.9f},
@@ -355,6 +562,30 @@ int renderer() {
     expect(near(4, 20, 0, 255, 0), "shadows: the translucent surface outside the volume");
     expect(near(12, 20, 0, 128, 0), "shadows: the translucent surface inside the volume, halved");
     expect(near(12, 44, 0, 255, 0), "shadows: the translucent surface below the volume");
+
+    // Pixel-scale X and Y differ once a very wide target reaches the GPU's
+    // image limit. Modifier volumes and their clips must still cover the same
+    // world coordinates, including after a portrait resize.
+    for (float wide : {0.375f, 8.0f, 512.0f}) {
+        ssrc.widen = wide;
+        const auto picture = r.draw(ssrc);
+        const auto image = r.read_back();
+        const auto shadow_pixel = [&](float x, unsigned channel) {
+            const auto column = std::min(uint32_t(x / 64.0f * float(picture.width)), picture.width - 1);
+            return image[size_t(20 * picture.width + column) * 4 + channel];
+        };
+        expect(std::abs(shadow_pixel(20, 0) - 128) <= 2 && shadow_pixel(40, 0) == 255,
+               "aspect resize: opaque shadow follows source coordinates");
+        expect(std::abs(shadow_pixel(12, 1) - 128) <= 2 && shadow_pixel(4, 1) == 255,
+               "aspect resize: translucent shadow follows source coordinates at bounded GPU extents");
+    }
+    expect(display.resize_headless(48, 96) && std::abs(display.screen_aspect() - 0.5f) < 0.00001f,
+           "headless display resize changes the measured viewport aspect");
+    ssrc.widen = 0.375f;
+    const auto resized = r.draw(ssrc);
+    display.present_image(resized.image, resized.view, resized.width, resized.height, 0.5f, 48);
+    expect(display.read_back().size() == 48u * 96u * 4u, "headless display resize presents and reads the new target");
+    expect(display.resize_headless(64, 48), "headless display can return to the original viewport");
 
     // Table fog: black opaque quads side by side, 8 pixels wide, each at its
     // own depth, with white fog from an irregular table; each pixel should be

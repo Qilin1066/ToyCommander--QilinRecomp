@@ -6,6 +6,13 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+### Changed
+
+- Native **Options → Display → Screen Borders** follows the current viewport, including its rounded preview panel and adjustment cursor. Race HUDs use each local player’s safe rectangle, keeping icons, counters and shadows together in split screen.
+- Menu text and 3D selectors fit proportionally on portrait displays, including pause/resume.
+- Shared camera/renderer geometry accepts portrait, square and ultrawide viewports, fitting overlays proportionally on narrow screens and bounding image extents by GPU limits.
+- The shared system-bus revision register now reports retail hardware, allowing Shinobi to enable controller port D.
+
 ## [0.10.2] - 2026-12-08
 
 - Shared SH-4 `ftrc` conversion now returns the specified invalid-conversion sentinels instead of stopping when FPU traps are disabled.

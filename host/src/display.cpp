@@ -794,6 +794,18 @@ float Display::screen_aspect() const {
     SDL_GetWindowSizeInPixels(impl_->window, &w, &h);
     return w > 0 && h > 0 ? float(w) / float(h) : 0.0f;
 }
+bool Display::resize_headless(uint32_t width, uint32_t height) {
+    Impl& d = *impl_;
+    if (d.window || !width || !height) return false;
+    if (d.options.width == width && d.options.height == height) return true;
+    check(vkDeviceWaitIdle(d.gpu.device), "vkDeviceWaitIdle");
+    d.target.destroy(d.gpu);
+    d.target = Image::create(d.gpu, width, height, kFrameFormat,
+                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    d.options.width = width, d.options.height = height;
+    return true;
+}
+
 #if defined(QILIN_IOS)
 // The app's only window has the input whenever the app is in front.
 bool Display::focused() const { return impl_->window && !impl_->background; }
