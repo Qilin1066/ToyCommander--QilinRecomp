@@ -52,7 +52,7 @@ bool same(const tc::Settings& a, const tc::Settings& b) {
         a.rumble != b.rumble || a.language != b.language || a.stereo != b.stereo || a.anisotropy != b.anisotropy || a.msaa != b.msaa ||
         a.texture_packs != b.texture_packs || a.dump_textures != b.dump_textures ||
         a.rumble_strength != b.rumble_strength || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
-        a.sound_device != b.sound_device || a.low_latency != b.low_latency || a.smaa != b.smaa || a.fsr != b.fsr ||
+        a.sound_device != b.sound_device || a.stick_deadzone != b.stick_deadzone || a.low_latency != b.low_latency || a.smaa != b.smaa || a.fsr != b.fsr ||
         a.sharpness != b.sharpness || a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h)
         return false;
     for (unsigned c = 0; c < tc::kControlCount; ++c)
@@ -146,6 +146,26 @@ int main() {
     check(error_of("[display]\naspect = 9:1\n").rfind("line 2: aspect is auto or width:height", 0) == 0, "an aspect wider than 4:1");
     check(error_of("[display]\nantialiasing = fxaa\n").rfind("line 2: antialiasing is off or smaa", 0) == 0, "an unknown anti-aliasing");
     check(error_of("[display]\nsharpness = 101\n").rfind("line 2: sharpness is a whole number from 0 to 100", 0) == 0, "a sharpness out of range");
+    {
+        tc::Settings s;
+        std::string e;
+        check(tc::parse_settings("[controls]\nstick_deadzone = 20\n", s, e) && s.stick_deadzone == 20, "stick_deadzone is read");
+        tc::Settings back;
+        check(tc::parse_settings(tc::settings_text(s), back, e) && same(back, s), "stick_deadzone reads back as written");
+        float x = 0.1f, y = -0.1f;
+        tc::apply_stick_deadzone(x, y, 20);
+        check(x == 0.0f && y == 0.0f, "a stick inside the dead zone reads as the centre");
+        x = 0.6f, y = 0.0f;
+        tc::apply_stick_deadzone(x, y, 20);
+        check(x > 0.49f && x < 0.51f && y == 0.0f, "beyond it the rest of the travel spreads over the whole range");
+        x = 1.0f, y = 0.0f;
+        tc::apply_stick_deadzone(x, y, 20);
+        check(x == 1.0f, "all the way is still all the way");
+        x = 0.05f, y = 0.0f;
+        tc::apply_stick_deadzone(x, y, 0);
+        check(x == 0.05f, "no dead zone: the stick as the pad gives it");
+    }
+    check(error_of("[controls]\nstick_deadzone = 51\n").rfind("line 2: stick_deadzone is a whole number from 0 to 50", 0) == 0, "a dead zone out of range");
     check(error_of("[display]\ninternal_scale = 9\n").rfind("line 2: internal_scale is a whole number from 1 to 8", 0) == 0, "a scale out of range");
     {
         tc::Settings s;

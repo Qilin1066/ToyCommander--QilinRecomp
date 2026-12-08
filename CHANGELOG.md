@@ -12,6 +12,7 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - **SMAA 1x** (`antialiasing = smaa`): jagged edges smoothed on the picture at the game's resolution, before it is scaled to the window; with MSAA or a higher internal resolution, smoother still. SMAA is MIT and fetched at a pinned commit.
 - **Aspect ratio** (F1 → Display → Picture, or `aspect` in the settings file): Auto (the screen's own shape, as before) or 4:3, 16:10, 16:9, 21:9 (64:27), 32:9 or any width:height up to 4:1. The game's world is widened to it and the window shows black bars where it is another shape; the HUD keeps to the game's Screen Borders and movies stay 4:3.
 - `QILIN_SHOT_SCREEN=1` (headless, with `QILIN_SHOT`): each shot is also written as the screen shows it (`screen_<n>.ppm`, after scaling, SMAA, FSR and the look).
+- **Stick dead zone** (F1 → Controls, or `stick_deadzone` in [controls]): 0 (the default: the game's own handling, as on the console) to 50 percent of a pad's left stick's travel reads as the centre, the rest spread over the whole range, for a stick that drifts.
 
 ### Fixed
 
