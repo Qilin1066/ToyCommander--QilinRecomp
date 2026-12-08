@@ -197,7 +197,7 @@ Floating point is lifted in the mode `fpmode` proves at each instruction. An ins
 **Denormals and rounding.** The SH-4 with DN = 1 treats a denormal operand as zero and flushes a denormal result to zero. The host does the same once `rt::host_fp_setup()` has set its mode: FTZ and DAZ on x86-64, FZ on ARM64, round to nearest on both. The runtime calls it on every thread that runs lifted code. Generated code is compiled with `-ffp-contract=off` (MSVC doesn't contract by default), so no multiply and add are fused into one rounding. With those, single and double arithmetic is IEEE 754's, which is the SH-4's for these operations.
 
 **What stops:**
-- `ftrc` of a value outside the 32-bit integer range, or of a NaN;
+- `ftrc` truncates in range; positive overflow returns `0x7FFFFFFF`, while negative overflow and NaN return `0x80000000` when exception traps are disabled;
 - an `lds` to FPSCR that sets an exception enable (the port doesn't model FPU traps).
 
 **What isn't modelled:**
@@ -216,7 +216,7 @@ The output compiles without a warning under Clang for x86-64 and ARM64, with and
 
 **End-to-end tests for the slice:**
 - `farith`: single-precision arithmetic, comparisons, `fneg`, `fabs`, `fldi1`. It runs 2,000 random operand sets against the host and exact bit patterns for 1/3, √2, denormal operands, a denormal result and −denormal + 0.
-- `ftrc`: `ftrc` and `float` at the range's edges, with stops outside it.
+- `ftrc`: `ftrc` and `float` at the range's edges, including the specified invalid-conversion sentinels.
 - `fpair`: 64-bit moves to and from memory, DR and XD pairs, `frchg` and FPSCR across a bank change. It moves a signalling NaN and a denormal and checks their bits are kept.
 - `fdouble`: `lds` to FPSCR setting PR, then `fcnvsd`, double-precision add, multiply, divide and compare, and `fcnvds`, over 1,000 random pairs; 1/3 is checked exactly.
 
@@ -292,7 +292,7 @@ The lifted code runs with checked memory. These must all agree:
 - every stop (kind, instruction, value);
 - the whole window.
 
-**Results: 242,496 runs, 0 mismatches**, 4,035 of them ending at a stop both sides make (bad jumps, `mac` with S set, `ftrc` out of range, FPSCR loads with exception enables), in about 35 s. Planted bugs fail at once: `subc` with its operands swapped (1,440 mismatches), `fcmp/gt` reversed (1,343), `bt/s` reading T after its slot (41).
+**Results: 248,016 runs, 0 mismatches**, 5,159 of them ending at a stop both sides make (bad jumps, `mac` with S set, FPSCR loads with exception enables), in about 35 s. Planted bugs fail at once: `subc` with its operands swapped (1,440 mismatches), `fcmp/gt` reversed (1,343), `bt/s` reading T after its slot (41).
 
 **What it found:**
 - The reference was wrong once, and the lifter right: a call sets PR even when no function is at its target.

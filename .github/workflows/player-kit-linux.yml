@@ -116,7 +116,7 @@ jobs:
       - name: Launcher tests (zig)
         if: env.BUILD == 'yes'
         run: |
-          cmake --build build-player-kit-linux --target qilin_launcher_test qilin_launcher_build_test qilin_launcher_stub --parallel
+          cmake --build build-player-kit-linux --target qilin_launcher_cleanup_test qilin_launcher_test qilin_launcher_build_test qilin_launcher_stub --parallel
           ctest --test-dir build-player-kit-linux -R qilin_launcher --output-on-failure
       - name: Smoke test (the unpacked download)
         if: env.BUILD == 'yes'
