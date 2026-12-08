@@ -398,7 +398,7 @@ void test_ftrc() {
         eq("ftrc", c.r[0], static_cast<uint32_t>(static_cast<int32_t>(v)));
         eq("float", c.r[1], fbits(static_cast<float>(static_cast<int32_t>(v))));
     }
-    for (const auto [v, expected] : {
+    for (const auto& [v, expected] : {
              std::pair{2147483648.0f, 0x7FFFFFFFu},
              std::pair{-2147483904.0f, 0x80000000u},
              std::pair{std::numeric_limits<float>::infinity(), 0x7FFFFFFFu},
