@@ -159,11 +159,6 @@ target_compile_definitions(qilin PRIVATE QILIN_VERSION="${PROJECT_VERSION}")
 
 # ---- Tests (no game files needed) ----
 enable_testing()
-add_executable(dreamcast_hud_test dreamcast/tests/hud_test.cpp dreamcast/src/hud.cpp)
-target_include_directories(dreamcast_hud_test PRIVATE dreamcast/src)
-target_link_libraries(dreamcast_hud_test PRIVATE qilin_warnings)
-add_test(NAME dreamcast_hud_test COMMAND dreamcast_hud_test)
-
 add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_tests)
@@ -373,7 +368,7 @@ if(QILIN_HOST)
 
     # The texture decoder and the renderer, without the game (the renderer's part
     # skips where there's no Vulkan 1.3 device; the test then exits 77).
-    add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/hud.cpp)
+    add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp)
     target_include_directories(dreamcast_render_test PRIVATE dreamcast/src recomp/runtime)
     target_link_libraries(dreamcast_render_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
     add_test(NAME dreamcast_render_test COMMAND dreamcast_render_test)
@@ -461,7 +456,7 @@ set(QILIN_TOYRACER_BOOT "" CACHE FILEPATH "Toy Racer (Europe, MK-5114950, V1.050
 option(QILIN_RUN_CHECKED "the games check every guest memory access (bring-up; off for the player kit)" ON)
 option(QILIN_PLAYER_KIT "Build the player kits (tools/player-kit): each game's library as one archive, for the Windows and Linux downloads" OFF)
 set(QILIN_RT_SOURCES recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp)
-set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp dreamcast/src/hud.cpp
+set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp
                             dreamcast/src/maple.cpp dreamcast/src/sh4.cpp dreamcast/src/clock.cpp dreamcast/src/ta.cpp
                             dreamcast/src/interrupts.cpp dreamcast/src/aica.cpp dreamcast/src/sound.cpp dreamcast/src/flash.cpp)
 # Each game's own files (<game>/src: its build.hpp, the addresses), and the

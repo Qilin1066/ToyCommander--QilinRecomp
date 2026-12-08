@@ -61,9 +61,6 @@ struct Settings {
     unsigned msaa = 1;                // multisampling, samples a pixel: 1 (none, the console's), 2, 4 or 8
     bool texture_packs = true;        // draw the replacements in textures/load in the data folder
     bool dump_textures = false;       // save every texture to textures/dump in the data folder
-    bool hud_custom = false;          // false: original placement; true: anchor the HUD to each player's edges
-    unsigned hud_inset_x = 0;         // percent of the player's viewport width from its left/right edges, 0-25
-    unsigned hud_inset_y = 0;         // percent of the player's viewport height from its top/bottom edges, 0-25
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
     bool low_latency = true;          // with vsync: at most one finished picture waiting for the display
     std::string gpu;                  // the graphics device's name (empty: the best one)

@@ -7,9 +7,6 @@
 
 namespace dreamcast::game {
 
-bool custom_hud_supported() { return false; }
-hud::Viewports hud_viewports() { return {}; }
-
 uint32_t interrupt_handler(uint32_t offset) { return shinobi::interrupt_handler(offset); }
 void raise_bus_event(qilin::rt::Context& c, uint32_t event) { shinobi::raise_bus_event(c, event); }
 void set_console(unsigned language, bool stereo) { shinobi::set_console(language, stereo); }

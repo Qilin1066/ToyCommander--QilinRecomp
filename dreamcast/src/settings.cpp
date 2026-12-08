@@ -290,14 +290,6 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.texture_packs)) return false;
             } else if (name == "dump_textures") {
                 if (!boolean(s.dump_textures)) return false;
-            } else if (name == "hud_placement") {
-                if (v == "original") s.hud_custom = false;
-                else if (v == "custom") s.hud_custom = true;
-                else return fail("hud_placement is original or custom");
-            } else if (name == "hud_inset_x") {
-                if (!number(s.hud_inset_x, 0, 25)) return false;
-            } else if (name == "hud_inset_y") {
-                if (!number(s.hud_inset_y, 0, 25)) return false;
             } else if (name == "vsync") {
                 if (!boolean(s.vsync)) return false;
             } else if (name == "low_latency") {
@@ -313,7 +305,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (preset fullscreen monitor scaling smooth look scanlines mask internal_scale anisotropy msaa texture_packs "
-                            "dump_textures hud_placement hud_inset_x hud_inset_y vsync low_latency gpu "
+                            "dump_textures vsync low_latency gpu "
                             "performance_overlay match_refresh variable_refresh)");
             }
             return true;
@@ -451,11 +443,6 @@ std::string settings_text(const Settings& s) {
         "# texture the game draws to textures/dump, so named, to make one from.\n"
         "texture_packs = " + b(s.texture_packs) + "\n"
         "dump_textures = " + b(s.dump_textures) + "\n"
-        "# HUD position: original, or custom (gameplay indicators anchored to each player's screen edges).\n"
-        "# Insets are whole percentages from 0 to 25 of that player's viewport width and height.\n"
-        "hud_placement = " + (s.hud_custom ? "custom" : "original") + "\n"
-        "hud_inset_x = " + std::to_string(s.hud_inset_x) + "\n"
-        "hud_inset_y = " + std::to_string(s.hud_inset_y) + "\n"
         "# vsync: true, no tearing; false, the lowest latency. low_latency, with vsync: at most one finished\n"
         "# picture waits for the display (false: one more, smoother where the GPU's time varies).\n"
         "vsync = " + b(s.vsync) + "\n"

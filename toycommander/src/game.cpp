@@ -39,24 +39,5 @@ void widen_to(float target) {
     st32(kFactor, bits(target));
 }
 bool movie_playing() { return toycommander::movie_playing(); }
-bool custom_hud_supported() { return true; }
-hud::Viewports hud_viewports() {
-    using namespace qilin::rt;
-    hud::Viewports out;
-    // The mission loop (0x8C0271F0) uses bit 1 for play and bit 4 for
-    // pause; bits 7/8 enter/leave the mission. Camera rectangles are the
-    // integer x/y/width/height used by 0x8C03EC90's viewport clip.
-    const uint32_t flags = ld32(0x8C0A4110u);
-    if (!(flags & 2u) || (flags & 0x190u) || movie_playing()) return out;
-    for (unsigned i = 0; i < 4; ++i) {
-        const uint32_t camera = 0x8C0D5904u + i * 0x26Cu;
-        if (!(ld32(camera) & 11u) || !ld32(camera + 0x84u)) continue;
-        hud::Rect r{float(ld32(camera + 0x64u)), float(ld32(camera + 0x68u)),
-                    float(ld32(camera + 0x6Cu)), float(ld32(camera + 0x70u))};
-        if (r.width > 0 && r.height > 0 && r.x + r.width <= 640 && r.y + r.height <= 480)
-            out.player[out.count++] = r;
-    }
-    return out;
-}
 
 }  // namespace dreamcast::game

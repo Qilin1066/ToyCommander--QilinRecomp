@@ -7,7 +7,6 @@
 #include <cstdint>
 
 #include "guest.hpp"
-#include "hud.hpp"
 
 namespace dreamcast::game {
 
@@ -40,8 +39,5 @@ void widen_to(float target);
 // A movie is playing. The movies are 4:3 pictures in the game's 640x480
 // whatever its screen mode, so they're shown at 4:3, never stretched.
 bool movie_playing();
-// Gameplay player viewports only; empty for menus, movies and unsupported games.
-bool custom_hud_supported();
-hud::Viewports hud_viewports();
 
 }  // namespace dreamcast::game

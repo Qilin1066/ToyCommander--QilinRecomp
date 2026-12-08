@@ -39,15 +39,12 @@ namespace {
 std::unique_ptr<qilin::host::Display> g_display;
 std::unique_ptr<renderer::Renderer> g_renderer;
 Settings g_settings;
-struct PreviewSource { renderer::Source source; uint32_t parameter_buffer; uint64_t frame; };
-std::vector<PreviewSource> g_preview_sources;
-hud::Options hud_options() { return {g_settings.hud_custom, g_settings.hud_inset_x, g_settings.hud_inset_y}; }
 std::filesystem::path g_data;
 std::unique_ptr<Menu> g_menu;
 std::thread::id g_thread;
 std::string g_shot_folder;
 uint64_t g_shot_every = 60, g_pictures = 0;
-uint32_t g_scale = 2, g_last_drawn = 0, g_shown_buffer = 0;
+uint32_t g_scale = 2, g_last_drawn = 0;
 uint32_t g_shown_width = 0, g_shown_height = 0;  // the last picture shown (F9's capture)
 bool g_drawn = false;  // a render since the last picture shown
 // The widening the screen asks for (screen_widening), kept by the window's
@@ -229,7 +226,6 @@ void start() {
     set_texture_packs();
     if (!o.headless) {
         g_menu = std::make_unique<Menu>(*g_display, g_settings, g_data);
-        g_menu->set_hud_supported(game::custom_hud_supported());
         g_menu->set_running_scale(g_scale);
         // F9's pictures: the frame buffer drawn last, as QILIN_SHOT writes it,
         // at the size it was shown (on the window's thread, as the menu runs).
@@ -286,9 +282,6 @@ void render() {
     // but never a movie's, a 4:3 picture as it is.
     game::widen_to(screen_widening());
     src.widen = game::movie_playing() ? 1.0f : std::clamp(game::widening(), 1.0f, 3.0f);
-    // Render-to-texture passes are not player HUDs, even during gameplay.
-    if (src.width == 640 && src.height == 480) src.hud_viewports = game::hud_viewports();
-    src.hud_options = hud_options();
     // QILIN_TRACE_RENDERS: each render's frame buffer and format, the frame
     // buffer the display reads, and any texture read from where a render wrote.
     static const bool trace = std::getenv("QILIN_TRACE_RENDERS") != nullptr;
@@ -328,18 +321,6 @@ void render() {
         }
     }
     g_renderer->draw(src);
-    // Keep buffer identities: TA list_init swaps scenes between storage
-    // slots, so a pointer captured here need not name this scene on pause.
-    // Actual scene copies for preview are taken only while the guest is parked.
-    if (game::custom_hud_supported() && src.width == 640 && src.height == 480) {
-        // Keep the latest renders of each frame buffer: the displayed buffer
-        // can be the previous one's while the game draws into the other.
-        std::erase_if(g_preview_sources, [&](const auto& kept) {
-            return kept.source.frame_buffer == src.frame_buffer && kept.frame != g_pictures;
-        });
-        g_preview_sources.push_back({src, pvr_register(kParamBase) & 0x00FFFFFCu, g_pictures});
-        if (g_preview_sources.size() > 16) g_preview_sources.erase(g_preview_sources.begin());
-    }
     g_last_drawn = src.frame_buffer;
     g_drawn = true;
 }
@@ -353,17 +334,6 @@ void run_menu() {
     if (!g_menu->wants_pause()) return;
     pause_guest_time(true);
     g_menu->set_parked(true);
-    std::vector<renderer::Source> previews;
-    previews.reserve(g_preview_sources.size());
-    std::vector<ta::Scene> scenes;
-    scenes.reserve(g_preview_sources.size());
-    for (const auto& kept : g_preview_sources) {
-        if (kept.source.frame_buffer != g_shown_buffer) continue;
-        scenes.push_back(ta::scene(kept.parameter_buffer));
-        previews.push_back(kept.source);
-        previews.back().scene = &scenes.back();
-    }
-    auto shown_hud = hud_options();
     while (g_menu->wants_pause()) {
         if (!g_display->poll()) {
             std::fflush(nullptr);
@@ -377,15 +347,6 @@ void run_menu() {
             std::_Exit(0);  // guest threads are parked on host threads: no static destructors
         }
         if (!g_menu->wants_pause()) break;
-        if (const auto now = hud_options(); now != shown_hud && !previews.empty()) {
-            for (auto& src : previews) {
-                src.hud_options = now;
-                g_renderer->draw(src);
-            }
-            const auto p = g_renderer->picture(g_shown_buffer);
-            if (p.image) g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale);
-            shown_hud = now;
-        }
         g_display->present_again();
         if (!g_settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
     }
@@ -409,9 +370,8 @@ void vblank() {
     if (!g_drawn) return;
     // The frame buffer the display reads, if the game has drawn it; else the
     // one drawn last.
-    uint32_t shown_buffer = pvr_register(kFbRSof1) & 0x00FFFFFCu;
-    renderer::Picture p = g_renderer->picture(shown_buffer);
-    if (!p.image) shown_buffer = g_last_drawn, p = g_renderer->picture(shown_buffer);
+    renderer::Picture p = g_renderer->picture(pvr_register(kFbRSof1) & 0x00FFFFFCu);
+    if (!p.image) p = g_renderer->picture(g_last_drawn);
     if (!p.image) return;
     g_drawn = false;
     ++g_pictures;
@@ -419,7 +379,6 @@ void vblank() {
     // 4:3, widened as it was drawn: never stretched (a movie is never widened).
     g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale);
     g_shown_width = p.width, g_shown_height = p.height;
-    g_shown_buffer = shown_buffer;
     if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
 }
 

@@ -17,8 +17,6 @@
 // draws scenes without the rest of the port.
 #pragma once
 
-#include "hud.hpp"
-
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -70,8 +68,6 @@ struct Source {
     // 2D overlays drawn over it (the HUD, the menus' text: flat, in front)
     // keep their shape, centred.
     float widen = 1.0f;
-    hud::Viewports hud_viewports;
-    hud::Options hud_options;
 };
 
 // The picture of a scene: in TRANSFER_SRC_OPTIMAL layout, its drawing

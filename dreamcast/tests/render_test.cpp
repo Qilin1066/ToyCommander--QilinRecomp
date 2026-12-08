@@ -310,52 +310,6 @@ int renderer() {
     }
     r.set_msaa(1);
 
-    // Custom HUD placement reaches the GPU with its user tile clip intact;
-    // restoring Original must reproduce the old pixels exactly. Exercise the
-    // combined HUD/transparency paths with and without MSAA.
-    for (unsigned hud_samples : {1u, 4u}) {
-        if (hud_samples > display.gpu().max_samples) continue;
-        r.set_msaa(hud_samples);
-        ta::Scene ui;
-        const auto panel = [&](float x, float y, float w, float h, float red, float green, float blue) {
-            ta::Strip s{};
-            s.list = ta::kTranslucent, s.pcw = gouraud | (2u << 16), s.isp = isp_ge;
-            s.tsp[0] = 1u << 29 | 2u << 22;  // one, zero; no fog
-            s.first = uint32_t(ui.vertices.size()), s.count = 4;
-            s.clip[2] = s.clip[3] = 1;
-            ui.vertices.push_back(vertex(x, y, 0.9f, red, green, blue));
-            ui.vertices.push_back(vertex(x + w, y, 0.9f, red, green, blue));
-            ui.vertices.push_back(vertex(x, y + h, 0.9f, red, green, blue));
-            ui.vertices.push_back(vertex(x + w, y + h, 0.9f, red, green, blue));
-            ui.strips.push_back(s);
-        };
-        panel(4, 4, 10, 6, 1, 0, 0);
-        panel(50, 36, 10, 8, 0, 1, 0);
-        panel(30, 22, 4, 4, 0, 0, 1);
-        dreamcast::renderer::Source u = src;
-        u.scene = &ui, u.frame_buffer = 0x1E0000, u.widen = 2;
-        u.hud_viewports.count = 1, u.hud_viewports.player[0] = {0, 0, 64, 48};
-        r.draw(u);
-        const auto original = r.read_back();
-        const auto pixel = [](const std::vector<uint8_t>& pixels, unsigned x, unsigned y, unsigned channel) {
-            return pixels[size_t(y * 128 + x) * 4 + channel];
-        };
-        expect(pixel(original, 40, 6, 0) == 255, "HUD: Original stays centred");
-        u.hud_options = {true, 0, 0};
-        r.draw(u);
-        const auto edge = r.read_back();
-        expect(pixel(edge, 5, 4, 0) == 255 && pixel(edge, 120, 42, 1) == 255, "HUD: both corners reach their edges through the tile clip");
-        expect(pixel(edge, 40, 6, 0) == 0 && pixel(edge, 64, 24, 2) == 255, "HUD: old location cleared and crosshair unchanged");
-        u.hud_options = {true, 10, 10};
-        r.draw(u);
-        const auto inset = r.read_back();
-        expect(pixel(inset, 16, 7, 0) == 255 && pixel(inset, 110, 38, 1) == 255, "HUD: percentages affect both axes, without resizing");
-        u.hud_options = {};
-        r.draw(u);
-        expect(r.read_back() == original, "HUD: Reset to Original restores the exact picture");
-    }
-    r.set_msaa(1);
-
     // Cheap shadows: an opaque red quad over everything and a translucent
     // green one over the left quarter, both taking shadows (PCW bit 7); one
     // volume, a box from x 8 to 24 enclosing both surfaces, sent to the
