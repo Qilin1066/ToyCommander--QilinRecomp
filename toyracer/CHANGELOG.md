@@ -16,6 +16,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 ### Fixed
 
 - A sorted translucent list's depth writes hide nothing: in auto-sort mode one translucent polygon's depth write no longer keeps a farther one sent after it out (Metropolis Street Racer's issue 6, its fix d033b7d). A presorted list keeps its writes; `dreamcast_render_test` checks all three orders.
+- PowerVR: `PT_ALPHA_REF` starts at its reset value, 0xFF, so only opaque punch-through texels pass until the game sets its own threshold (18 Wheeler's fix 2ff3f5b; Toy Commander sets it, Toy Racer's boot file has no constant store to it).
 
 ## [0.10.3] - 2026-12-08
 
