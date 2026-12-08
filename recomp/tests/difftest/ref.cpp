@@ -351,8 +351,9 @@ struct Cpu {
             break;
         case Op::ftrc: {
             const double v = pr() ? dr(n) : in32(s.fr[n]);
-            if (!(v > -2147483649.0 && v < 2147483648.0)) stop(Outcome::unsupported, pc, 0);
-            s.fpul = static_cast<uint32_t>(static_cast<int32_t>(std::trunc(v)));
+            if (std::isnan(v) || v <= -2147483649.0) s.fpul = 0x80000000u;
+            else if (v >= 2147483648.0) s.fpul = 0x7FFFFFFFu;
+            else s.fpul = static_cast<uint32_t>(static_cast<int32_t>(std::trunc(v)));
             break;
         }
         case Op::fcnvsd:

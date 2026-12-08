@@ -14,6 +14,7 @@
 #include <cstring>
 #include <random>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "functions.hpp"
@@ -397,16 +398,16 @@ void test_ftrc() {
         eq("ftrc", c.r[0], static_cast<uint32_t>(static_cast<int32_t>(v)));
         eq("float", c.r[1], fbits(static_cast<float>(static_cast<int32_t>(v))));
     }
-    const uint32_t ftrc_pc = g_p.entry.at("ftrc") + 4;
-    for (const float v : {2147483648.0f, -2147483904.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    for (const auto [v, expected] : {
+             std::pair{2147483648.0f, 0x7FFFFFFFu},
+             std::pair{-2147483904.0f, 0x80000000u},
+             std::pair{std::numeric_limits<float>::infinity(), 0x7FFFFFFFu},
+             std::pair{-std::numeric_limits<float>::infinity(), 0x80000000u},
+             std::pair{std::numeric_limits<float>::quiet_NaN(), 0x80000000u}}) {
         Context c = fresh();
         c.r[4] = fbits(v);
-        try {
-            qilin::rt::call(c, g_p.entry.at("ftrc"), 0);
-            ++g_failures, std::printf("FAIL ftrc out of range returned\n");
-        } catch (const Stop& st) {
-            eq("ftrc out of range", st.kind, Stop::Unsupported), eq("ftrc stop pc", st.pc, ftrc_pc);
-        }
+        if (!run(c, "ftrc")) continue;
+        eq("ftrc invalid sentinel", c.r[0], expected);
     }
 }
 

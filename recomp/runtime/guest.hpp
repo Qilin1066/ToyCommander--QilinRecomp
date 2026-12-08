@@ -291,10 +291,13 @@ inline void stf(uint32_t a, float f) { stf(g_mem, a, f); }
 inline float fabs_bits(float f) { return flt(bits(f) & 0x7FFFFFFFu); }
 inline float fneg_bits(float f) { return flt(bits(f) ^ 0x80000000u); }
 
-// ftrc: truncation towards zero. Out of range or NaN the result depends on
-// rules no clean source here pins down: stop.
+// SH-4 FTRC truncates in range. With invalid-operation traps disabled, positive
+// overflow saturates high; negative overflow and NaN produce the low sentinel.
+// FPSCR exception enables are rejected by set_fpscr; cause/flag bits are not modelled.
 inline uint32_t ftrc(double v, uint32_t pc) {
-    if (!(v > -2147483649.0 && v < 2147483648.0)) unsupported(pc, 0);
+    (void)pc;
+    if (std::isnan(v) || v <= -2147483649.0) return 0x80000000u;
+    if (v >= 2147483648.0) return 0x7FFFFFFFu;
     return static_cast<uint32_t>(static_cast<int32_t>(v));
 }
 

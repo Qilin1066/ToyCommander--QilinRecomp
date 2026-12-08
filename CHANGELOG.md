@@ -6,6 +6,12 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-07
+
+- Fixed the `ftrc` gameplay stop reported in [issue #2](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/2#issuecomment-7497668289). The SH-4 now returns its specified integer sentinel for infinity, NaN and out-of-range values when FPU traps are disabled. The reported instruction was confirmed against the USA disc; synthetic lifter and differential tests pass. The reported missions have not been replayed.
+- Hardened disc and boot-file reads against malformed sizes and timestamps, and accepted a UTF-8 BOM at the beginning of CUE and GDI files.
+- Tightened launcher validation and cleanup of remembered disc paths. Linux packaging now builds the launcher cleanup test before running CTest.
+
 ## [0.18.0] - 2026-12-07
 
 - Fixed the spider-web lines inside the plane's wing trails with MSAA (TCB13's [issue #4](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/4)). The transparency sorter now keeps sample coverage and blends against each opaque colour sample before resolving, so adjoining triangles do not blend twice along their shared edges. GPUs without the optional post-depth coverage support use the existing triangle-sort fallback with MSAA. Covered by GPU ribbon, occlusion and fallback regressions at 1x, 2x, 4x and 8x MSAA.
