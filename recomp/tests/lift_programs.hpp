@@ -147,6 +147,7 @@ inline Programs build() {
     a.b12(0xB000, "memory"), a.word(kNop);
     a.b12(0xB000, "farith"), a.word(kNop);
     a.b12(0xB000, "ftrc"), a.word(kNop);
+    a.b12(0xB000, "ftrc_double"), a.word(kNop);
     a.b12(0xB000, "fpair"), a.word(kNop);
     a.b12(0xB000, "fdouble"), a.word(kNop);
     a.b12(0xB000, "fmac"), a.word(kNop);
@@ -350,6 +351,14 @@ inline Programs build() {
     a.word(n_(0xF03D, 0)), a.word(n_(0x005A, 0));  // ftrc fr0,fpul ; sts fpul,r0
     a.word(n_(0xF02D, 1)), a.word(n_(0xF01D, 1));  // float fpul,fr1 ; flds fr1,fpul
     a.word(n_(0x005A, 1)), a.word(kRts), a.word(kNop);
+    // ftrc_double: r4:r5 = a double's bits -> r0 = ftrc (PR = 1).
+    a.label("ftrc_double");
+    a.movl(8, 0x000C0000u), a.word(n_(0x406A, 8));  // lds r8,fpscr: PR = 1
+    a.word(n_(0x405A, 4)), a.word(n_(0xF00D, 0));  // high word -> fr0
+    a.word(n_(0x405A, 5)), a.word(n_(0xF00D, 1));  // low word -> fr1
+    a.word(n_(0xF03D, 0)), a.word(n_(0x005A, 0));  // ftrc dr0,fpul ; sts fpul,r0
+    a.movl(8, 0x00040000u), a.word(n_(0x406A, 8));  // restore single precision
+    a.word(kRts), a.word(kNop);
     // fpair: r4 -> four words in; r5 -> seven words out; 64-bit moves, XD, frchg.
     // r1 = FPSCR in the other bank, r2 = FPSCR at the end.
     a.label("fpair");
@@ -455,7 +464,7 @@ inline Programs build() {
     p.image = a.finish();
     p.data = a.at("data");
     for (const char* name : {"add64", "sub64", "neg64", "udiv", "sdiv", "bits", "mul", "loop", "sw", "calls", "indirect", "prcall", "prbra", "farjmp", "hang", "patch", "badjump",
-                             "fpu", "memory", "farith", "ftrc", "fpair", "fdouble", "fmac", "fsrra", "fipr", "ftrv", "fsca", "call_native", "native_me", "call_checked", "native_checked", "native_bad", "inc", "dbl", "tail", "keep"})
+                             "fpu", "memory", "farith", "ftrc", "ftrc_double", "fpair", "fdouble", "fmac", "fsrra", "fipr", "ftrv", "fsca", "call_native", "native_me", "call_checked", "native_checked", "native_bad", "inc", "dbl", "tail", "keep"})
         p.entry[name] = a.at(name);
     // Fill the switch table: offsets from the braf's address + 4.
     const size_t t = (a.at("sw_table") - kBase) / 2;
