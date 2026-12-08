@@ -166,6 +166,7 @@ struct ChdFile {
     std::FILE* stdio = nullptr;
     chd_file* chd = nullptr;
     uint32_t hunk_bytes = 0, unit_bytes = 0, hunks = 0, frames_per_hunk = 0;
+    uint64_t frame_count = 0;  // the frames the image holds (its logical size)
     std::vector<uint8_t> hunk;
     uint32_t hunk_no = UINT32_MAX;
 
@@ -189,6 +190,7 @@ struct ChdFile {
         if (unit_bytes != kRawSector + 96 || hunk_bytes == 0 || hunk_bytes % unit_bytes)
             return fail(name + ": not a CD or GD-ROM image (its units are " + std::to_string(unit_bytes) + " bytes, not 2448)");
         frames_per_hunk = hunk_bytes / unit_bytes;
+        frame_count = h->logicalbytes / unit_bytes;
         hunk.resize(hunk_bytes);
         return {};
     }
@@ -196,7 +198,7 @@ struct ChdFile {
     // Frame `frame`'s first `bytes` bytes into `out`.
     std::expected<void, std::string> read_frame(uint64_t frame, uint8_t* out, uint32_t bytes) {
         const uint64_t h = frame / frames_per_hunk;
-        if (h >= hunks) return fail("frame " + std::to_string(frame) + " lies beyond the CHD's end");
+        if (frame >= frame_count || h >= hunks) return fail("frame " + std::to_string(frame) + " lies beyond the CHD's end");
         if (h != hunk_no) {
             hunk_no = UINT32_MAX;
             if (const chd_error e = chd_read(chd, static_cast<uint32_t>(h), hunk.data()); e != CHDERR_NONE)
@@ -327,8 +329,12 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
     if (auto r = chd.open(path); !r) return std::unexpected(r.error());
     Disc disc;
     disc.chd_ = path;
-    uint64_t frame = 0;   // in the CHD: each track's frames, padded to a multiple of 4
-    uint32_t next = 0;    // on the disc
+    // A GD-ROM CHD's (CHGD) FRAMES includes PAD, the unused sectors between
+    // tracks; the file rounds each track up to a multiple of four frames on
+    // its own (18 Wheeler--QilinRecomp's fix, checked there on chdman's
+    // images of a real disc; MAME's util/cdrom.cpp lays them out so).
+    uint64_t frame = 0;   // in the CHD
+    uint64_t next = 0;    // on the disc
     for (uint32_t i = 0;; ++i) {
         char meta[512] = {};
         uint32_t length = 0;
@@ -355,18 +361,21 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
         else if (kind == "MODE1") t.sector_bytes = kSectorData;
         else if (kind != "MODE1_RAW") return fail(name + ": track " + std::to_string(n) + " is " + type + ", which is not supported");
         if (frames == 0 || frames > 600000) return fail(name + ": track " + std::to_string(n) + " has " + std::to_string(frames) + " frames");
+        if (pad >= frames) return fail(name + ": track " + std::to_string(n) + "'s padding leaves no sectors");
         t.high_density = n >= 3;
         if (n == 3) next = kHighDensityStart;
         // A pregap is either in the track's frames ('V' types) or not stored.
         const bool stored = pgtype[0] == 'V';
-        if (stored && pregap >= frames) return fail(name + ": track " + std::to_string(n) + "'s pregap is longer than it");
-        t.file_start = next + (stored ? 0 : pregap);
+        if (stored && pregap >= frames - pad) return fail(name + ": track " + std::to_string(n) + "'s pregap is longer than it");
+        const uint64_t file_start = next + (stored ? 0 : pregap);
+        if (file_start + frames - pad > 600000) return fail(name + ": track " + std::to_string(n) + " runs past a GD-ROM's end");
+        t.file_start = static_cast<uint32_t>(file_start);
         t.start = t.file_start + (stored ? pregap : 0);
-        t.sectors = frames;
+        t.sectors = frames - pad;
         t.chd_frame = static_cast<uint32_t>(frame);
-        frame += frames + pad;
-        if (frame > uint64_t{chd.hunks} * chd.frames_per_hunk) return fail(name + ": its tracks run beyond its data");
-        next = t.end() + postgap;
+        frame += (uint64_t{frames} + 3) & ~uint64_t{3};
+        if (frame > chd.frame_count) return fail(name + ": its tracks run beyond its data");
+        next = file_start + frames + postgap;
         disc.tracks_.push_back(t);
     }
     if (auto r = disc.place_data_tracks(name, true); !r) return std::unexpected(r.error());
