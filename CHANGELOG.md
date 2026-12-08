@@ -14,6 +14,10 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - `QILIN_SHOT_SCREEN=1` (headless, with `QILIN_SHOT`): each shot is also written as the screen shows it (`screen_<n>.ppm`, after scaling, SMAA, FSR and the look).
 - **Stick dead zone** (F1 → Controls, or `stick_deadzone` in [controls]): 0 (the default: the game's own handling, as on the console) to 50 percent of a pad's left stick's travel reads as the centre, the rest spread over the whole range, for a stick that drifts.
 
+### Changed
+
+- Launcher 16 (`tools/player-kit/launcher/`): this master copy is now the union of every sister project's copy (Wii Play's Dolphin disc images, Road Rage's image extraction, shader preparation, disc library scan and crash report, Metropolis Street Racer's bounded file reads and safer program swaps, the shared parser tests), each game-specific feature a `game.txt` key that is off by default; ADOPTING.md lists them and every project now carries the folder unchanged. Windows data beside the launcher is now `data_folder = beside`, which `games.sh` writes, so Toy Commander's and Toy Racer's players keep `data/<game>`.
+
 ### Fixed
 
 - A sorted translucent list's depth writes hide nothing: in auto-sort mode one translucent polygon's depth write no longer keeps a farther one sent after it out (Metropolis Street Racer's issue 6, its fix d033b7d). A presorted list keeps its writes; `dreamcast_render_test` checks all three orders.

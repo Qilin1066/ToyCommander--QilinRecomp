@@ -43,6 +43,9 @@ write_game_txt() {
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         printf 'step.1={qilin} lift {input} --out {gen} --files 64\n'
         printf 'compile_memory_mb=1200\nbuild_space_mb=2048\ncache_mb=2048\nrun_args={input}\n'
+        # Windows: the saves beside the launcher, data/<game> (launcher 16's
+        # key; Toy Commander's launcher 9 to 11 did it unconditionally).
+        printf 'data_folder=beside\n'
         printf 'compiler=%s\n' "$3"
         if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
     } | if [ "${GAME_TXT_CRLF:-0}" = 1 ]; then sed 's/$/\r/'; else cat; fi > "$1"
