@@ -28,6 +28,10 @@ constexpr uint32_t kLo = 0x005F6800u, kHi = 0x005FA000u;
 uint32_t g_regs[(kHi - kLo) / 4];
 
 constexpr uint32_t kId = 0x005F8000u;        // PVR: ID, the retail chip's
+// SB_SBREV: HOLLY 2.42, matching the PVR revision below. Shinobi's Maple
+// initialization (0x8C0BF7A0) disables port D on the early <=1 revisions.
+// Sega, Dreamcast/Dev.Box System Architecture, section 1.4 (page 15).
+constexpr uint32_t kBusRevision = 0x005F689Cu;
 constexpr uint32_t kRevision = 0x005F8004u;  // PVR: revision, the retail chip's (17)
 
 uint32_t& reg(uint32_t a) { return g_regs[(a - kLo) / 4]; }
@@ -55,6 +59,7 @@ uint32_t read(uint32_t a, unsigned n) {
     switch (a) {
     case kId: return 0x17FD11DBu;
     case kRevision: return 0x11u;
+    case kBusRevision: return 0x0Bu;
     case kStatusExternal: return external_status();
     default: return reg(a);
     }

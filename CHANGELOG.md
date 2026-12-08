@@ -6,6 +6,13 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Fixed
+
+- The original **Options → Graphics → Screen Borders** controls now position Toy Commander's HUD across the current viewport, with the same preview and VMU persistence. Icons, text and shadows move together; crosshairs stay centred within their player's view. No extra F1 page is needed (issue #6, thanks TCB13).
+- Continuous portrait, square and ultrawide camera/renderer geometry, proportional UI fitting on narrow screens, and GPU-bounded image extents replace the fixed aspect-ratio clamp.
+- Apply HUD placement to the 478/479-line split-screen passes as well as the final 480-line pass.
+- Report the retail system-bus revision so Shinobi enables controller port D and four-player multiplayer.
+
 ## [0.17.1] - 2026-12-07
 
 - Windows downloads keep settings, saves, logs, captures and caches in `data/<game>/` beside the launcher, preserved through updates and recompilation (issue #5). The switch from AppData starts fresh once and leaves the old files alone; `QILIN_SAVE_DIR` still overrides the location.

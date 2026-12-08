@@ -1,11 +1,91 @@
 // What Toy Racer's port gives the shared Dreamcast code (dreamcast/src/game.hpp).
 #include "game.hpp"
+#include "aspect.hpp"
+#include "video.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 #include "chain.hpp"
 #include "library.hpp"
 #include "natives.hpp"
 
 namespace dreamcast::game {
+
+bool menu_scene() {
+    const uint32_t flags = qilin::rt::ld32(0x8C0ADDC0u);
+    return !(flags & 4u) || (flags & 0x1008u);
+}
+hud::Viewports hud_viewports(const ta::Scene& scene) {
+    using namespace qilin::rt;
+    hud::Viewports out;
+    const uint32_t flags = ld32(0x8C0ADDC0u);
+    const uint32_t page = ld32(0x8C171F60u);
+    // 0x8C046314 draws the native Screen Borders page directly from the
+    // saved insets. Subpage 10 plus all nine actual panel patches prevents a
+    // stale menu state from affecting another scene.
+    if (menu_scene() && page == 10u) {
+        // Input can update the saved integers before the previously submitted
+        // PVR scene is consumed. Read that scene's actual frame bounds so a
+        // held adjustment never alternates between edge and menu placement.
+        const float depth = flt(ld32(0x8C0463F8u));
+        float left = 640, top = 480, right = 0, bottom = 0;
+        for (const auto& strip : scene.strips) {
+            if (strip.count < 3 || size_t(strip.first) + strip.count > scene.vertices.size()) continue;
+            bool frame_layer = true;
+            for (unsigned k = 0; frame_layer && k < strip.count; ++k) {
+                const auto& v = scene.vertices[strip.first + k];
+                frame_layer = v.z == depth && std::isfinite(v.x) && std::isfinite(v.y);
+            }
+            if (!frame_layer) continue;
+            for (unsigned k = 0; k < strip.count; ++k) {
+                const auto& v = scene.vertices[strip.first + k];
+                left = std::min(left, v.x), top = std::min(top, v.y);
+                right = std::max(right, v.x), bottom = std::max(bottom, v.y);
+            }
+        }
+        const hud::Rect safe{left, top, right - left, bottom - top};
+        if (left >= 0 && top >= 0 && right <= 640 && bottom <= 480 && hud::adjustment_frame(scene, safe, 32)) {
+            out.player[0] = {0, 0, 640, 480};
+            out.safe[0] = safe;
+            out.count = 1, out.preview = true, out.frame_tile = 32;
+            out.maximum_depth = flt(ld32(0x8C04640Cu)) + 0.000001f;
+            out.minimum_depth = flt(ld32(0x8C0463F8u)) - 0.000001f;
+        }
+    } else if (!menu_scene()) {
+        // 0x8C02C9A0 builds the integer viewport and floating safe rectangle
+        // for each local camera. The remaining four records are AI racers.
+        for (unsigned i = 0; i < 4; ++i) {
+            const uint32_t camera = 0x8C109124u + i * 0x438u;
+            if (!(ld32(camera) & 1u) || !ld32(camera + 0x78u)) continue;
+            hud::Rect r{float(ld32(camera + 0x58u)), float(ld32(camera + 0x5Cu)),
+                        float(ld32(camera + 0x60u)), float(ld32(camera + 0x64u))};
+            if (!(r.width > 0 && r.height > 0 && r.x + r.width <= 640 && r.y + r.height <= 480)) continue;
+            const auto value = [camera](uint32_t offset) { return flt(ld32(camera + offset)); };
+            const float left = value(0x68u), top = value(0x6Cu), right = value(0x70u), bottom = value(0x74u);
+            if (!(left >= r.x && top >= r.y && right <= r.x + r.width && bottom <= r.y + r.height && right > left && bottom > top)) continue;
+            out.player[out.count] = r;
+            out.safe[out.count++] = {left, top, right - left, bottom - top};
+        }
+    }
+    static const bool trace = std::getenv("QILIN_TRACE_HUD") != nullptr;
+    static hud::Viewports last;
+    static float last_shape = 0;
+    static uint32_t last_flags = ~0u, last_page = ~0u;
+    const float shape = video::screen_widening();
+    if (trace && (last.count != out.count || last.player != out.player || last.safe != out.safe || last.preview != out.preview || last_shape != shape || last_flags != flags || last_page != page)) {
+        last = out, last_shape = shape, last_flags = flags, last_page = page;
+        std::fprintf(stderr, "racer hud: game %08X page %u count %u preview %u factor %.6f borders %u,%u,%u,%u\n", flags, page, out.count, unsigned(out.preview), double(shape), ld32(0x8C0FE8F0u), ld32(0x8C0FE8F4u), ld32(0x8C0FE8F8u), ld32(0x8C0FE8FCu));
+        for (unsigned i = 0; i < out.count; ++i) {
+            const auto& r = out.player[i]; const auto& s = out.safe[i];
+            std::fprintf(stderr, "  player %u rect %.0f,%.0f %.0fx%.0f safe %.0f,%.0f %.0fx%.0f\n", i,
+                         double(r.x), double(r.y), double(r.width), double(r.height),
+                         double(s.x), double(s.y), double(s.width), double(s.height));
+        }
+    }
+    return out;
+}
 
 uint32_t interrupt_handler(uint32_t offset) { return shinobi::interrupt_handler(offset); }
 void raise_bus_event(qilin::rt::Context& c, uint32_t event) { shinobi::raise_bus_event(c, event); }
@@ -25,6 +105,7 @@ void widen_to(float target) {
     using namespace qilin::rt;
     constexpr uint32_t kState = 0x8C0ADDBCu, kFlags = 0x8C0ADDC0u, kFactor = 0x8C0ADDD0u;
     constexpr uint32_t kCameras = 0x8C109124u, kCameraSize = 0x438u, kSometimes = 0x8C1045D0u;
+    target = aspect::valid(target);
     const float applied = flt(ld32(kFactor));
     if (target == applied || !(applied > 0.0f)) return;
     const float ratio = target / applied;
@@ -34,7 +115,7 @@ void widen_to(float target) {
         if (ld32(camera) & 1u) scale(camera + 72), scale(camera + 156);
     }
     if (ld32(kFlags) & 4u) scale(kSometimes);
-    st32(kState, target > 1.0f ? 1u : 0u);
+    st32(kState, target != 1.0f ? 1u : 0u);
     st32(kFactor, bits(target));
 }
 // Toy Racer has no movies (its logos are pictures it draws).

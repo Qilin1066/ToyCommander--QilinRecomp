@@ -14,7 +14,8 @@ Both games have all of these.
 
 ### Picture
 
-- **Widescreen at any shape** — the picture widened to fill the screen (16:9, 21:9, 32:9 and beyond), never stretched; the movies stay 4:3
+- **Any screen shape** — portrait, square, widescreen and ultrawide views, with proportional HUD/menu fitting on narrow screens; movies stay 4:3
+- **Native HUD borders** — Toy Commander’s **Options → Graphics → Screen Borders** and Toy Racer’s **Options → Display → Screen Borders** adjust the HUD at all four edges, including native previews and split-screen players
 - **Higher resolution** — 1 to 8 times the Dreamcast's 640 by 480, or chosen to match the screen
 - **Anti-aliasing and filtering** — MSAA at 2x, 4x or 8x, and 2x to 16x anisotropic filtering
 - **Texture packs** — replacement PNGs at any size; the game's own textures can be saved out to make one
@@ -48,7 +49,7 @@ Both games have all of these.
 | Lifter, SH-4 → C++ | ✅ 4,088 functions lifted, 250 replaced natively, none left over |
 | Differential test | ✅ 248,016 runs, 0 mismatches; whole call trees to do |
 | Runtime: natives, Vulkan 1.3, SDL3 | 🔨 plays into the missions (`docs/runtime.md`) |
-| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, widescreen to 21:9, texture packs; high refresh rate to do |
+| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, continuous aspect ratios and native HUD borders in both games, texture packs; high refresh rate to do |
 
 Latest reliability checks: [the validation notes](docs/validation-0.12-0.5.md).
 

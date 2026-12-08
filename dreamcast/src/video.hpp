@@ -35,7 +35,7 @@ maple::Controls controls(unsigned port);
 // does nothing). Ends the program when the player closes the window.
 void poll();
 // How much wider than 4:3 the screen is (its width over height, times 3/4),
-// from 1 (4:3 or narrower) to 3: what the game's camera is widened by
+// positive for every screen shape (below 1 for portrait): the camera factor
 // (game.hpp). Safe from any thread.
 float screen_widening();
 
