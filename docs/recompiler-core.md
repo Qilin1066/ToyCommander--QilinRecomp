@@ -216,7 +216,7 @@ The output compiles without a warning under Clang for x86-64 and ARM64, with and
 
 **End-to-end tests for the slice:**
 - `farith`: single-precision arithmetic, comparisons, `fneg`, `fabs`, `fldi1`. It runs 2,000 random operand sets against the host and exact bit patterns for 1/3, √2, denormal operands, a denormal result and −denormal + 0.
-- `ftrc`: `ftrc` and `float` at the range's edges, including the specified invalid-conversion sentinels.
+- `ftrc`: `ftrc` and `float` at the range's edges, including infinity and signed NaN payloads in both FPU banks. `ftrc_double` covers the same conversions in double precision, including fractional values at the integer limits.
 - `fpair`: 64-bit moves to and from memory, DR and XD pairs, `frchg` and FPSCR across a bank change. It moves a signalling NaN and a denormal and checks their bits are kept.
 - `fdouble`: `lds` to FPSCR setting PR, then `fcnvsd`, double-precision add, multiply, divide and compare, and `fcnvds`, over 1,000 random pairs; 1/3 is checked exactly.
 
