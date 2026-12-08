@@ -311,11 +311,15 @@ inline uint32_t ftrc(double v, uint32_t pc) {
 // operand is zero and a denormal result is flushed, as for every other FPU
 // instruction (docs/recompiler-core.md); the emulator flushes results only.
 inline float daz(float x) { return (bits(x) & 0x7F800000u) ? x : flt(bits(x) & 0x80000000u); }
+inline double daz(double x) {
+    const auto b = std::bit_cast<uint64_t>(x);
+    return (b & 0x7FF0000000000000ull) ? x : std::bit_cast<double>(b & 0x8000000000000000ull);
+}
 
 // fmac: FR0 * FRm + FRn, rounded once.
 inline float fmac(float a, float b, float c) { return daz(std::fmaf(daz(a), daz(b), daz(c))); }
 // fsrra: 1 / sqrt(FRn), as a division of the rounded square root.
-inline float fsrra(float x) { return 1.0f / std::sqrt(x); }
+inline float fsrra(float x) { return 1.0f / std::sqrt(daz(x)); }
 // fipr: the dot product of two vectors, summed in double and rounded once.
 inline float fipr(float a0, float a1, float a2, float a3, float b0, float b1, float b2, float b3) {
     const auto d = [](float x) { return static_cast<double>(daz(x)); };

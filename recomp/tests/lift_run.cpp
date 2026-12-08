@@ -345,7 +345,7 @@ void test_farith(std::mt19937& rng) {
         {fbits(1.0f), fbits(3.0f), fbits(2.0f)},
         {0x000116C2u /* a denormal, 1e-40 */, 0, 0x00000001u},
         {0x0DA24260u /* 1e-30 */, 0x2EDBE6FFu /* 1e-10 */, fbits(-1.0f)},
-        {0x80000001u, fbits(0.0f), fbits(4.0f)},
+        {0x80000001u, fbits(0.0f), 0x80000001u},
         {fbits(2.0f), fbits(2.0f), fbits(0.0f)},
     };
     for (int k = 0; k < 2000; ++k) cases.push_back({u32(rng), u32(rng), u32(rng) & 0x7FFFFFFFu});
@@ -370,7 +370,8 @@ void test_farith(std::mt19937& rng) {
         };
         const float a = ffrom(cases[k].a), b = ffrom(cases[k].b), cc = ffrom(cases[k].c);
         same("fadd", r[0], a + b), same("fsub", r[1], a - b), same("fmul", r[2], a * b), same("fdiv", r[3], a / b);
-        same("fsqrt", r[4], std::sqrt(cc));
+        if (k == 3) eq("fsqrt negative denormal", r[4], 0x80000000u);
+        else same("fsqrt", r[4], std::sqrt(cc));
         eq("fneg", r[5], cases[k].a ^ 0x80000000u), eq("fabs", r[6], cases[k].b & 0x7FFFFFFFu);
         same("fldi1, fadd", r[7], 1.0f + a);
         eq("fcmp/gt", gt, a > b), eq("fcmp/eq", eqf, a == b);
@@ -481,6 +482,7 @@ void test_approximate(std::mt19937& rng) {
     if (run_with("fmac", {ffrom(0x3F800800u), ffrom(0x3F800800u), -1.0f}, {}).first) eq("fmac one rounding", word_at(out), 0x3A000400u);
     if (run_with("fmac", {ffrom(0x00000001u), 1.0f, 0.0f}, {}).first) eq("fmac denormal operand", word_at(out), 0);
     if (run_with("fsrra", {4.0f}, {}).first) eq("fsrra 4", word_at(out), fbits(0.5f));
+    if (run_with("fsrra", {ffrom(0x80000001u)}, {}).first) eq("fsrra negative denormal", word_at(out), 0xFF800000u);
     if (run_with("fipr", {1, 2, 3, 4, 5, 6, 7, 8}, {}).first) eq("fipr", word_at(out), fbits(70.0f));
     {
         // A matrix whose rows are distinct, so a transposed one gives other results:
