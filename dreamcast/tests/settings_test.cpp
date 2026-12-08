@@ -120,6 +120,13 @@ int main() {
     check(error_of("[controls]\njump = pad:A\n").rfind("line 2: 'jump' isn't a control", 0) == 0, "an unknown control is reported with its line");
     check(error_of("[controls]\na = pad:Z\n").rfind("line 2: 'Z' isn't a pad button", 0) == 0, "an unknown pad button");
     check(error_of("[controls]\na = Z\n").rfind("line 2: 'Z' isn't an input", 0) == 0, "an input without its kind");
+    {
+        tc::Settings s;
+        std::string e;
+        check(tc::parse_settings("[display]\nhud_placement = custom\nhud_inset_x = 5\nhud_inset_y = 30\n", s, e) && same(s, d) &&
+                  tc::settings_text(s).find("hud_") == std::string::npos,
+              "0.18.0-0.18.2's retired HUD keys read without complaint and are not written again");
+    }
     check(error_of("[display]\ninternal_scale = 9\n").rfind("line 2: internal_scale is a whole number from 1 to 8", 0) == 0, "a scale out of range");
     {
         tc::Settings s;

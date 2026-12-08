@@ -12,6 +12,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 - Menu text and 3D selectors fit proportionally on portrait displays, including pause/resume.
 - Shared camera/renderer geometry accepts portrait, square and ultrawide viewports, fitting overlays proportionally on narrow screens and bounding image extents by GPU limits.
 - The shared system-bus revision register now reports retail hardware, allowing Shinobi to enable controller port D.
+- Shared settings read Toy Commander's retired `hud_placement`, `hud_inset_x` and `hud_inset_y` keys without a warning.
 
 ## [0.10.2] - 2026-12-08
 

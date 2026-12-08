@@ -12,6 +12,8 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - Continuous portrait, square and ultrawide camera/renderer geometry, proportional UI fitting on narrow screens, and GPU-bounded image extents replace the fixed aspect-ratio clamp.
 - Apply HUD placement to the 478/479-line split-screen passes as well as the final 480-line pass.
 - Report the retail system-bus revision so Shinobi enables controller port D and four-player multiplayer.
+- Menu screens fit as one picture at any aspect ratio, so the 3D A/B buttons stay beside their OK/Back labels and the menu selectors beside their items ([issue #6](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/6#issuecomment-7515947469), thanks TCB13).
+- F1 → Display → HUD (0.18.0 to 0.18.2) is replaced by the game's own Screen Borders. Its saved `hud_placement`, `hud_inset_x` and `hud_inset_y` keys are read without a warning and no longer written.
 
 ## [0.18.2] - 2026-12-08
 

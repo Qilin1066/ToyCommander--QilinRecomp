@@ -290,6 +290,9 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.texture_packs)) return false;
             } else if (name == "dump_textures") {
                 if (!boolean(s.dump_textures)) return false;
+            } else if (name == "hud_placement" || name == "hud_inset_x" || name == "hud_inset_y") {
+                // 0.18.0 to 0.18.2's F1 HUD insets, replaced by the game's own Screen Borders
+                // (issue #6): read without complaint, and not written again.
             } else if (name == "vsync") {
                 if (!boolean(s.vsync)) return false;
             } else if (name == "low_latency") {
