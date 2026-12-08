@@ -48,6 +48,10 @@ std::string g_shot_folder;
 uint64_t g_shot_every = 60, g_pictures = 0;
 uint32_t g_scale = 2, g_last_drawn = 0;
 uint32_t g_shown_width = 0, g_shown_height = 0;  // the last picture shown (F9's capture)
+// QILIN_SHOT_SCREEN=1 (headless): each shot also as the screen shows it (screen_<n>.ppm: the
+// window's picture after scaling, SMAA, FSR and the look), at the headless target's size.
+bool g_shot_screen = false;
+uint32_t g_target_width = 0, g_target_height = 0;
 bool g_drawn = false;  // a render since the last picture shown
 // The widening the screen asks for (screen_widening), kept by the window's
 // thread for the guest's.
@@ -82,13 +86,16 @@ void scripted_resize() {
     while (next < sizes.size() && g_pictures >= sizes[next].from) {
         const auto& size = sizes[next++];
         if (!g_display->resize_headless(size.width, size.height)) rt::fatal("QILIN_RESIZE is for headless runs");
+        g_target_width = size.width, g_target_height = size.height;
     }
 }
 
 void measure_screen() {
     scripted_resize();
+    // The screen's shape, or the shape the settings ask for (aspect): the window letterboxes or
+    // pillarboxes a picture of another shape.
     const float ratio = g_display->screen_aspect();
-    if (ratio > 0.0f) g_screen_widening.store(aspect::factor(ratio), std::memory_order_relaxed);
+    if (ratio > 0.0f) g_screen_widening.store(aspect::factor(aspect_ratio(g_settings, ratio)), std::memory_order_relaxed);
 }
 
 // iPadOS: the app in the background (the display saw it at its last poll):
@@ -182,8 +189,8 @@ void background(renderer::Source& src) {
     s.first = 0, s.count = 4;
 }
 
-void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
-    const std::string path = g_shot_folder + "/frame_" + std::to_string(g_pictures) + ".ppm";
+void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, const char* name = "frame_") {
+    const std::string path = g_shot_folder + "/" + name + std::to_string(g_pictures) + ".ppm";
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) rt::fatal("can't write %s", path.c_str());
     std::fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -276,6 +283,9 @@ void start() {
         if (!options) rt::fatal("QILIN_SHOT: <folder>[,<every>], every at least 1");
         g_shot_folder = options->folder;
         g_shot_every = options->every;
+        const char* screen_too = std::getenv("QILIN_SHOT_SCREEN");
+        g_shot_screen = o.headless && screen_too && *screen_too && *screen_too != '0';
+        g_target_width = o.width, g_target_height = o.height;
     }
     measure_screen();
     std::fprintf(stderr, QILIN_APP ": drawing with %s\n", g_display->device_name().c_str());
@@ -421,9 +431,11 @@ void vblank() {
     if (!p.image) return;
     g_drawn = false;
     ++g_pictures;
-    if (!g_shot_folder.empty() && g_pictures % g_shot_every == 0) shot(g_renderer->read_back(), p.width, p.height);
+    const bool shoot = !g_shot_folder.empty() && g_pictures % g_shot_every == 0;
+    if (shoot) shot(g_renderer->read_back(), p.width, p.height);
     // 4:3, widened as it was drawn: never stretched (a movie is never widened).
     g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale);
+    if (shoot && g_shot_screen) shot(g_display->read_back(), g_target_width, g_target_height, "screen_");
     g_shown_width = p.width, g_shown_height = p.height;
     if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
 }

@@ -14,10 +14,11 @@ Both games have all of these.
 
 ### Picture
 
-- **Any screen shape** — portrait, square, widescreen and ultrawide views, with proportional HUD/menu fitting on narrow screens; movies stay 4:3
+- **Any screen shape** — portrait, square, widescreen and ultrawide views, with proportional HUD/menu fitting on narrow screens; movies stay 4:3. **Aspect ratio** in the settings: Auto (the screen's shape), or 4:3, 16:10, 16:9, 21:9 or 32:9 with black bars where the window is another shape
 - **Native HUD borders** — Toy Commander’s **Options → Graphics → Screen Borders** and Toy Racer’s **Options → Display → Screen Borders** adjust the HUD at all four edges, including native previews and split-screen players
 - **Higher resolution** — 1 to 8 times the Dreamcast's 640 by 480, or chosen to match the screen
-- **Anti-aliasing and filtering** — MSAA at 2x, 4x or 8x, and 2x to 16x anisotropic filtering
+- **Anti-aliasing and filtering** — MSAA at 2x, 4x or 8x, SMAA 1x, and 2x to 16x anisotropic filtering
+- **AMD FidelityFX FSR 1** — edge-adaptive upscaling and sharpening (0 to 100) where the picture is shown larger than it is drawn
 - **Texture packs** — replacement PNGs at any size; the game's own textures can be saved out to make one
 - **A CRT look** — raster lines and phosphor stripes, each adjustable
 - **Presets** — original, low-end (a Raspberry Pi 4-class board) and desktop
@@ -49,7 +50,7 @@ Both games have all of these.
 | Lifter, SH-4 → C++ | ✅ 4,088 functions lifted, 250 replaced natively, none left over |
 | Differential test | ✅ 248,016 runs, 0 mismatches; whole call trees to do |
 | Runtime: natives, Vulkan 1.3, SDL3 | 🔨 plays into the missions (`docs/runtime.md`) |
-| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, continuous aspect ratios and native HUD borders in both games, texture packs; high refresh rate to do |
+| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, SMAA, AMD FSR 1, continuous aspect ratios and an aspect override list and native HUD borders in both games, texture packs; high refresh rate to do |
 
 Latest reliability checks: [the validation notes](docs/validation-0.12-0.5.md).
 
@@ -164,7 +165,7 @@ Toy Commander's releases are tagged `toycommander-vX.Y.Z` and recorded in [`CHAN
 
 ## Licence
 
-All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk and Dear ImGui keep their own licences, which the Windows downloads carry in `LICENSES/`.
+All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk, Dear ImGui, AMD FidelityFX FSR 1 and SMAA (both MIT, fetched by CMake at pinned commits and checked by SHA-256; their shaders compiled once to SPIR-V in `host/src/fsr/` and `host/src/smaa/`) keep their own licences, which the downloads carry in `LICENSES/`.
 
 The games themselves are Sega's and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
 

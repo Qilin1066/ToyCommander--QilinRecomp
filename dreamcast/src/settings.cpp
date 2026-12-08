@@ -174,11 +174,19 @@ host::Picture picture_of(const Settings& s) {
     p.look = s.look;
     p.scanlines = float(s.scanlines) / 100.0f;
     p.mask = float(s.mask) / 100.0f;
+    p.smaa = s.smaa;
+    p.fsr = s.fsr;
+    p.sharpness = float(s.sharpness) / 100.0f;
     p.vsync = s.vsync;
     p.low_latency = s.low_latency;
     p.match_refresh = s.match_refresh;
     p.variable_refresh = s.variable_refresh;
     return p;
+}
+
+float aspect_ratio(const Settings& s, float screen) {
+    if (s.aspect_w == 0 || s.aspect_h == 0) return screen;
+    return float(s.aspect_w) / float(s.aspect_h);
 }
 
 namespace {
@@ -259,6 +267,24 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.fullscreen)) return false;
             } else if (name == "monitor") {
                 s.monitor = value;
+            } else if (name == "aspect") {
+                if (v == "auto") {
+                    s.aspect_w = s.aspect_h = 0;
+                } else {
+                    // W:H, whole numbers of up to four digits; from 4:3 (the game's own) to 4:1.
+                    const size_t colon = v.find(':');
+                    unsigned w = 0, h = 0;
+                    bool good = colon != std::string::npos && colon >= 1 && colon <= 4 && v.size() >= colon + 2 && v.size() <= colon + 5;
+                    for (size_t i = 0; good && i < v.size(); ++i) {
+                        if (i == colon) continue;
+                        good = std::isdigit(static_cast<unsigned char>(v[i])) != 0;
+                        unsigned& part = i < colon ? w : h;
+                        if (good) part = part * 10 + unsigned(v[i] - '0');
+                    }
+                    if (!good || w == 0 || h == 0 || w * 3 < h * 4 || w > h * 4)
+                        return fail("aspect is auto or width:height, from 4:3 to 4:1 (16:10, 16:9, 21:9, 32:9)");
+                    s.aspect_w = w, s.aspect_h = h;
+                }
             } else if (name == "scaling") {
                 if (v == "integer") s.scaling = host::Scaling::integer;
                 else if (v == "fit") s.scaling = host::Scaling::fit;
@@ -290,6 +316,14 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.texture_packs)) return false;
             } else if (name == "dump_textures") {
                 if (!boolean(s.dump_textures)) return false;
+            } else if (name == "antialiasing") {
+                if (v == "smaa") s.smaa = true;
+                else if (v == "off") s.smaa = false;
+                else return fail("antialiasing is off or smaa");
+            } else if (name == "fsr") {
+                if (!boolean(s.fsr)) return false;
+            } else if (name == "sharpness") {
+                if (!number(s.sharpness, 0, 100)) return false;
             } else if (name == "hud_placement" || name == "hud_inset_x" || name == "hud_inset_y") {
                 // 0.18.0 to 0.18.2's F1 HUD insets, replaced by the game's own Screen Borders
                 // (issue #6): read without complaint, and not written again.
@@ -307,8 +341,8 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (!boolean(s.variable_refresh)) return false;
             } else {
                 return fail("[display] has no '" + name +
-                            "' (preset fullscreen monitor scaling smooth look scanlines mask internal_scale anisotropy msaa texture_packs "
-                            "dump_textures vsync low_latency gpu "
+                            "' (preset fullscreen monitor aspect scaling smooth look scanlines mask internal_scale anisotropy msaa texture_packs "
+                            "dump_textures antialiasing fsr sharpness vsync low_latency gpu "
                             "performance_overlay match_refresh variable_refresh)");
             }
             return true;
@@ -422,6 +456,10 @@ std::string settings_text(const Settings& s) {
         "# Borderless full screen (F11 or Alt+Enter switch it), and on which display (its name; empty: the main one).\n"
         "fullscreen = " + b(s.fullscreen) + "\n"
         "monitor = " + q(s.monitor) + "\n"
+        "# The picture's shape, width:height: auto is the window's own (any shape: the game's world is as wide\n"
+        "# as the screen, never stretched); 4:3 is the original; 16:10, 16:9, 21:9 (64:27), 32:9 or any up to 4:1\n"
+        "# widen it to that, with black bars where the window is another shape. Menus and movies stay 4:3.\n"
+        "aspect = " + (s.aspect_w && s.aspect_h ? std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h) : std::string("auto")) + "\n"
         "# The picture's size: integer (whole multiples of the console's, the sharpest), fit (the largest that\n"
         "# keeps its shape) or stretch (the whole window). smooth: filtered; false: nearest pixel.\n"
         "scaling = " + scaling_name(s.scaling) + "\n"
@@ -446,6 +484,13 @@ std::string settings_text(const Settings& s) {
         "# texture the game draws to textures/dump, so named, to make one from.\n"
         "texture_packs = " + b(s.texture_packs) + "\n"
         "dump_textures = " + b(s.dump_textures) + "\n"
+        "# Anti-aliasing on the picture: off, or smaa (SMAA 1x: jagged edges smoothed at the game's\n"
+        "# resolution, before the picture is scaled to the window; with msaa or internal_scale, smoother still).\n"
+        "antialiasing = " + (s.smaa ? "smaa" : "off") + "\n"
+        "# AMD FidelityFX Super Resolution 1 where the picture is shown larger than it's drawn (not with\n"
+        "# scaling = integer): scaled up edge-adaptively and sharpened, sharpness 0 (least) to 100.\n"
+        "fsr = " + b(s.fsr) + "\n"
+        "sharpness = " + std::to_string(s.sharpness) + "\n"
         "# vsync: true, no tearing; false, the lowest latency. low_latency, with vsync: at most one finished\n"
         "# picture waits for the display (false: one more, smoother where the GPU's time varies).\n"
         "vsync = " + b(s.vsync) + "\n"

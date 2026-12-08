@@ -52,7 +52,8 @@ bool same(const tc::Settings& a, const tc::Settings& b) {
         a.rumble != b.rumble || a.language != b.language || a.stereo != b.stereo || a.anisotropy != b.anisotropy || a.msaa != b.msaa ||
         a.texture_packs != b.texture_packs || a.dump_textures != b.dump_textures ||
         a.rumble_strength != b.rumble_strength || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
-        a.sound_device != b.sound_device || a.low_latency != b.low_latency)
+        a.sound_device != b.sound_device || a.low_latency != b.low_latency || a.smaa != b.smaa || a.fsr != b.fsr ||
+        a.sharpness != b.sharpness || a.aspect_w != b.aspect_w || a.aspect_h != b.aspect_h)
         return false;
     for (unsigned c = 0; c < tc::kControlCount; ++c)
         if (a.controls[c] != b.controls[c]) return false;
@@ -127,6 +128,24 @@ int main() {
                   tc::settings_text(s).find("hud_") == std::string::npos,
               "0.18.0-0.18.2's retired HUD keys read without complaint and are not written again");
     }
+    {
+        tc::Settings s;
+        std::string e;
+        check(tc::parse_settings("[display]\naspect = 64:27\nantialiasing = smaa\nfsr = true\nsharpness = 35\n", s, e) &&
+                  s.aspect_w == 64 && s.aspect_h == 27 && s.smaa && s.fsr && s.sharpness == 35,
+              "aspect, SMAA, FSR and its sharpness are read");
+        tc::Settings back;
+        check(tc::parse_settings(tc::settings_text(s), back, e) && same(back, s), "aspect, SMAA and FSR read back as written");
+        const auto p = tc::picture_of(s);
+        check(p.smaa && p.fsr && p.sharpness > 0.34f && p.sharpness < 0.36f, "the picture takes SMAA, FSR and its sharpness");
+        check(tc::aspect_ratio(d, 2.5f) == 2.5f && tc::aspect_ratio(s, 1.0f) > 2.37f && tc::aspect_ratio(s, 1.0f) < 2.38f,
+              "aspect auto follows the screen; a set one doesn't");
+        check(tc::parse_settings("[display]\naspect = 16:9\naspect = auto\n", s, e) && s.aspect_w == 0 && s.aspect_h == 0, "aspect = auto");
+    }
+    check(error_of("[display]\naspect = 5:4\n").rfind("line 2: aspect is auto or width:height", 0) == 0, "an aspect narrower than 4:3");
+    check(error_of("[display]\naspect = 9:1\n").rfind("line 2: aspect is auto or width:height", 0) == 0, "an aspect wider than 4:1");
+    check(error_of("[display]\nantialiasing = fxaa\n").rfind("line 2: antialiasing is off or smaa", 0) == 0, "an unknown anti-aliasing");
+    check(error_of("[display]\nsharpness = 101\n").rfind("line 2: sharpness is a whole number from 0 to 100", 0) == 0, "a sharpness out of range");
     check(error_of("[display]\ninternal_scale = 9\n").rfind("line 2: internal_scale is a whole number from 1 to 8", 0) == 0, "a scale out of range");
     {
         tc::Settings s;

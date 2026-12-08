@@ -55,6 +55,10 @@ imgui=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_IMGUI:PATH=//p' "$build/CMakeCache.tx
 cp "$imgui/LICENSE.txt" "$lic/Dear ImGui/"
 cp "$build/_deps/vulkanheaders-src/LICENSE.md" "$lic/Vulkan-Headers/" 2>/dev/null || cp "$build/_deps/vulkanheaders-src/LICENSE"* "$lic/Vulkan-Headers/"
 cp "$build/_deps/volk-src/LICENSE.md" "$lic/volk/"
+# AMD FidelityFX FSR 1 and SMAA (the picture; MIT), as CMake fetched them.
+mkdir -p "$lic/AMD FidelityFX FSR 1" "$lic/SMAA"
+cp "$build/third_party/fsr1/LICENSE.txt" "$lic/AMD FidelityFX FSR 1/LICENSE.txt"
+cp "$build/third_party/smaa/LICENSE.txt" "$lic/SMAA/LICENSE.txt"
 # libchdr (the .chd reader) and what it bundles: LZMA, miniz, dr_flac (their
 # licence texts are in their sources) and zstd's decompressor, taken under
 # its BSD licence (ZSTD_LICENSE: that file from zstd's own repository).

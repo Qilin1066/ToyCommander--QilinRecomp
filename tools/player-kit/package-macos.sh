@@ -127,6 +127,10 @@ imgui=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_IMGUI:PATH=//p' "$build/CMakeCache.tx
 cp "$imgui/LICENSE.txt" "$lic/Dear ImGui/"
 cp "$build/_deps/vulkanheaders-src/LICENSE.md" "$lic/Vulkan-Headers/" 2>/dev/null || cp "$build/_deps/vulkanheaders-src/LICENSE"* "$lic/Vulkan-Headers/"
 cp "$build/_deps/volk-src/LICENSE.md" "$lic/volk/"
+# AMD FidelityFX FSR 1 and SMAA (the picture; MIT), as CMake fetched them.
+mkdir -p "$lic/AMD FidelityFX FSR 1" "$lic/SMAA"
+cp "$build/third_party/fsr1/LICENSE.txt" "$lic/AMD FidelityFX FSR 1/LICENSE.txt"
+cp "$build/third_party/smaa/LICENSE.txt" "$lic/SMAA/LICENSE.txt"
 # libchdr (the .chd reader) and what it bundles, as package.sh collects them.
 chdr=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_LIBCHDR:PATH=//p' "$build/CMakeCache.txt")
 [ -n "$chdr" ] || chdr="$build/_deps/libchdr-src"
@@ -158,7 +162,7 @@ on iPad") contains MoltenVK ${MOLTENVK_VERSION} too, built for iPadOS and iOS:
 the static library (MoltenVK.xcframework, ios-arm64) from its release's
 MoltenVK-ios.tar (SHA-256 ${MOLTENVK_IOS_SHA256:?set MOLTENVK_IOS_SHA256}),
 unchanged, with the same contents and licences. The iOS kit's other parts
-(SDL3, Dear ImGui, Vulkan-Headers, volk, libchdr and what it bundles) are
+(SDL3, Dear ImGui, Vulkan-Headers, volk, AMD FidelityFX FSR 1, SMAA, libchdr and what it bundles) are
 the ones whose licences are beside this folder.
 EOF
 

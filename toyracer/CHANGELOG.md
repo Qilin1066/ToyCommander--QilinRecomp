@@ -6,6 +6,13 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+### Added
+
+- **AMD FidelityFX FSR 1** (F1 → Display → Enhancements, or `fsr` and `sharpness` in the settings file): where the picture is shown larger than it is drawn and not at whole multiples, it is scaled up edge-adaptively (EASU) and sharpened (RCAS, sharpness 0 to 100). From Metropolis Street Racer's and 18 Wheeler's present pass; FSR 1 is MIT and fetched at a pinned commit.
+- **SMAA 1x** (`antialiasing = smaa`): jagged edges smoothed on the picture at the game's resolution, before it is scaled to the window; with MSAA or a higher internal resolution, smoother still. SMAA is MIT and fetched at a pinned commit.
+- **Aspect ratio** (F1 → Display → Picture, or `aspect` in the settings file): Auto (the screen's own shape, as before) or 4:3, 16:10, 16:9, 21:9 (64:27), 32:9 or any width:height up to 4:1. The game's world is widened to it and the window shows black bars where it is another shape; the HUD keeps to the game's Screen Borders and movies stay 4:3.
+- `QILIN_SHOT_SCREEN=1` (headless, with `QILIN_SHOT`): each shot is also written as the screen shows it (`screen_<n>.ppm`, after scaling, SMAA, FSR and the look).
+
 ## [0.10.3] - 2026-12-08
 
 ### Changed

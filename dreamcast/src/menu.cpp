@@ -578,6 +578,27 @@ void Menu::display_page() {
 #endif
 
     ImGui::SeparatorText("Picture");
+    {
+        // The picture's shape: the game's world is widened to it (video.cpp); auto is the
+        // window's own, whatever it is.
+        struct Shape {
+            unsigned w, h;
+            const char* name;
+        };
+        static constexpr Shape kShapes[] = {
+            {0, 0, "Auto (the screen's shape)"}, {4, 3, "4:3 (the original)"}, {16, 10, "16:10"},
+            {16, 9, "16:9"}, {64, 27, "21:9 ultrawide"}, {32, 9, "32:9 super ultrawide"},
+        };
+        std::string current = std::to_string(s_.aspect_w) + ":" + std::to_string(s_.aspect_h);
+        for (const Shape& k : kShapes)
+            if (k.w == s_.aspect_w && k.h == s_.aspect_h) current = k.name;
+        if (ImGui::BeginCombo("Aspect ratio", current.c_str())) {
+            for (const Shape& k : kShapes)
+                if (ImGui::Selectable(k.name, k.w == s_.aspect_w && k.h == s_.aspect_h)) s_.aspect_w = k.w, s_.aspect_h = k.h;
+            ImGui::EndCombo();
+        }
+        ImGui::TextDisabled("(wider: more at the sides, never stretched; the HUD keeps to the game's Screen Borders; movies stay 4:3)");
+    }
     int mode = int(s_.scaling);
     ImGui::RadioButton("Whole multiples (sharpest)", &mode, int(host::Scaling::integer));
     ImGui::SameLine();
@@ -662,6 +683,16 @@ void Menu::display_page() {
     }
     if (s_.msaa > most) ImGui::TextDisabled("This GPU has up to %ux: %ux is used.", most, most);
     else ImGui::TextDisabled("Smooths polygons' edges; more samples, more GPU work.");
+    ImGui::Checkbox("SMAA anti-aliasing", &s_.smaa);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(on the picture: every edge, the textures' too; with MSAA or a higher resolution, smoother still)");
+    ImGui::Checkbox("AMD FSR 1 upscaling", &s_.fsr);
+    ImGui::SameLine();
+    ImGui::TextDisabled(s_.scaling == host::Scaling::integer ? "(not at whole multiples)" : "(where the picture is shown larger than it's drawn)");
+    if (s_.fsr) {
+        int sharp = int(s_.sharpness);
+        if (ImGui::SliderInt("FSR sharpness", &sharp, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.sharpness = unsigned(sharp);
+    }
     ImGui::Checkbox("Texture packs", &s_.texture_packs);
     ImGui::SameLine();
     ImGui::BeginDisabled(!s_.texture_packs);
@@ -715,7 +746,7 @@ void Menu::game_page() {
     int sound = s_.stereo ? 1 : 0;
     if (ImGui::Combo("Sound", &sound, kSound, 2)) s_.stereo = sound == 1;
 
-    ImGui::TextDisabled("Widescreen: the picture fills the screen's width (4:3 at least), never stretched; the movies stay 4:3.");
+    ImGui::TextDisabled("Widescreen: Display, Aspect ratio (Auto: the screen's shape); the game's Screen Borders place the HUD.");
 
     ImGui::SeparatorText("Sound");
     int volume = int(s_.volume);
@@ -736,7 +767,7 @@ void Menu::game_page() {
     ImGui::SeparatorText("About");
     ImGui::TextWrapped(QILIN_APP_TITLE " QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.",
                        QILIN_VERSION);
-    ImGui::TextWrapped("Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");
+    ImGui::TextWrapped("Graphics: Vulkan; SMAA and AMD FidelityFX FSR 1 (MIT). Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");
     ImGui::TextWrapped("Settings file: %s", qilin::utf8_path(settings_file(folder_)).c_str());
     ImGui::TextWrapped("Saves and the memory card: %s", qilin::utf8_path(folder_).c_str());
 }
