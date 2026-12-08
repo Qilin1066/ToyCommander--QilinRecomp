@@ -6,6 +6,16 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-08
+
+### Fixed
+
+- Keep compiler cache entries separate when source paths, compiler arguments, or environment overrides differ.
+- Preserve complete launcher records during concurrent writes. Keep both streams when child output and errors share a log.
+- Validate update names and sizes, honor cancellation before unpacking, and preserve files when a new launcher name is already in use.
+- Validate headless screen size, render scale, and screenshot intervals before using them.
+- Fix SH-4 square root handling for subnormal inputs and expand float-to-integer conversion coverage.
+
 ## [0.18.1] - 2026-12-07
 
 - Fixed the `ftrc` gameplay stop reported in [issue #2](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues/2#issuecomment-7497668289). The SH-4 now returns its specified integer sentinel for infinity, NaN and out-of-range values when FPU traps are disabled. The reported instruction was confirmed against the USA disc; synthetic lifter and differential tests pass. The reported missions have not been replayed.
