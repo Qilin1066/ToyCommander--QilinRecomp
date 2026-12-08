@@ -1539,6 +1539,14 @@ struct Renderer::Impl {
         wait();
         if (frame % kEvictEvery == 0) evict_textures();  // keeps what this scene uses (used == frame)
         free_retired();
+        // Sorted, the translucent list is blended from the farthest to the
+        // nearest at each pixel, so no translucent polygon's depth write hides
+        // another: drawn in the order sent with their own writes, a near one
+        // sent first (Metropolis Street Racer's tail-light glare, an additive
+        // quad in front of the car; its issue 6) kept every farther one sent
+        // later out of its rectangle. A presorted list keeps its writes.
+        if (!src.presort)
+            for (size_t i = translucent_draws; i < draws.size(); ++i) draws[i].depth_write = false;
         // The translucent list in auto-sort mode: sorted for each pixel where
         // the device can (each draw onto the per-pixel lists, with its blend
         // factors and its place in the order sent), else triangle by triangle.

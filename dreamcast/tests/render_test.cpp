@@ -768,6 +768,31 @@ int renderer() {
         expect(pixel_is(by_triangle, 44, 4, 127, 64, 0), "triangle sort: the upper-left triangle, farther, blended first");
         expect(pixel_is(by_triangle, 60, 24, 0, 0, 255), "triangle sort: nothing behind an opaque surface");
     }
+    // A translucent quad that writes depth, sent first and nearest (Metropolis
+    // Street Racer's tail-light glare, its issue 6: additive, black where it
+    // doesn't glow, at z 0.5 over the left half), then a farther one sent after
+    // it (half-transparent red at z 0.25 over everything), over black. Sorted,
+    // the farther is blended first and still shows through the near one's
+    // rectangle; in the order sent the near one's depth keeps it out.
+    {
+        ta::Scene sc;
+        const uint32_t ge = 6u << 29, no_write = 1u << 26;
+        const uint32_t additive = 1u << 29 | 1u << 26 | no_fog, alpha_blend = 4u << 29 | 5u << 26 | 1u << 20 | no_fog;
+        add_quad(sc, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
+        add_quad(sc, ta::kTranslucent, 0, ge, additive, 0, 0, 32, 48, 0.5f, {0, 0, 0, 1});  // depth written
+        add_quad(sc, ta::kTranslucent, 0, ge | no_write, alpha_blend, 0, 0, 64, 48, 0.25f, {1, 0, 0, 0.5f});
+        const uint32_t same = next_buffer;
+        draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        const auto pic = draw(sc, [same](dreamcast::renderer::Source& s) { s.presort = false, s.frame_buffer = same; });
+        expect(pixel_is(pic, 16, 24, 127, 0, 0) && pixel_is(pic, 48, 24, 127, 0, 0),
+               "auto-sort: a near translucent quad's depth write hides nothing farther");
+        r.set_per_pixel_sort(false);
+        const auto by_triangle = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        r.set_per_pixel_sort(true);
+        expect(pixel_is(by_triangle, 16, 24, 127, 0, 0), "triangle sort: a near translucent quad's depth write hides nothing farther");
+        const auto sent = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
+        expect(pixel_is(sent, 16, 24, 0, 0, 0) && pixel_is(sent, 48, 24, 127, 0, 0), "presort: the near quad's depth write kept");
+    }
     std::printf("render_test: post-depth coverage %s\n", display.gpu().post_depth_coverage ? "available" : "unavailable (MSAA fallback)");
     // A uniformly translucent ribbon must not reveal its internal triangle
     // edges with MSAA. Issue #4's wing trails exposed this as a spider web.

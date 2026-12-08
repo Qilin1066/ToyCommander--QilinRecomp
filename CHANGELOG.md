@@ -13,6 +13,10 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 - **Aspect ratio** (F1 → Display → Picture, or `aspect` in the settings file): Auto (the screen's own shape, as before) or 4:3, 16:10, 16:9, 21:9 (64:27), 32:9 or any width:height up to 4:1. The game's world is widened to it and the window shows black bars where it is another shape; the HUD keeps to the game's Screen Borders and movies stay 4:3.
 - `QILIN_SHOT_SCREEN=1` (headless, with `QILIN_SHOT`): each shot is also written as the screen shows it (`screen_<n>.ppm`, after scaling, SMAA, FSR and the look).
 
+### Fixed
+
+- A sorted translucent list's depth writes hide nothing: in auto-sort mode one translucent polygon's depth write no longer keeps a farther one sent after it out (Metropolis Street Racer's issue 6, its fix d033b7d). A presorted list keeps its writes; `dreamcast_render_test` checks all three orders.
+
 ## [0.18.3] - 2026-12-08
 
 ### Fixed
