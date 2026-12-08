@@ -619,6 +619,19 @@ void Menu::display_page() {
     ImGui::SameLine();
     ImGui::TextDisabled("(any key or button comes back)");
 
+    if (hud_supported_) {
+        ImGui::SeparatorText("HUD");
+        int hud = s_.hud_custom ? 1 : 0;
+        if (ImGui::Combo("Placement", &hud, "Original\0Custom\0")) s_.hud_custom = hud == 1;
+        if (s_.hud_custom) {
+            int x = int(s_.hud_inset_x), y = int(s_.hud_inset_y);
+            if (ImGui::SliderInt("Horizontal inset", &x, 0, 25, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.hud_inset_x = unsigned(x);
+            if (ImGui::SliderInt("Vertical inset", &y, 0, 25, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.hud_inset_y = unsigned(y);
+            ImGui::TextDisabled("From each player's edges; 0%% keeps a small padding. HUD size stays the same.");
+            if (ImGui::Button("Reset to original")) s_.hud_custom = false, s_.hud_inset_x = s_.hud_inset_y = 0;
+        }
+    }
+
     ImGui::SeparatorText("Enhancements");
     static constexpr const char* kPresets[] = {"original", "low-end", "desktop"};
     if (ImGui::BeginCombo("Preset", s_.preset.c_str())) {

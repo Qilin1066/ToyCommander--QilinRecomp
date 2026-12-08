@@ -50,6 +50,7 @@ bool same(const tc::Settings& a, const tc::Settings& b) {
         a.performance_overlay != b.performance_overlay || a.match_refresh != b.match_refresh || a.variable_refresh != b.variable_refresh ||
         a.rumble != b.rumble || a.language != b.language || a.stereo != b.stereo || a.anisotropy != b.anisotropy || a.msaa != b.msaa ||
         a.texture_packs != b.texture_packs || a.dump_textures != b.dump_textures ||
+        a.hud_custom != b.hud_custom || a.hud_inset_x != b.hud_inset_x || a.hud_inset_y != b.hud_inset_y ||
         a.rumble_strength != b.rumble_strength || a.volume != b.volume || a.mute_unfocused != b.mute_unfocused ||
         a.sound_device != b.sound_device || a.low_latency != b.low_latency)
         return false;
@@ -127,12 +128,30 @@ int main() {
         s.vsync = false, s.gpu = "AMD Radeon RX 6600", s.rumble = false, s.language = 3, s.stereo = false, s.performance_overlay = true;
         s.anisotropy = 8, s.msaa = 8, s.texture_packs = false, s.dump_textures = true, s.rumble_strength = 40, s.volume = 65, s.mute_unfocused = true;
         s.low_latency = false, s.sound_device = "Speakers (Realtek Audio)";
+        s.hud_custom = true, s.hud_inset_x = 8, s.hud_inset_y = 25;
         s.controls[tc::kCtlL] = {{Binding::kPad, host::kPadLT, {}}, {Binding::kKey, 0, "Left Shift"}};
         tc::Settings back;
         std::string e;
         check(tc::parse_settings(tc::settings_text(s), back, e) && same(back, s), "every setting reads back as written");
     }
     check(error_of("[display]\nlook = vhs\n").find("look is plain or crt") != std::string::npos, "an unknown look");
+    {
+        tc::Settings s;
+        std::string e;
+        check(!d.hud_custom && d.hud_inset_x == 0 && d.hud_inset_y == 0, "HUD defaults preserve original placement");
+        check(tc::parse_settings("[display]\nhud_placement = custom\nhud_inset_x = 0\nhud_inset_y = 25\n", s, e) &&
+                  s.hud_custom && s.hud_inset_x == 0 && s.hud_inset_y == 25, "HUD placement and percentage limits are read");
+        check(tc::parse_settings("[display]\nhud_placement = original\nhud_inset_x = 12\n", s, e) && !s.hud_custom && s.hud_inset_x == 12,
+              "Original can retain the custom inset for later");
+        check(error_of("[display]\nhud_placement = corners\n").find("original or custom") != std::string::npos, "unknown HUD placement is refused");
+        for (const char* value : {"26", "-1", "1.5", "nan", "100"})
+            check(!error_of(std::string("[display]\nhud_inset_x = ") + value + "\n").empty(), "invalid horizontal HUD inset is refused");
+        check(!error_of("[display]\nhud_inset_y = 26\n").empty(), "invalid vertical HUD inset is refused");
+        std::vector<std::string> errors;
+        const auto recovered = tc::parse_settings_keeping_going("[display]\nhud_placement = custom\nhud_inset_x = 26\nhud_inset_y = 10\n", errors);
+        check(errors.size() == 1 && recovered.hud_custom && recovered.hud_inset_x == 0 && recovered.hud_inset_y == 10,
+              "a bad HUD inset leaves its default and preserves the good settings");
+    }
     check(error_of("[display]\nscanlines = 101\n").find("from 0 to 100") != std::string::npos, "scanlines out of range");
     check(error_of("[console]\nlanguage = 5\n").find("language is 1 (English)") != std::string::npos, "a language not on the disc");
     check(error_of("[console]\nsound = surround\n").find("sound is mono or stereo") != std::string::npos, "a sound mode that isn't");
