@@ -75,7 +75,7 @@ int main() {
     check(screen && screen->width == 1280 && screen->height == 960, "read the complete headless screen size");
     check(!screen_size("1280x960extra") && !screen_size("4294967424x960") && !screen_size("1280x+960"),
           "reject a malformed or overflowing headless screen size");
-    check(render_scale("8") == 8 && !render_scale("2x") && !render_scale("-1") && !render_scale("4294967298"),
+    check(render_scale("8") == 8u && !render_scale("2x") && !render_scale("-1") && !render_scale("4294967298"),
           "read the render scale without accepting trailing text or wrapping");
     check(!capture_options("shots,-1", true) && !capture_options("shots,12x", false) &&
               !capture_options("shots,18446744073709551616", true) && !capture_options(",10", false),
