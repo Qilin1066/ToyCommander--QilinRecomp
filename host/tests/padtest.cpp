@@ -13,6 +13,11 @@
 
 #include "qilin/host/display.hpp"
 
+// This test links the pinned SDL static library. Inject focus at the same
+// point as its video backends so virtual controllers work on a CI desktop
+// that cannot activate a window. Display still enforces its normal focus gate.
+extern "C" bool SDL_SetKeyboardFocus(SDL_Window* window);
+
 namespace {
 int g_failures = 0;
 void check(bool ok, const char* what) {
@@ -79,7 +84,13 @@ int main() {
     check(SDL_InitSubSystem(SDL_INIT_AUDIO), "another component owns audio");
     {
         qilin::host::Display d(o);  // SDL_Init again: counted, harmless
-        std::printf("padtest: test window has input focus: %s\n", d.focused() ? "yes" : "no");
+        int windows = 0;
+        SDL_Window** window = SDL_GetWindows(&windows);
+        SDL_Window* const test_window = windows == 1 ? window[0] : nullptr;
+        SDL_free(window);
+        d.poll();  // Drain window creation events before injecting focus.
+        SDL_SetKeyboardFocus(test_window);
+        check(d.focused(), "test window has input focus");
 
         namespace h = qilin::host;
         check(reaches(d, 0), "connected before the window: nothing held");
@@ -154,6 +165,11 @@ int main() {
               !(d.pad_state(2).buttons & h::kPadY) && !(d.pad_state(3).buttons & h::kPadY),
               "fifth controller's own input reaches only its newly assigned port");
         check(d.pad_state(1).connected && d.pad_state(2).connected && d.pad_state(3).connected, "other controllers keep their ports");
+        SDL_SetKeyboardFocus(nullptr);
+        d.poll();
+        check(!d.focused() && d.buttons() == 0 && d.pad_state(0).buttons == 0, "focus loss suppresses controller input");
+        SDL_SetKeyboardFocus(test_window);
+        check(reaches(d, h::kPadY | h::kPadA | h::kPadB), "focus restoration resumes held controller input");
         SDL_CloseJoystick(j3); SDL_CloseJoystick(j4); SDL_CloseJoystick(jw);
         SDL_CloseJoystick(jo);
 

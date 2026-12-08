@@ -612,8 +612,9 @@ private:
         case Op::fmul: arith("*"); break;
         case Op::fdiv: arith("/"); break;
         case Op::fsqrt:
-            if (pr) line(std::format("rt::set_dbl({}, {}, std::sqrt({}));", F(n & 14), F((n & 14) + 1), D(n, pc)));
-            else line(std::format("{} = std::sqrt({});", F(n), F(n)));
+            // A host library's sqrt can treat subnormals differently from hardware DAZ.
+            if (pr) line(std::format("rt::set_dbl({}, {}, std::sqrt(rt::daz({})));", F(n & 14), F((n & 14) + 1), D(n, pc)));
+            else line(std::format("{} = std::sqrt(rt::daz({}));", F(n), F(n)));
             break;
         case Op::fabs: line(std::format("{} = rt::fabs_bits({});", F(pr ? n & 14 : n), F(pr ? n & 14 : n))); break;
         case Op::fneg: line(std::format("{} = rt::fneg_bits({});", F(pr ? n & 14 : n), F(pr ? n & 14 : n))); break;
