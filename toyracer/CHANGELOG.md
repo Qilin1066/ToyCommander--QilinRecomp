@@ -6,6 +6,8 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-08
+
 ### Changed
 
 - Native **Options → Display → Screen Borders** follows the current viewport, including its rounded preview panel and adjustment cursor. Race HUDs use each local player’s safe rectangle, keeping icons, counters and shadows together in split screen.

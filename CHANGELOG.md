@@ -6,6 +6,8 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-08
+
 ### Fixed
 
 - The original **Options → Graphics → Screen Borders** controls now position Toy Commander's HUD across the current viewport, with the same preview and VMU persistence. Icons, text and shadows move together; crosshairs stay centred within their player's view. No extra F1 page is needed (issue #6, thanks TCB13).
