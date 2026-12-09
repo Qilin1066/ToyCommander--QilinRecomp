@@ -17,6 +17,8 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 ### Changed
 
 - Launcher 16 (`tools/player-kit/launcher/`): this master copy is now the union of every sister project's copy (Wii Play's Dolphin disc images, Road Rage's image extraction, shader preparation, disc library scan and crash report, Metropolis Street Racer's bounded file reads and safer program swaps, the shared parser tests), each game-specific feature a `game.txt` key that is off by default; ADOPTING.md lists them and every project now carries the folder unchanged. Windows data beside the launcher is now `data_folder = beside`, which `games.sh` writes, so Toy Commander's and Toy Racer's players keep `data/<game>`.
+- PowerVR DMA writes now copy linear VRAM in one operation or put interleaved words straight into their two banks. Each transfer marks its affected texture-cache pages once. Channel 2 feeds the tile accelerator straight from guest RAM when its source is contiguous.
+- Texture uploads read paired PowerVR bank words, build twiddled address tables with a bit counter, and convert contiguous 16-bit texels without per-pixel stride checks.
 
 ### Fixed
 

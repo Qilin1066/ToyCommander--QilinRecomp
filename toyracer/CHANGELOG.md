@@ -21,6 +21,11 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 - Disc reader: a GD-ROM `.chd`'s track list read as chdman writes it: FRAMES includes PAD, the unused gap between tracks, and each track is aligned to four frames on its own in the file (18 Wheeler's fix 7e419db, checked there on chdman's images of a real disc).
 - Sound: the chip's DAC18B mode (MVOL bit 8) scales the mix down by its two extra bits, and a soft limiter replaces the hard clip at full scale (18 Wheeler's 25196dd).
 
+### Changed
+
+- PowerVR DMA writes now copy linear VRAM in one operation or put interleaved words straight into their two banks. Each transfer marks its affected texture-cache pages once. Channel 2 feeds the tile accelerator straight from guest RAM when its source is contiguous.
+- Texture uploads read paired PowerVR bank words, build twiddled address tables with a bit counter, and convert contiguous 16-bit texels without per-pixel stride checks.
+
 ## [0.10.3] - 2026-12-08
 
 ### Changed

@@ -4,6 +4,7 @@
 // behaviour (starting a render, the list initialisation, the display, the
 // interrupt status, DMA) get it as the bring-up reaches them.
 #include "pvr.hpp"
+#include "pvr_vram.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -104,16 +105,15 @@ void dma_to_chip() {
     if (from_ram) rt::check(ch.sar, bytes);
     uint8_t block[32];
     for (uint32_t k = 0; k < bytes; k += 32) {
-        if (from_ram) {
-            std::memcpy(block, rt::g_mem + ch.sar + k, 32);
-        } else {
+        const uint8_t* const data = from_ram ? rt::g_mem + ch.sar + k : block;
+        if (!from_ram) {
             for (uint32_t i = 0; i < 32; i += 4) {
                 const uint32_t w = rt::ld32(ch.sar + k + i);
                 std::memcpy(block + i, &w, 4);
             }
         }
-        if (to_ta) ta::feed(block, 32);
-        else vram_block(0x04000000u | ((to + k) & 0x00FFFFFFu), block, 32);
+        if (to_ta) ta::feed(data, 32);
+        else vram_block(0x04000000u | ((to + k) & 0x00FFFFFFu), data, 32);
     }
     end_dma_channel2(bytes);
     reg(kC2Dst) = 0;
@@ -176,6 +176,7 @@ void vram_write(uint32_t a, uint32_t v, unsigned n) {
 }
 void vram_block(uint32_t a, const uint8_t* data, unsigned n) {
     ++g_writes;
+    if (detail::write_vram_block(g_vram, g_page_written, g_writes, a, data, n)) return;
     for (unsigned k = 0; k < n; k += 4) {
         const uint32_t at = vram_offset(a + k, 4);
         std::memcpy(g_vram + at, data + k, 4);
@@ -201,15 +202,7 @@ const uint8_t* vram() { return g_vram; }
 // as on the console.
 void vram64_read(uint32_t offset, uint8_t* out, uint32_t n) {
     if (offset >= sizeof g_vram || n > sizeof g_vram) throw rt::Stop{rt::Stop::Unsupported, 0, offset};
-    // The 64-bit view keeps each aligned group of 4 bytes together (the banks
-    // alternate every 4): an unaligned head a byte at a time, then a group
-    // at a time, then the tail.
-    constexpr uint32_t kMask = sizeof g_vram - 1;
-    const auto linear = [](uint32_t off) { return ((off & 4u) << 20) | ((off >> 1) & 0x003FFFFCu) | (off & 3u); };
-    uint32_t k = 0;
-    for (; k < n && ((offset + k) & 3u); ++k) out[k] = g_vram[linear((offset + k) & kMask)];
-    for (; k + 4 <= n; k += 4) std::memcpy(out + k, g_vram + linear((offset + k) & kMask), 4);
-    for (; k < n; ++k) out[k] = g_vram[linear((offset + k) & kMask)];
+    detail::read_vram64_block(g_vram, offset, out, n);
 }
 uint64_t vram64_generation(uint32_t offset, uint32_t n) {
     if (offset >= sizeof g_vram || n > sizeof g_vram) throw rt::Stop{rt::Stop::Unsupported, 0, offset};
