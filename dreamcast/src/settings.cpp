@@ -7,7 +7,6 @@
 #include <fstream>
 #include <sstream>
 #include <system_error>
-#include <vector>
 
 #include "qilin/host/pad.hpp"
 #include "system.hpp"
@@ -205,11 +204,20 @@ Settings default_settings() {
     return s;
 }
 
+std::string frame_rate_text(unsigned frame_rate) {
+    switch (frame_rate) {
+    case kFrameRateOriginal: return "original";
+    case kFrameRateDisplay: return "display";
+    case kFrameRateUnlimited: return "unlimited";
+    default: return std::to_string(frame_rate);
+    }
+}
+
 bool apply_preset(Settings& s, const std::string& name) {
-    if (name == "original" || name == "low-end") {  // the console's picture: 1x, its filtering (a Pi 4 does exactly this)
-        s.scale = 1, s.anisotropy = 1, s.msaa = 1, s.vsync = true;
-    } else if (name == "desktop") {  // a desktop GPU: the screen's height (auto), 16x anisotropic, 4x MSAA
-        s.scale = 0, s.anisotropy = 16, s.msaa = 4, s.vsync = true;
+    if (name == "original" || name == "low-end") {  // the console's picture: 1x, its filtering, its frame rate (a Pi 4 does exactly this)
+        s.scale = 1, s.anisotropy = 1, s.msaa = 1, s.vsync = true, s.frame_rate = kFrameRateOriginal;
+    } else if (name == "desktop") {  // a desktop GPU: the screen's height (auto), 16x anisotropic, 4x MSAA, the display's rate
+        s.scale = 0, s.anisotropy = 16, s.msaa = 4, s.vsync = true, s.frame_rate = kFrameRateDisplay;
     } else {
         return false;
     }
@@ -224,11 +232,11 @@ host::Picture picture_of(const Settings& s) {
     p.look = s.look;
     p.scanlines = float(s.scanlines) / 100.0f;
     p.mask = float(s.mask) / 100.0f;
+    p.vsync = s.vsync;
+    p.low_latency = s.low_latency;
     p.smaa = s.smaa;
     p.fsr = s.fsr;
     p.sharpness = float(s.sharpness) / 100.0f;
-    p.vsync = s.vsync;
-    p.low_latency = s.low_latency;
     p.match_refresh = s.match_refresh;
     p.variable_refresh = s.variable_refresh;
     return p;
@@ -242,20 +250,19 @@ float aspect_ratio(const Settings& s, float screen) {
 namespace {
 
 // Every line; a bad one stops it, or with keep_going is said and skipped (the rest still read).
-// (From Mario Kart: Double Dash!!'s.)
 bool parse_lines(const std::string& text, Settings& out, std::vector<std::string>& errors, bool keep_going) {
     Settings s = default_settings();
     std::istringstream in(text.starts_with("\xEF\xBB\xBF") ? text.substr(3) : text);
     std::string line, section;
     bool seen[kControlCount] = {};
     for (int n = 1; std::getline(in, line); ++n) {
-      const auto one = [&]() -> bool {
         const auto fail = [&](const std::string& why) {
             errors.push_back("line " + std::to_string(n) + ": " + why);
             return false;
         };
-        // A # starts a comment, except inside a value written in double quotes (a display or a
-        // graphics device can be called "Monitor #2"); there, "" is a quote.
+      const auto one = [&]() -> bool {
+        // A # starts a comment, except inside a value written in double quotes (a display, a sound
+        // or a graphics device can be called "Speakers #2"); there, "" is a quote.
         std::string value;
         if (const size_t hash = line.find('#'), eq = line.find('='); eq != std::string::npos && (hash == std::string::npos || eq < hash)) {
             const std::string rest = trim(line.substr(eq + 1));
@@ -288,8 +295,8 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         const size_t eq = line.find('=');
         if (eq == std::string::npos) return fail("expected name = value");
         const std::string name = lower(trim(line.substr(0, eq)));
-        if (section.empty()) return fail("'" + name + "' comes before any [section]");
         if (section == "?") return true;  // under a section that isn't one (said once, at its line)
+        if (section.empty()) return fail("'" + name + "' comes before any [section]");
         const std::string v = lower(value);
         bool ok = true;
         const auto boolean = [&](bool& to) {
@@ -354,11 +361,11 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 if (v == "auto" || v == "0") s.scale = 0;  // auto
                 else if (!number(s.scale, 1, 8)) return false;
             } else if (name == "anisotropy") {
-                unsigned x = 0;  // (one message for every wrong value, as msaa's)
+                unsigned x = 0;  // (stored only once it is a power of two; one message for every wrong value, as msaa's)
                 if (!quiet_number(x, 1, 16) || (x & (x - 1))) return fail("anisotropy is 1, 2, 4, 8 or 16");
                 s.anisotropy = x;
             } else if (name == "msaa") {
-                unsigned x = 0;
+                unsigned x = 0;  // (as anisotropy)
                 if (!quiet_number(x, 1, 8) || (x & (x - 1))) return fail("msaa is 1, 2, 4 or 8");
                 s.msaa = x;
             } else if (name == "texture_packs") {
@@ -374,12 +381,21 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "sharpness") {
                 if (!number(s.sharpness, 0, 100)) return false;
             } else if (name == "hud_placement" || name == "hud_inset_x" || name == "hud_inset_y") {
-                // 0.18.0 to 0.18.2's F1 HUD insets, replaced by the game's own Screen Borders
-                // (issue #6): read without complaint, and not written again.
+                // Toy Commander 0.18.0 to 0.18.2's F1 HUD insets, replaced by the game's own Screen
+                // Borders (its issue #6): read without complaint, and not written again.
             } else if (name == "vsync") {
                 if (!boolean(s.vsync)) return false;
             } else if (name == "low_latency") {
                 if (!boolean(s.low_latency)) return false;
+            } else if (name == "frame_rate") {
+                unsigned hz = 0;
+                bool digits = !v.empty() && v.size() <= 4;
+                for (char ch : v) digits = digits && std::isdigit(static_cast<unsigned char>(ch)), hz = hz * 10 + unsigned(ch - '0');
+                if (v == "original" || (digits && hz == 30)) s.frame_rate = kFrameRateOriginal;
+                else if (v == "display") s.frame_rate = kFrameRateDisplay;
+                else if (v == "unlimited") s.frame_rate = kFrameRateUnlimited;
+                else if (digits && hz > 30 && hz <= kFrameRateMax) s.frame_rate = hz;
+                else return fail("frame_rate is original, display, unlimited or a number of pictures a second from 30 to 1000");
             } else if (name == "gpu") {
                 s.gpu = value;
             } else if (name == "performance_overlay") {
@@ -391,7 +407,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else {
                 return fail("[display] has no '" + name +
                             "' (preset fullscreen monitor aspect scaling smooth look scanlines mask internal_scale anisotropy msaa texture_packs "
-                            "dump_textures antialiasing fsr sharpness vsync low_latency gpu "
+                            "dump_textures antialiasing fsr sharpness vsync low_latency frame_rate gpu "
                             "performance_overlay match_refresh variable_refresh)");
             }
             return true;
@@ -436,7 +452,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         unsigned c = 0;
         while (c < kControlCount && name != kControlNames[c]) ++c;
         if (c == kControlCount)
-            return fail("'" + name + "' isn't a control (a b x y start up down left right stick_up stick_down stick_left stick_right l r), rumble, rumble_strength, stick_deadzone, volume, mute_unfocused or sound_device");
+            return fail("'" + name + "' isn't a control (a b x y start up down left right stick_up stick_down stick_left stick_right l r), rumble, rumble_strength, stick_deadzone, volume mute_unfocused or sound_device");
         if (seen[c]) return fail("'" + name + "' is set twice");
         std::vector<Binding> list;  // (built aside and moved in whole: a bad item leaves the control as it was)
         for (size_t from = 0; from <= value.size();) {
@@ -484,7 +500,6 @@ Settings parse_settings_keeping_going(const std::string& text, std::vector<std::
     return s;
 }
 
-
 std::string settings_text(const Settings& s) {
     const auto b = [](bool v) { return v ? "true" : "false"; };
     // A value as the file holds it: in quotes where it has a # (else a comment), opens with a
@@ -502,7 +517,7 @@ std::string settings_text(const Settings& s) {
         "# " QILIN_APP_TITLE " QilinRecomp settings. The settings menu (F1 or Esc in the game) changes these and saves\n"
         "# them here; any text editor works too. Delete the file to get the defaults back.\n"
         "# Each line is name = value; # starts a comment. A value with a # in it is written in double\n"
-        "# quotes (monitor = \"Display #2\"), and a quote inside those twice.\n"
+        "# quotes (monitor = \"Monitor #2\"), and a quote inside those twice.\n"
         "\n"
         "[display]\n"
         "# A preset sets the enhancements below it: original (the console's picture), low-end (a Raspberry Pi\n"
@@ -511,9 +526,9 @@ std::string settings_text(const Settings& s) {
         "# Borderless full screen (F11 or Alt+Enter switch it), and on which display (its name; empty: the main one).\n"
         "fullscreen = " + b(s.fullscreen) + "\n"
         "monitor = " + q(s.monitor) + "\n"
-        "# The picture's shape, width:height: auto is the window's own (any shape: the game's world is as wide\n"
-        "# as the screen, never stretched); 4:3 is the original; 16:10, 16:9, 21:9 (64:27), 32:9 or any up to 4:1\n"
-        "# widen it to that, with black bars where the window is another shape. Menus and movies stay 4:3.\n"
+        "# In games that widen their world, the picture's shape, width:height: auto is the window's own (the\n"
+        "# world as wide as the screen, never stretched); 4:3 is the original; 16:10, 16:9, 21:9 (64:27), 32:9\n"
+        "# or any up to 4:1 widen it to that, with black bars where the window is another shape. Movies stay 4:3.\n"
         "aspect = " + (s.aspect_w && s.aspect_h ? std::to_string(s.aspect_w) + ":" + std::to_string(s.aspect_h) : std::string("auto")) + "\n"
         "# The picture's size: integer (whole multiples of the console's, the sharpest), fit (the largest that\n"
         "# keeps its shape) or stretch (the whole window). smooth: filtered; false: nearest pixel.\n"
@@ -550,6 +565,10 @@ std::string settings_text(const Settings& s) {
         "# picture waits for the display (false: one more, smoother where the GPU's time varies).\n"
         "vsync = " + b(s.vsync) + "\n"
         "low_latency = " + b(s.low_latency) + "\n"
+        "# Pictures a second, where the game offers the choice: original, the game's own (a racing game's\n"
+        "# races at 30); a number (60, 120, 144 ... to 1000); display, the display's refresh; or unlimited, as\n"
+        "# fast as it can draw (with vsync, the display's refresh). The game plays the same at any of them.\n"
+        "frame_rate = " + frame_rate_text(s.frame_rate) + "\n"
         "# The graphics device, by name (empty: the best one).\n"
         "gpu = " + q(s.gpu) + "\n"
         "# Frame rate, 1% and 0.1% lows and recent frame times in a corner (F3 switches it).\n"
@@ -607,18 +626,20 @@ bool save_settings(const std::filesystem::path& folder, const Settings& s) {
 
 Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems) {
     const std::filesystem::path file = settings_file(folder);
+    const std::string shown = qilin::utf8_path(file), name = qilin::utf8_path(file.filename());
     std::string text;
     bool missing = false;
     if (qilin::host::read_file(file, text, &missing)) {
         Settings s;
         std::string error;
         if (parse_settings(text, s, error)) {
-            qilin::rt::log("settings: read %s", qilin::utf8_path(file).c_str());
+            qilin::rt::log("settings: read %s", shown.c_str());
             return s;
         }
-        // A mistake in the file (an edit, a setting from another version) needn't stop the game: the
-        // lines that read are kept, the others go back to their defaults, and the file as it was is
-        // kept beside it as <game>.ini.bad. (From Mario Kart: Double Dash!!'s.)
+        // A mistake in the file (an edit, a setting from another version) needn't stop the game
+        // (Mario Kart: Double Dash's): the lines that read are kept, the others go back to their
+        // defaults, the file as it was is kept beside it as <game>.ini.bad, a clean one is
+        // written, and the caller is told.
         std::vector<std::string> errors;
         s = parse_settings_keeping_going(text, errors);
         std::filesystem::path bad = file;
@@ -627,26 +648,28 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         std::filesystem::copy_file(file, bad, std::filesystem::copy_options::overwrite_existing, ec);
         // (Then the file is left as it is, its mistakes and all: said why.)
         if (ec) qilin::rt::log("settings: cannot keep %s as it was (%s): it is left unchanged", qilin::utf8_path(bad).c_str(), ec.message().c_str());
-        for (const std::string& e : errors) qilin::rt::log("settings: %s, %s: left at its default", qilin::utf8_path(file).c_str(), e.c_str());
         const bool kept = !ec && save_settings(folder, s);
-        qilin::rt::log("settings: %zu line%s of %s didn't read%s", errors.size(), errors.size() == 1 ? "" : "s", qilin::utf8_path(file).c_str(),
-                       kept ? " (the file as it was is " QILIN_APP ".ini.bad; the rest is kept)" : "");
+        for (const std::string& e : errors) qilin::rt::log("settings: %s, %s: left at its default", shown.c_str(), e.c_str());
+        qilin::rt::log("settings: %zu line%s of %s didn't read%s", errors.size(), errors.size() == 1 ? "" : "s", shown.c_str(),
+                       kept ? " (the file as it was is kept beside it; the rest is kept)" : "");
         if (problems) {
-            problems->push_back(QILIN_APP ".ini: " + std::to_string(errors.size()) + (errors.size() == 1 ? " line" : " lines") +
-                                " didn't read and went back to the default" + (kept ? " (the old file is " QILIN_APP ".ini.bad)" : "") + ":");
+            problems->push_back(name + ": " + std::to_string(errors.size()) + (errors.size() == 1 ? " line" : " lines") +
+                                " didn't read and went back to the default" + (kept ? " (the old file is " + name + ".bad)" : "") + ":");
             for (size_t i = 0; i < errors.size() && i < 3; ++i) problems->push_back("  " + errors[i]);
-            if (errors.size() > 3) problems->push_back("  ... (the log has the rest)");
+            if (errors.size() > 3) problems->push_back("  ... (the game's messages have the rest)");
         }
         return s;
     }
     if (!missing) qilin::rt::fatal("cannot read the existing settings %s; the file has been left unchanged", qilin::utf8_path(file).c_str());
     const Settings s = default_settings();
     // A folder that can't be written (read-only, full) needn't stop the game: the defaults, said so.
-    if (!save_settings(folder, s))
-        qilin::rt::log("settings: %s can't be written (a read-only or full folder?): playing with the defaults, and changes "
-                       "made in the menu won't be kept", qilin::utf8_path(file).c_str());
-    else
-        qilin::rt::log("settings: wrote the defaults to %s", qilin::utf8_path(file).c_str());
+    if (!save_settings(folder, s)) {
+        qilin::rt::log("settings: %s can't be written (a read-only or full folder?): playing with the defaults, and changes made "
+                       "in the menu won't be kept", shown.c_str());
+        if (problems) problems->push_back(name + " can't be written: changes made in the menu won't be kept");
+        return s;
+    }
+    qilin::rt::log("settings: wrote the defaults to %s", shown.c_str());
     return s;
 }
 

@@ -420,6 +420,10 @@ if(QILIN_HOST)
     add_test(NAME dreamcast_settings_test COMMAND dreamcast_settings_test)
 
     # The saves' history (from Punch-Out's).
+    add_executable(dreamcast_frame_tools_test dreamcast/tests/frame_tools_test.cpp dreamcast/src/frame_tools.cpp)
+    target_include_directories(dreamcast_frame_tools_test PRIVATE dreamcast/src)
+    target_link_libraries(dreamcast_frame_tools_test PRIVATE qilin_warnings)
+    add_test(NAME dreamcast_frame_tools_test COMMAND dreamcast_frame_tools_test)
     add_executable(dreamcast_save_history_test dreamcast/tests/save_history_test.cpp dreamcast/src/save_history.cpp)
     target_include_directories(dreamcast_save_history_test PRIVATE dreamcast/src recomp/runtime)
     target_link_libraries(dreamcast_save_history_test PRIVATE qilin_warnings qilin_file_store)
@@ -493,7 +497,7 @@ set(QILIN_TOYRACER_BOOT "" CACHE FILEPATH "Toy Racer (Europe, MK-5114950, V1.050
 option(QILIN_RUN_CHECKED "the games check every guest memory access (bring-up; off for the player kit)" ON)
 option(QILIN_PLAYER_KIT "Build the player kits (tools/player-kit): each game's library as one archive, for the Windows and Linux downloads" OFF)
 set(QILIN_RT_SOURCES recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp)
-set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp dreamcast/src/hud.cpp
+set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp dreamcast/src/frame_tools.cpp dreamcast/src/hud.cpp
                             dreamcast/src/maple.cpp dreamcast/src/sh4.cpp dreamcast/src/clock.cpp dreamcast/src/ta.cpp
                             dreamcast/src/interrupts.cpp dreamcast/src/aica.cpp dreamcast/src/sound.cpp dreamcast/src/flash.cpp)
 # Each game's own files (<game>/src: its build.hpp, the addresses), and the

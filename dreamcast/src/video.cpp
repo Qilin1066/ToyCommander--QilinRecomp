@@ -1,7 +1,7 @@
 // The port's screen (video.hpp).
 #include "video.hpp"
 #include "aspect.hpp"
-#include "video_options.hpp"
+#include "frame_tools.hpp"
 
 #include <algorithm>
 #include <array>
@@ -49,8 +49,8 @@ Settings g_settings;
 std::filesystem::path g_data;
 std::unique_ptr<Menu> g_menu;
 std::thread::id g_thread;
-std::string g_shot_folder;
-uint64_t g_shot_every = 60, g_pictures = 0;
+frame_tools::Captures g_shots;  // QILIN_SHOT
+uint64_t g_pictures = 0;
 uint32_t g_scale = 2, g_last_drawn = 0;
 std::optional<uint32_t> g_last_presented;  // the frame buffer last shown (F9's capture): a guest address, never a Vulkan handle
 // QILIN_SHOT_SCREEN=1 (headless): each shot also as the screen shows it (screen_<n>.ppm: the
@@ -208,15 +208,13 @@ void background(renderer::Source& src) {
 }
 
 void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, const char* name = "frame_") {
-    const std::string path = g_shot_folder + "/" + name + std::to_string(g_pictures) + ".ppm";
-    if (!w || !h || rgba.size() % 4 != 0 || rgba.size() / 4 != uint64_t(w) * h)
-        rt::fatal("QILIN_SHOT: no complete image was read back");
+    const std::string path = g_shots.folder + "/" + name + std::to_string(g_pictures) + ".ppm";
+    static std::vector<uint8_t> rgb;
+    if (!frame_tools::ppm_pixels(rgba, w, h, rgb)) rt::fatal("QILIN_SHOT: no valid %ux%u image for %s", w, h, path.c_str());
     std::FILE* f = qilin::open_utf8(path, "wb");
     if (!f) rt::fatal("can't write %s: %s", path.c_str(), std::strerror(errno));
-    const bool header = std::fprintf(f, "P6\n%u %u\n255\n", w, h) >= 0;
-    std::vector<uint8_t> rgb(rgba.size() / 4 * 3);
-    for (size_t k = 0, o = 0; k + 3 < rgba.size(); k += 4, o += 3) rgb[o] = rgba[k], rgb[o + 1] = rgba[k + 1], rgb[o + 2] = rgba[k + 2];
-    const bool written = header && std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
+    const bool written = std::fprintf(f, "P6\n%u %u\n255\n", w, h) > 0 &&
+                         std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
     if (std::fclose(f) != 0 || !written) rt::fatal("can't write %s", path.c_str());
 }
 
@@ -241,7 +239,8 @@ void start() {
     // A restore asked for from the menu: before anything reads the saves.
     if (std::string error; !apply_save_restore(g_data, error))
         rt::log("saves: the restore asked for wasn't done (%s); restore-save.txt is kept", error.c_str());
-    g_settings = load_settings(g_data);
+    std::vector<std::string> settings_problems;
+    g_settings = load_settings(g_data, &settings_problems);
     game::set_console(g_settings.language, g_settings.stereo);
     sound::set_device(g_settings.sound_device);
     // The game's own sound option writes the console's setting: keep it.
@@ -256,7 +255,7 @@ void start() {
     // QILIN_SCREEN=<width>x<height>: the headless target's size (the screen's
     // shape, which the picture is widened for), 1280x960 if not given.
     if (const char* screen = std::getenv("QILIN_SCREEN"); screen && o.headless) {
-        const auto size = screen_size(screen);
+        const auto size = frame_tools::screen_size(screen);
         if (!size) rt::fatal("QILIN_SCREEN must be <width>x<height>, 64 to 8192 each");
         o.width = size->width;
         o.height = size->height;
@@ -276,7 +275,7 @@ void start() {
         g_scale = h > 0 ? static_cast<uint32_t>(std::clamp((h + 479) / 480, 1, 8)) : 2u;
     }
     if (const char* text = std::getenv("QILIN_SCALE")) {
-        const auto scale = render_scale(text);
+        const auto scale = frame_tools::render_scale(text);
         if (!scale) rt::fatal("QILIN_SCALE must be 1 to 8");
         g_scale = *scale;
     }
@@ -288,6 +287,12 @@ void start() {
     set_texture_packs();
     if (!o.headless) {
         g_menu = std::make_unique<Menu>(*g_display, g_settings, g_data);
+        if (!settings_problems.empty()) {  // (said on screen: few players read the game's messages)
+            std::string text;
+            for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
+            g_menu->notify(text);
+        }
+        g_menu->offer_aspect("(the HUD keeps to the game's Screen Borders)");
         g_menu->set_running_scale(g_scale);
         // F9's pictures: the frame buffer shown last, as QILIN_SHOT writes it,
         // at its own size (on the window's thread, as the menu runs).
@@ -301,10 +306,11 @@ void start() {
         });
     }
     if (const std::string shots = qilin::env_utf8("QILIN_SHOT"); !shots.empty()) {  // (a folder of any characters, on Windows too)
-        const auto options = capture_options(shots, false);
-        if (!options) rt::fatal("QILIN_SHOT: <folder>[,<every>], every at least 1");
-        g_shot_folder = options->folder;
-        g_shot_every = options->every;
+        if (!frame_tools::parse_captures(shots, g_shots))
+            rt::fatal("QILIN_SHOT: <folder>[,<every>[,<first>-<last>]] or <folder>,@<picture>[,...], every at least 1");
+        std::error_code error;
+        std::filesystem::create_directories(qilin::native_path(g_shots.folder), error);
+        if (error) rt::fatal("QILIN_SHOT: cannot create %s: %s", g_shots.folder.c_str(), error.message().c_str());
         const char* screen_too = std::getenv("QILIN_SHOT_SCREEN");
         g_shot_screen = o.headless && screen_too && *screen_too && *screen_too != '0';
         g_target_width = o.width, g_target_height = o.height;
@@ -401,7 +407,7 @@ void render() {
         const char* text = std::getenv("QILIN_DUMP_SCENE");
         if (!text) return std::nullopt;
         uint64_t picture = 0;
-        if (!read_decimal(std::string_view(text), picture)) rt::fatal("QILIN_DUMP_SCENE: invalid picture number");
+        if (!frame_tools::number(text, picture)) rt::fatal("QILIN_DUMP_SCENE: invalid picture number");
         return picture;
     }();
     if (dump_at && g_pictures >= *dump_at) {
@@ -509,7 +515,7 @@ void vblank() {
         g_drawn = false;
         g_present_pending = true;
         ++g_pictures;
-        shoot = !g_shot_folder.empty() && g_pictures % g_shot_every == 0;
+        shoot = g_shots.includes(g_pictures);
         if (shoot) shot(g_renderer->read_back(address), p.width, p.height);
     }
     // 4:3, widened as it was drawn: never stretched (a movie is never widened).
@@ -522,58 +528,23 @@ void vblank() {
 }
 
 namespace {
-// QILIN_PRESS=<button>@<picture>[,...]: presses a button for ten pictures from
-// the given one (button: a, b, x, y, start, up, down, left, right, lt, rt),
-// for driving a run without a window; <button>@<picture>+<pictures> holds it
-// that long, and <button>@<first>-<last>/<every>[+<pictures>] presses it every
-// so many pictures (video_options.hpp's press_timing). QILIN_PRESS_2 to _4:
-// ports B to D.
-struct Press {
-    uint16_t button;
-    bool lt, rt;
-    PressTiming timing;
-};
-std::vector<Press> scripted_presses(const char* s) {
-    std::vector<Press> out;
-    if (!s) return out;
-    static constexpr struct {
-        const char* name;
-        uint16_t button;
-    } kNames[] = {{"a", maple::kA},      {"b", maple::kB},      {"x", maple::kX},        {"y", maple::kY},
-                  {"start", maple::kStart}, {"up", maple::kUp}, {"down", maple::kDown}, {"left", maple::kLeft},
-                  {"right", maple::kRight}, {"lt", 0},          {"rt", 0}};
-    const std::string all = s;
-    if (all.ends_with(',')) rt::fatal("QILIN_PRESS: missing input after the last comma");
-    for (size_t at = 0; at < all.size();) {
-        const size_t end = std::min(all.find(',', at), all.size());
-        const std::string item = all.substr(at, end - at);
-        const size_t sign = item.find('@');
-        if (sign == std::string::npos) rt::fatal("QILIN_PRESS: %s has no @<picture>", item.c_str());
-        const std::string name = item.substr(0, sign);
-        const auto* button = std::find_if(std::begin(kNames), std::end(kNames), [&](const auto& n) { return name == n.name; });
-        if (button == std::end(kNames)) rt::fatal("QILIN_PRESS: no button called %s", name.c_str());
-        const auto timing = press_timing(std::string_view(item).substr(sign + 1));
-        if (!timing) rt::fatal("QILIN_PRESS: invalid timing in %s (repeat interval must be at least 20)", item.c_str());
-        out.push_back({button->button, name == "lt", name == "rt", *timing});
-        at = end + 1;
-    }
-    return out;
-}
-// A scripted port is connected even without a physical gamepad. This exercises
-// the real Maple/multiplayer path in headless regression runs.
+// QILIN_PRESS, and QILIN_PRESS_2 to _4 for ports B to D (frame_tools.hpp),
+// read at the first use: the Maple driver's first look for controllers can
+// come before the window. A scripted port is connected without a pad, so a
+// headless run takes the real Maple and multiplayer paths.
 void apply_scripted(maple::Controls& c, unsigned port) {
-    static const std::array<const char*, 4> env = {std::getenv("QILIN_PRESS"), std::getenv("QILIN_PRESS_2"),
-                                                std::getenv("QILIN_PRESS_3"), std::getenv("QILIN_PRESS_4")};
-    static const std::array<std::vector<Press>, 4> presses = {
-        scripted_presses(env[0]), scripted_presses(env[1]), scripted_presses(env[2]), scripted_presses(env[3])};
-    if (!env[port]) return;
-    c.connected = true;
-    for (const auto& p : presses[port])
-        if (p.timing.active(g_pictures)) {
-            c.buttons |= p.button;
-            if (p.lt) c.lt = 255;
-            if (p.rt) c.rt = 255;
-        }
+    static const frame_tools::InputScript script = [] {
+        const auto text = [](const char* name) {
+            const char* value = std::getenv(name);
+            return std::string_view(value ? value : "");
+        };
+        frame_tools::InputScript loaded;
+        const auto error = loaded.load_ports({text("QILIN_PRESS"), text("QILIN_PRESS_2"), text("QILIN_PRESS_3"),
+                                              text("QILIN_PRESS_4")});
+        if (!error.empty()) rt::fatal("QILIN_PRESS: %s", error.c_str());
+        return loaded;
+    }();
+    script.apply(port, g_pictures, c);
 }
 
 }  // namespace

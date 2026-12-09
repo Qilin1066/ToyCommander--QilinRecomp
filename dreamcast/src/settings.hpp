@@ -6,8 +6,7 @@
 // too. A preset sets the enhancements' defaults and any key after it
 // overrides one. A line that can't be read goes back to its default and is
 // reported with its line number (load_settings keeps the file as it was
-// beside it); a file that can't be read at all stops the program. (From
-// Punch-Out's, kept in step.)
+// beside it); a file that can't be read at all stops the program. (From Punch-Out's, kept in step.)
 //
 // Runtime code: no std::format (macOS 10.15).
 #pragma once
@@ -48,6 +47,13 @@ const char* pad_button_name(uint32_t bit);  // null if it isn't one
 // Keys kept for the program: Escape and F1 (the menu), F3 (frame times), F9 (a capture for a report), F11 (full screen).
 bool key_reserved(const std::string& name);
 
+// frame_rate's choices besides a number of pictures a second: the game's own rate, the display's
+// refresh, and as fast as it can draw (vsync, if on, then paces it to the display).
+inline constexpr unsigned kFrameRateOriginal = 0, kFrameRateDisplay = 1, kFrameRateUnlimited = 2;
+inline constexpr unsigned kFrameRateMax = 1000;
+// As the file writes it: "original", "display", "unlimited" or the number.
+std::string frame_rate_text(unsigned frame_rate);
+
 struct Settings {
     // [display]
     std::string preset = "original";  // original, low-end, desktop
@@ -61,16 +67,17 @@ struct Settings {
     qilin::host::Look look = qilin::host::Look::plain;
     unsigned scanlines = 60;          // CRT: the gaps between raster lines, 0-100 (percent dark)
     unsigned mask = 30;               // CRT: the phosphor stripes, 0-100
-    bool smaa = false;                // SMAA 1x on the picture (antialiasing = smaa)
-    bool fsr = false;                 // AMD FSR 1 where the picture is shown larger than drawn, not at whole multiples
-    unsigned sharpness = 80;          // FSR's sharpening, 0-100
     unsigned scale = 1;               // internal_scale: 1-8x the console's 640x480; 0: auto (the screen's height)
     unsigned anisotropy = 1;          // filtered textures' filtering: 1 (the console's), 2, 4, 8 or 16
     unsigned msaa = 1;                // multisampling, samples a pixel: 1 (none, the console's), 2, 4 or 8
     bool texture_packs = true;        // draw the replacements in textures/load in the data folder
     bool dump_textures = false;       // save every texture to textures/dump in the data folder
+    bool smaa = false;                // SMAA 1x on the picture (antialiasing = smaa)
+    bool fsr = false;                 // AMD FSR 1 where the picture is shown larger than drawn, not at whole multiples
+    unsigned sharpness = 80;          // FSR's sharpening, 0-100
     bool vsync = true;                // at the display's refresh (no tearing); off: the lowest latency
     bool low_latency = true;          // with vsync: at most one finished picture waiting for the display
+    unsigned frame_rate = 0;          // where the game offers it: kFrameRate* below, or pictures a second (31-1000)
     std::string gpu;                  // the graphics device's name (empty: the best one)
     bool performance_overlay = false; // frame rate, 1% and 0.1% lows and frame times in a corner (F3 switches it)
     bool match_refresh = true;        // fullscreen: a refresh that's a multiple of 60 Hz when the desktop's isn't
@@ -104,18 +111,19 @@ float aspect_ratio(const Settings& s, float screen);
 // Read settings from text. On a problem: false, with `error` saying what
 // and where ("line 12: ...").
 bool parse_settings(const std::string& text, Settings& out, std::string& error);
-// The same, reading on past problems: each bad line said in `errors` and left
-// out (its setting stays the default), every good one kept.
+
+// The same, past its mistakes: every line that reads is taken, each that
+// doesn't is said in `errors` ("line 12: ...") and left at its default.
 Settings parse_settings_keeping_going(const std::string& text, std::vector<std::string>& errors);
 
 // The file's text for the given settings, with comments explaining each part.
 std::string settings_text(const Settings& s);
 
 // <game>.ini in `folder`: read it, or write the defaults there if it's
-// missing. Lines that don't read are left at their defaults: the file as it
-// was is copied to <game>.ini.bad, the rest written back, and what was wrong
-// added to `problems` and the log. A file that can't be read at all stops
-// the program, so that it isn't overwritten.
+// missing. A file with mistakes doesn't stop the program: the lines that read
+// are kept, the file as it was is copied to <game>.ini.bad and written again
+// clean, and what went wrong is added to `problems` (for the player; the
+// game's messages have it all). Nor does a folder that can't be written.
 Settings load_settings(const std::filesystem::path& folder, std::vector<std::string>* problems = nullptr);
 // Write it back (through a temporary file, so a failure leaves the old one);
 // false if it can't be written.

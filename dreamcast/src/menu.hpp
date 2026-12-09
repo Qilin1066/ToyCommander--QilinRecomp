@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qilin/host/display.hpp"
@@ -48,6 +49,8 @@ public:
     // the game has parked, builds the menu's (or the hint's) drawing.
     void tick();
     bool quit_requested() const { return quit_; }
+    // Said in the hint's place for a while, and in the menu (the settings file's mistakes at start).
+    void notify(const std::string& text, uint64_t ms = 20000);
     // Whether the controls changed since the last call (the main loop's
     // table of them is rebuilt).
     bool take_controls_changed();
@@ -59,6 +62,12 @@ public:
     bool wants_pause() const { return opening_ || open_; }
     // The internal resolution the game runs at (a change waits for the next start).
     void set_running_scale(unsigned scale) { running_scale_ = scale; }
+    // The game can be drawn at other frame rates (game::frame_rate_choice): the Display page
+    // offers the frame rate.
+    void offer_frame_rates(bool offer) { frame_rates_ = offer; }
+    // The game widens its world to the screen (game::widen_to): the Display page offers the
+    // aspect ratio, with a line of the game's own under it (where its HUD goes, say).
+    void offer_aspect(std::string note) { aspect_ = true, aspect_note_ = std::move(note); }
     // Lines under the frame-time graph (where the time goes), from the main loop.
     void set_frame_details(std::vector<std::string> lines) { frame_details_ = std::move(lines); }
     bool frame_times_shown() const;
@@ -94,6 +103,8 @@ private:
     bool hint_ = false, drawn_ = false, peek_ = false, controls_changed_ = false, reload_textures_ = false;
     std::vector<std::string> frame_details_;
     uint64_t hint_until_ = 0;  // SDL ticks (ms)
+    std::string banner_;         // said in the hint's place for a while (notify)
+    uint64_t banner_until_ = 0;
     // Setting a control by pressing it.
     int capture_ = -1;          // the Control being set, or -1
     uint64_t capture_until_ = 0;
@@ -105,13 +116,14 @@ private:
     std::string restore_note_;   // said under the previous saves (why a restore wasn't done)
     std::vector<std::string> sound_devices_;  // the playback devices, as the list last opened
     unsigned running_scale_ = 1;
-    // F9: the frames still to take, those taken (PNG), and where the capture
-    // went (shown in the hint's place until banner_until_).
+    bool frame_rates_ = false;
+    bool aspect_ = false;
+    std::string aspect_note_;
+    // F9: the frames still to take, and those taken (PNG); where the capture
+    // went is said as notify() says things.
     std::function<bool(std::vector<uint8_t>&, uint32_t&, uint32_t&)> frame_source_;
     unsigned frames_wanted_ = 0;
     std::vector<std::vector<uint8_t>> frames_;
-    std::string banner_;
-    uint64_t banner_until_ = 0;
     // When F9 was pressed, and the frames shown by then: with no new frame a
     // second later (the game stuck), the picture as it is, once.
     uint64_t capture_asked_ms_ = 0, frames_shown_ = 0, capture_asked_frame_ = 0;

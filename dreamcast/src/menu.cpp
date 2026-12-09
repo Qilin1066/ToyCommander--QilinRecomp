@@ -139,6 +139,11 @@ Menu::~Menu() {
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
 }
 
+void Menu::notify(const std::string& text, uint64_t ms) {
+    banner_ = text;
+    banner_until_ = SDL_GetTicks() + ms;
+}
+
 bool Menu::take_reload_textures() {
     const bool was = reload_textures_;
     reload_textures_ = false;
@@ -336,6 +341,8 @@ void Menu::tick() {
     drawn_ = false;
 }
 
+bool Menu::frame_times_shown() const { return s_.performance_overlay; }
+
 void Menu::frame_shown() {
     ++frames_shown_;
     if (!ok_ || !frames_wanted_) return;
@@ -380,7 +387,7 @@ void Menu::finish_capture() {
 #if defined(QILIN_IOS)
     const bool log_added = tar.add_file(name + "/log.txt", folder_ / "log.txt");  // (stderr, there: host/src/ios.cpp)
 #else
-    const bool log_added = tar.add_file(name + "/" QILIN_APP ".log", folder_ / QILIN_APP ".log");  // (shinobi/src/main.cpp)
+    const bool log_added = tar.add_file(name + "/" QILIN_APP ".log", folder_ / QILIN_APP ".log");  // (the game's main.cpp)
 #endif
     std::string info = std::string(QILIN_APP_TITLE " QilinRecomp ") + QILIN_VERSION + "\n";
     info += "graphics device: " + display_.device_name() + "\n";
@@ -400,12 +407,9 @@ void Menu::finish_capture() {
     tar.add(name + "/info.txt", info.data(), info.size());
     const bool ok = tar.close();
     frames_.clear();
-    banner_ = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);
-    banner_until_ = SDL_GetTicks() + kBannerMs;
+    notify(ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file), kBannerMs);
     qilin::rt::log("%s", banner_.c_str());
 }
-
-bool Menu::frame_times_shown() const { return s_.performance_overlay; }
 
 // F3: how evenly frames reach the screen, top left. The lows are the frame
 // rates of the slowest 1% and 0.1% of frames over the last 20 s.
@@ -460,6 +464,7 @@ void Menu::draw_menu() {
     if (ImGui::Button("Close (Esc)")) close_asked_ = true;  // tick() closes it, once the frame is built
     ImGui::SameLine();
     if (ImGui::Button("Quit the game")) quit_ = true;
+    if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());
     ImGui::Separator();
     if (ImGui::BeginTabBar("pages")) {
         if (ImGui::BeginTabItem("Controls")) {
@@ -476,7 +481,6 @@ void Menu::draw_menu() {
         }
         ImGui::EndTabBar();
     }
-    if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());
     ImGui::End();
 }
 
@@ -593,7 +597,7 @@ void Menu::display_page() {
 #endif
 
     ImGui::SeparatorText("Picture");
-    {
+    if (aspect_) {
         // The picture's shape: the game's world is widened to it (video.cpp); auto is the
         // window's own, whatever it is.
         struct Shape {
@@ -612,7 +616,8 @@ void Menu::display_page() {
                 if (ImGui::Selectable(k.name, k.w == s_.aspect_w && k.h == s_.aspect_h)) s_.aspect_w = k.w, s_.aspect_h = k.h;
             ImGui::EndCombo();
         }
-        ImGui::TextDisabled("(wider: more at the sides, never stretched; the HUD keeps to the game's Screen Borders; movies stay 4:3)");
+        ImGui::TextDisabled("(wider: more at the sides, never stretched; movies stay 4:3)");
+        if (!aspect_note_.empty()) ImGui::TextDisabled("%s", aspect_note_.c_str());
     }
     int mode = int(s_.scaling);
     ImGui::RadioButton("Whole multiples (sharpest)", &mode, int(host::Scaling::integer));
@@ -639,6 +644,29 @@ void Menu::display_page() {
     ImGui::BeginDisabled(!s_.vsync);
     ImGui::Checkbox("Low latency (with vsync: at most one frame waiting)", &s_.low_latency);
     ImGui::EndDisabled();
+    if (frame_rates_) {
+        // The usual rates, the display's and unlimited, and any other number the file has.
+        const double hz = display_.refresh_rate();
+        std::vector<unsigned> rates = {kFrameRateOriginal, 60, 120, 144, 165, 240, kFrameRateDisplay, kFrameRateUnlimited};
+        if (std::find(rates.begin(), rates.end(), s_.frame_rate) == rates.end()) rates.insert(rates.end() - 2, s_.frame_rate);
+        const auto label = [&](unsigned r) {
+            char text[48];
+            if (r == kFrameRateOriginal) return std::string("Original");
+            if (r == kFrameRateUnlimited) return std::string("Unlimited (with vsync: the display's)");
+            if (r == kFrameRateDisplay) {
+                if (hz > 0) std::snprintf(text, sizeof text, "The display's (%.0f)", hz);
+                else std::snprintf(text, sizeof text, "The display's");
+                return std::string(text);
+            }
+            std::snprintf(text, sizeof text, "%u", r);
+            return std::string(text);
+        };
+        if (ImGui::BeginCombo("Frame rate", label(s_.frame_rate).c_str())) {
+            for (const unsigned r : rates)
+                if (ImGui::Selectable(label(r).c_str(), s_.frame_rate == r)) s_.frame_rate = r;
+            ImGui::EndCombo();
+        }
+    }
     ImGui::Checkbox("Frame times (F3)", &s_.performance_overlay);
 #if !defined(QILIN_IOS)  // iPadOS: the display's own refresh, no modes to choose
     ImGui::SeparatorText("Refresh rate");
@@ -763,8 +791,6 @@ void Menu::game_page() {
     int sound = s_.stereo ? 1 : 0;
     if (ImGui::Combo("Sound", &sound, kSound, 2)) s_.stereo = sound == 1;
 
-    ImGui::TextDisabled("Widescreen: Display, Aspect ratio (Auto: the screen's shape); the game's Screen Borders place the HUD.");
-
     ImGui::SeparatorText("Sound");
     int volume = int(s_.volume);
     if (ImGui::SliderInt("Volume", &volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) s_.volume = unsigned(volume);
@@ -774,7 +800,7 @@ void Menu::game_page() {
     // (Not on iPadOS: the system chooses where sound goes.)
     if (ImGui::BeginCombo("Sound device (from the next start)", s_.sound_device.empty() ? "The system's default" : s_.sound_device.c_str())) {
         // Asked each time the list opens: a headset plugged in since shows up.
-        if (ImGui::IsWindowAppearing()) sound_devices_ = qilin::host::AudioOut::playback_devices();
+        if (ImGui::IsWindowAppearing()) sound_devices_ = host::AudioOut::playback_devices();
         if (ImGui::Selectable("The system's default", s_.sound_device.empty())) s_.sound_device.clear();
         for (const std::string& name : sound_devices_)
             if (ImGui::Selectable(name.c_str(), s_.sound_device == name)) s_.sound_device = name;

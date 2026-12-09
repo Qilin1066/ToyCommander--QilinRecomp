@@ -237,8 +237,8 @@ void memory_card(uint32_t header, uint32_t data_at, uint32_t to) {
     default: break;
     }
     const uint32_t function = words >= 1 ? rt::ld32(data_at) : 0;
-    // The clock's set condition, one word: the buzzer's tone. The port has no buzzer: the card
-    // answers that it's done (from Metropolis Street Racer, which sends one).
+    // The clock's set condition, one word: the buzzer's tone (Metropolis Street Racer sends one
+    // once the player's name is confirmed). The port has no buzzer: the card answers that it's done.
     if (command == kSetCondition && function == kClock && words == 2) {
         reply(to, kOk, sender, me, nullptr, 0);
         return;
