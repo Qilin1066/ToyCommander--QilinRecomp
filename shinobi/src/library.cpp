@@ -122,9 +122,15 @@ void shinobi_hardware_init(rt::Context&) { start_free_running_timer0(); }
 // 0x8C0B3E10, Shinobi's allocator set-up: the heap is r5 bytes from r4, both
 // rounded to 32 bytes (the middleware's system initialisation passes the
 // end of the program's data and the rest of RAM). The caller doesn't use r0.
+// The heap, rounded as heap::init rounds it, is guest RAM the guest's own code then writes
+// headers into: anywhere else, or too small for a block, stops, naming its start. (rt::check
+// alone is a no-op outside checked builds.)
 void shinobi_heap_init(rt::Context& c) {
-    rt::check(c.r[4], c.r[5]);
-    heap::init(c.r[4], c.r[5]);
+    const uint32_t begin = c.r[4], size = c.r[5];
+    if (!rt::in_ram((begin + 31) & ~31u, size & ~31u) || (size & ~31u) < 64)
+        throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.heap_init, begin};
+    rt::check(begin, size);
+    heap::init(begin, size);
 }
 
 // The allocator's entry points jump through the operations table at
@@ -375,6 +381,9 @@ uint32_t interrupt_handler(uint32_t offset) {
 }
 
 void set_console(unsigned language, bool stereo) {
+    // Shinobi's numbers are 0 to 5; the settings file allows 1 to 4. Anything else is a caller's
+    // mistake the game would read as a language it doesn't have.
+    if (language > 5) rt::fatal("shinobi: language %u isn't one of Shinobi's (0 to 5)", language);
     g_console.language = language;
     g_console.sound = stereo ? 0 : 1;
 }

@@ -1142,6 +1142,27 @@ void test_gdrom() {
         CHECK(disc.has_value());
         if (disc) CHECK(disc->tracks()[0].file.filename() == qilin::native_path(name));
     }
+    // DATA/BIG.DAT interleaved, or with an extended attribute record: its data isn't where the
+    // record says, so the listing is refused, naming the file.
+    for (const size_t field : {size_t{26}, size_t{1}}) {
+        FakeDisc odd;
+        std::vector<uint8_t> sub;
+        FakeDisc::record(sub, std::string_view("\0", 1), 45018, 2048, true);
+        FakeDisc::record(sub, "\1", 45017, 2048, true);
+        const size_t big = sub.size();
+        FakeDisc::record(sub, "BIG.DAT;1", FakeDisc::kTrack5, 5000, false);
+        sub[big + field] = 1;
+        sub.resize(2048, 0);
+        FakeDisc::put_sector(odd.track[2], 18, sub);
+        odd.write_all();
+        const auto disc = Disc::open(odd.cue());
+        CHECK(disc.has_value());
+        if (disc) {
+            const auto files = disc->files();
+            CHECK(!files && files.error() == (field == 1 ? "'DATA/BIG.DAT' has an extended attribute record: not supported"
+                                                         : "'DATA/BIG.DAT' is interleaved: not supported"));
+        }
+    }
     FakeDisc fake;
     const auto disc = Disc::open(fake.cue());
     CHECK(disc.has_value());
@@ -1244,6 +1265,33 @@ void test_gdrom() {
             if (gf && files && gf->size() == 3 && files->size() == 3) CHECK(g->read_file((*gf)[1]) == disc->read_file((*files)[1]));
             CHECK(g->read_audio(45025, 2) == disc->read_audio(45025, 2));
         }
+        // A raw data track past 99 minutes: a GD-ROM's header minute goes on with a hex
+        // tens digit (0xA2 is 102); 18 Wheeler's disc has its boot file at minute 0xC1.
+        {
+            std::vector<uint8_t> far;
+            for (size_t k = 0; k < 4; ++k) FakeDisc::put_sector(far, k, std::vector<uint8_t>(2048, static_cast<uint8_t>(k)));
+            for (size_t k = 0; k < 4; ++k) {
+                const uint32_t msf = 460000 + static_cast<uint32_t>(k) + 150, m = msf / 4500;
+                uint8_t* s = far.data() + k * 2352;
+                s[12] = static_cast<uint8_t>((m / 10) << 4 | m % 10);
+                s[13] = static_cast<uint8_t>((msf / 75 % 60 / 10) << 4 | msf / 75 % 60 % 10);
+                s[14] = static_cast<uint8_t>((msf % 75 / 10) << 4 | msf % 75 % 10);
+            }
+            CHECK(far[12] == 0xA2);
+            std::ofstream(fake.dir / "t6.bin", std::ios::binary).write(reinterpret_cast<const char*>(far.data()), static_cast<std::streamsize>(far.size()));
+            std::ofstream(fake.dir / "far.gdi", std::ios::binary)
+                << "6\n1 0 4 2352 t1.bin 0\n2 10 0 2352 t2.bin 0\n3 45000 4 2352 t3.bin 0\n4 45020 0 2352 t4.bin 0\n5 45070 4 2352 t5.bin 0\n"
+                   "6 460000 4 2352 t6.bin 0\n";
+            const auto f = Disc::open(fake.dir / "far.gdi");
+            CHECK(f.has_value());
+            if (f) {
+                const auto two = f->read(460002, 2 * 2048);
+                CHECK(two.has_value() && (*two)[0] == 2 && (*two)[2048] == 3);
+                if (!two) std::println(stderr, "  {}", two.error());
+            } else {
+                std::println(stderr, "  {}", f.error());
+            }
+        }
         const auto bad_gdi = [&](std::string_view text) {
             std::ofstream(fake.dir / "bad.gdi", std::ios::binary) << text;
             return !Disc::open(fake.dir / "bad.gdi").has_value();
@@ -1295,6 +1343,53 @@ void test_gdrom() {
     CHECK(bad(replaced("FILE \"t4.bin\" BINARY\n", "")));  // two tracks in one file
     CHECK(bad(replaced("REM SINGLE", "CATALOG 0 REM SINGLE")));
     CHECK(bad("REM HIGH-DENSITY AREA\n"));
+    CHECK(bad(replaced("FILE \"t4.bin\"", "FILE \"\"")));               // no name
+    CHECK(bad(replaced("FILE \"t4.bin\"", "FILE x \"t4.bin\"")));       // a word before the name
+    CHECK(bad(replaced("TRACK 04 AUDIO", "TRACK 04 AUDIO extra")));     // more than a TRACK line holds
+    CHECK(bad(replaced("TRACK 04 AUDIO", "TRACK x4 AUDIO")));
+    CHECK(bad(replaced("REM SINGLE", std::string("REM\0 SINGLE", 11))));  // not text
+    {
+        std::string huge = cue;  // larger than any real track sheet
+        huge.append(1024 * 1024, '\n');
+        CHECK(bad(huge));
+    }
+    {
+        // Two names in a directory that differ only in case: one file where they're extracted.
+        FakeDisc twice;
+        std::vector<uint8_t> sub;
+        FakeDisc::record(sub, std::string_view("\0", 1), 45018, 2048, true);
+        FakeDisc::record(sub, "\1", 45017, 2048, true);
+        FakeDisc::record(sub, "BIG.DAT;1", FakeDisc::kTrack5, 5000, false);
+        FakeDisc::record(sub, "big.dat;1", FakeDisc::kTrack5, 0, false);
+        sub.resize(2048, 0);
+        FakeDisc::put_sector(twice.track[2], 18, sub);
+        twice.write_all();
+        const auto d = Disc::open(twice.cue());
+        CHECK(d.has_value());
+        if (d) {
+            const auto listed = d->files();
+            CHECK(!listed.has_value() && listed.error().contains("twice"));
+        }
+    }
+    // Names Windows would change, read as a stream or open as a device; and a directory
+    // whose record points back at itself (a loop).
+    for (const char* name : {"X.DAT ;1", "A:B;1", "NUL;1", "com1.bin;1", " X.DAT;1", "LOOP"}) {
+        FakeDisc odd;
+        std::vector<uint8_t> sub;
+        FakeDisc::record(sub, std::string_view("\0", 1), 45018, 2048, true);
+        FakeDisc::record(sub, "\1", 45017, 2048, true);
+        const bool loop = std::string_view(name) == "LOOP";
+        FakeDisc::record(sub, name, loop ? 45018 : FakeDisc::kTrack5, loop ? 2048 : 0, loop);
+        sub.resize(2048, 0);
+        FakeDisc::put_sector(odd.track[2], 18, sub);
+        odd.write_all();
+        const auto d = Disc::open(odd.cue());
+        CHECK(d.has_value());
+        if (d) {
+            const auto listed = d->files();
+            CHECK(!listed.has_value() && listed.error().contains(loop ? "loop" : "unusable"));
+        }
+    }
     // A track file that isn't whole sectors.
     fake.track[3].push_back(0);
     fake.write_all();

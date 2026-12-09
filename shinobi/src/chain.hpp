@@ -6,8 +6,9 @@
 //   0x8C117ABC  the lists' heads, one word per event code / 16
 // Events 0x900 and 0x920 come from Kamui 2's two callbacks (the guest code
 // hooks its own dispatchers into Kamui 2 when a list gets its first handler);
-// the others (the CPU's exception codes below 0x900, the system bus's events
-// above 0x920) are installed in the exception table and are not handled yet.
+// the system bus's events (0xA00-0xBE0) are run by raise_bus_event, as
+// Shinobi's level-4 dispatcher would run them. Any other event (the CPU's
+// exception codes below 0x900) stops at chain_add.
 #pragma once
 
 #include <cstdint>

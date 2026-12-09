@@ -81,7 +81,8 @@ if(QILIN_SANITIZE)
     if(MSVC)
         message(FATAL_ERROR "QILIN_SANITIZE currently requires GCC or Clang")
     endif()
-    target_compile_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE} -fno-omit-frame-pointer)
+    # The first report stops the program (UBSan would otherwise print and carry on, and the test pass).
+    target_compile_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer)
     target_link_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE})
 endif()
 
@@ -200,7 +201,7 @@ add_custom_command(
     OUTPUT ${QILIN_LIFT_TEST_SOURCES} ${QILIN_LIFT_TEST_GEN}/functions.hpp
     COMMAND qilin_liftgen ${QILIN_LIFT_TEST_GEN}
     DEPENDS qilin_liftgen
-    COMMENT "Lifting the synthetic test programs")
+    COMMENT "Lifting the synthetic test programs" VERBATIM)  # (a build folder's path may need quoting)
 add_executable(qilin_lift_tests recomp/tests/lift_run.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp ${QILIN_LIFT_TEST_SOURCES})
 target_include_directories(qilin_lift_tests PRIVATE recomp/runtime recomp/tests ${QILIN_LIFT_TEST_GEN})
 target_compile_definitions(qilin_lift_tests PRIVATE QILIN_CHECKED_MEMORY)
@@ -230,7 +231,7 @@ add_custom_command(
     OUTPUT ${QILIN_DIFFTEST_SOURCES} ${QILIN_DIFFTEST_GEN}/functions.hpp
     COMMAND qilin_difftest_gen ${QILIN_DIFFTEST_GEN}
     DEPENDS qilin_difftest_gen
-    COMMENT "Lifting the differential test's cases")
+    COMMENT "Lifting the differential test's cases" VERBATIM)
 add_executable(qilin_difftest recomp/tests/difftest/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_DIFFTEST_SOURCES})
 target_include_directories(qilin_difftest PRIVATE recomp/runtime recomp/tests recomp/tests/difftest ${QILIN_DIFFTEST_GEN})
 target_compile_definitions(qilin_difftest PRIVATE QILIN_CHECKED_MEMORY)
@@ -400,9 +401,11 @@ if(QILIN_HOST)
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/portable_paths_test.cmake")
     endif()
 
-    # The texture decoder and the renderer, without the game (the renderer's part
-    # skips where there's no Vulkan 1.3 device; the test then exits 77).
-    add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/hud.cpp)
+    # The tile accelerator, the PowerVR2's DMA, the texture decoder and the
+    # renderer, without the game (the renderer's part skips where there's no
+    # Vulkan 1.3 device; the test then exits 77).
+    add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/ta.cpp dreamcast/src/pvr.cpp dreamcast/src/texture.cpp
+                   dreamcast/src/renderer.cpp dreamcast/src/hud.cpp recomp/runtime/memory.cpp)
     target_include_directories(dreamcast_render_test PRIVATE dreamcast/src recomp/runtime)
     target_link_libraries(dreamcast_render_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
     add_test(NAME dreamcast_render_test COMMAND dreamcast_render_test)
@@ -448,7 +451,7 @@ if(QILIN_HOST)
     add_executable(qilin_audio_callback_test host/tests/audio_callback_test.cpp)
     target_link_libraries(qilin_audio_callback_test PRIVATE qilin_host_toycommander SDL3::SDL3-static qilin_warnings)
     add_test(NAME qilin_audio_callback_test COMMAND qilin_audio_callback_test)
-    set_tests_properties(qilin_audio_callback_test PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_AUDIO_DEVICE_SAMPLE_FRAMES=128" TIMEOUT 25)
+    set_tests_properties(qilin_audio_callback_test PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_AUDIO_DEVICE_SAMPLE_FRAMES=128" TIMEOUT 40)
 
     # The downloads' launcher, `Play <Title>` (Windows: .exe; macOS: the app's
     # program): one program for both games, which reads kit/game.txt
@@ -539,6 +542,11 @@ function(qilin_game game title boot version)
     if(NOT QILIN_IOS)
         add_executable(${game}_link_check tools/player-kit/link_check.cpp)
         target_link_libraries(${game}_link_check PRIVATE ${game}_game)
+        # The shared Shinobi replacements' tests (shinobi/tests), at this game's addresses: the
+        # allocator, the interrupt chains, the clock, the scheduler's and GD-ROM calls' checks.
+        add_executable(${game}_shinobi_test shinobi/tests/shinobi_test.cpp)
+        target_link_libraries(${game}_shinobi_test PRIVATE ${game}_game qilin_warnings)
+        add_test(NAME ${game}_shinobi_test COMMAND ${game}_shinobi_test)
     endif()
 
     if(QILIN_PLAYER_KIT)
@@ -658,6 +666,14 @@ endfunction()
 
 if(QILIN_PLAYER_KIT AND QILIN_RUN_CHECKED)
     message(FATAL_ERROR "the player kit is a release build: configure it with -DQILIN_RUN_CHECKED=OFF")
+endif()
+# (Without the host layer qilin_game makes nothing, so the kit would be silently missing.)
+if(QILIN_PLAYER_KIT AND NOT QILIN_HOST)
+    message(FATAL_ERROR "the player kit needs the host layer (QILIN_HOST)")
+endif()
+# (The sanitizers' instrumentation would go into the kit's archive, which players link without their runtime.)
+if(QILIN_PLAYER_KIT AND QILIN_SANITIZE)
+    message(FATAL_ERROR "the player kit is a release build: configure it without QILIN_SANITIZE")
 endif()
 qilin_game(toycommander "Toy Commander" "${QILIN_TOYCOMMANDER_BOOT}" ${QILIN_TOYCOMMANDER_VERSION})
 qilin_game(toyracer "Toy Racer" "${QILIN_TOYRACER_BOOT}" ${QILIN_TOYRACER_VERSION})

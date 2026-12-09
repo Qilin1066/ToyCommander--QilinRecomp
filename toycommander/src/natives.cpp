@@ -35,14 +35,27 @@ void shinobi_exit(rt::Context&) {
 // ROM loads and runs it; without, it returns to its menu. The port runs one
 // program, this one: a name stops, naming it; no name quits.
 void shinobi_boot_next(rt::Context& c) {
-    if (rt::ld8(0x8C0080FCu) == 1) throw rt::Stop{rt::Stop::Unsupported, 0x8C0BADE0u, rt::ld32(0x8C0080F0u)};
+    if (rt::ld8(0x8C0080FCu) == 1) {
+        // The name as text (its 12 bytes, to a NUL; anything unprintable as '?'), then the stop
+        // with its first word.
+        char name[13] = {};
+        for (uint32_t k = 0; k < 12; ++k) {
+            const uint32_t ch = rt::ld8(0x8C0080F0u + k);
+            if (ch == 0) break;
+            name[k] = ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '?';
+        }
+        rt::log("the game asks the boot ROM to run another program, \"%s\": this port runs only this one", name);
+        throw rt::Stop{rt::Stop::Unsupported, 0x8C0BADE0u, rt::ld32(0x8C0080F0u)};
+    }
     shinobi_exit(c);
 }
 
 // 0x8C0C1078, 0x8C0C108C, 0x8C0C10A0: the boot ROM's font (its address, and
 // locking and unlocking it). The font is the boot ROM's own, and the port has
-// no boot ROM: stop if the game ever draws with it.
-void rom_font(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C1078u, 0}; }
+// no boot ROM: stop if the game ever draws with it, each naming its own address.
+void rom_font_address(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C1078u, 0}; }
+void rom_font_lock(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C108Cu, 0}; }
+void rom_font_unlock(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C10A0u, 0}; }
 
 // 0x8C0B27E4: sets up a three-word record at r4 as {0, r5, 0} and returns
 // r4 (the middleware gives it a 0x400-byte block it just allocated). r6 ends 0.
@@ -79,9 +92,17 @@ void play_movie(rt::Context& c) {
     rt::call_guest(c, 0x8C067E90u);
     rt::st32(sp + 0x1E0, 0x00100000u), rt::st32(sp + 0x218, 6);
     c.r[4] = sp + 4;
-    ++g_movies;
-    rt::call_guest(c, 0x8C06D3E2u);
-    --g_movies;
+    {
+        // Counted down however the player's call ends: a stop or a guest thread's unwinding
+        // left the count up, and the game shown at 4:3 for good after.
+        struct Playing {
+            Playing() { ++g_movies; }
+            ~Playing() { --g_movies; }
+            Playing(const Playing&) = delete;
+            Playing& operator=(const Playing&) = delete;
+        } playing;
+        rt::call_guest(c, 0x8C06D3E2u);
+    }
     rt::call_guest(c, 0x8C04F4D8u);
     c.r[0] = rt::ld32(kSkipped);
     c.r[15] = sp + kFrame;
@@ -98,9 +119,9 @@ const rt::Provided kNatives[] = {
     {0x8C018F42u, "screen_mode_switch", screen_mode_switch},
     {0x8C0B487Au, "shinobi_exit", shinobi_exit},
     {0x8C0BADE0u, "shinobi_boot_next", shinobi_boot_next},
-    {0x8C0C1078u, "rom_font_address", rom_font},
-    {0x8C0C108Cu, "rom_font_lock", rom_font},
-    {0x8C0C10A0u, "rom_font_unlock", rom_font},
+    {0x8C0C1078u, "rom_font_address", rom_font_address},
+    {0x8C0C108Cu, "rom_font_lock", rom_font_lock},
+    {0x8C0C10A0u, "rom_font_unlock", rom_font_unlock},
     {0x8C0B27E4u, "shinobi_record_init_8C0B27E4", shinobi_record_init_8C0B27E4},
 };
 

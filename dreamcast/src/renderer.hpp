@@ -80,6 +80,7 @@ struct Picture {
     VkImageView view = VK_NULL_HANDLE;
     uint32_t width = 0, height = 0;
     float widen = 1.0f;  // drawn this much wider than the game's 4:3 (Source::widen)
+    uint64_t revision = 0;  // changes every time this frame buffer is drawn
 };
 
 // Table fog's value at depth `inv_w` (1/w), 0 to 255 (pvr.frag's
@@ -135,8 +136,9 @@ public:
     // `dump` (empty: none): every texture decoded is saved there, once a
     // run, so named (a file already there is kept). Nothing to do while
     // unchanged; a change looks at every texture again when it's next drawn.
-    // A replacement that can't be read, or two for one texture, stops the
-    // program, naming them.
+    // A replacement that can't be read is logged and the game's own texture drawn;
+    // of two for one texture, the first by path is used and the other logged. A
+    // faulty pack never stops the game.
     void set_texture_packs(const std::filesystem::path& load, const std::filesystem::path& dump);
     // The load folder looked at again (files added, changed or removed), and
     // every texture with it when next drawn.
@@ -163,11 +165,13 @@ public:
     // been drawn there.
     Picture picture(uint32_t frame_buffer) const;
 
-    // The last frame buffer drawn, RGBA8 (tests, screenshots).
+    // Read a frame buffer as RGBA8. Without an address, read the last one drawn.
     std::vector<uint8_t> read_back();
+    std::vector<uint8_t> read_back(uint32_t frame_buffer);
 
     struct Stats {
         uint32_t draws = 0, triangles = 0, culled = 0, textures = 0, uploads = 0, dropped = 0;
+        uint32_t sorted_pixels = 0;  // pixels covered by the per-pixel resolve
         uint32_t evicted = 0;  // textures let go, unused for a while (all the run's, as `textures` is)
         uint32_t cached = 0;   // textures held now
         uint32_t replaced = 0, dumped = 0;  // texture packs: decodes replaced, textures dumped (the run's)

@@ -38,8 +38,11 @@ bool player_fill(const Viewports& viewports, const ta::Strip& strip, const ta::V
 // Connected HUD pieces move together: a label and its icon cannot acquire
 // different anchors. Central messages/crosshairs use their own player’s centre;
 // full-screen/player fills remain world-sized.
+// The result is indexed by strip_number: the scene's strips numbered list by
+// list, in ta::List's order, each list in the order it was sent.
 std::vector<Placement> place(const ta::Scene& scene, const Viewports& viewports, unsigned width,
                              unsigned height, float widening);
+size_t strip_number(const ta::Scene& scene, ta::List list, size_t index);
 
 // Identify four thin boundary lines, or all nine native panel patches when
 // tile > 0. Require the complete frame before moving any pieces.

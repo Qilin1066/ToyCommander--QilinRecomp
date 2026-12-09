@@ -1,0 +1,314 @@
+// The shared Shinobi replacements (shinobi/src), run against guest RAM with no
+// game files: the allocator, the interrupt chains, the clock, the thread
+// scheduler's checks, the GD-ROM calls' request check, and the library's
+// copy, clear and set-up checks. Built once for each game's library (its own
+// addresses, build.hpp), as the game's program is.
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include "build.hpp"
+#include "chain.hpp"
+#include "gdrom_bios.hpp"
+#include "guest.hpp"
+#include "heap.hpp"
+#include "library.hpp"
+#include "memory.hpp"
+#include "rtc.hpp"
+#include "system.hpp"
+#include "threads.hpp"
+
+// The program is linked without lifted code: a function table with one function, a handler for
+// the chains' tests (an rts) at an address no game has code at.
+namespace {
+constexpr uint32_t kNothing = 0x8CFF0000u;
+void nothing(qilin::rt::Context& c) { c.ret = c.pr; }
+}  // namespace
+namespace qilin::rt {
+extern const FnEntry g_functions[] = {{kNothing, nothing}};
+extern const size_t g_function_count = 1;
+extern const char g_lifted_sha256[] = "";
+}  // namespace qilin::rt
+
+namespace {
+
+namespace rt = qilin::rt;
+using shinobi::kBuild;
+
+int g_failures = 0;
+#define CHECK(x)                                                                 \
+    do {                                                                         \
+        if (!(x)) {                                                              \
+            std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #x); \
+            ++g_failures;                                                        \
+        }                                                                        \
+    } while (0)
+
+// Runs `f` and checks it stopped with Unsupported at `pc` (and `value`, unless ~0).
+template <class F>
+bool stops(F f, uint32_t pc, uint32_t value = ~0u) {
+    try {
+        f();
+    } catch (const rt::Stop& s) {
+        if (s.kind == rt::Stop::Unsupported && s.pc == pc && (value == ~0u || s.value == value)) return true;
+        std::fprintf(stderr, "  stopped with kind %u at %08X value %08X, not at %08X value %08X\n", static_cast<unsigned>(s.kind), s.pc, s.value,
+                     pc, value);
+        return false;
+    }
+    std::fprintf(stderr, "  didn't stop (expected %08X)\n", pc);
+    return false;
+}
+
+void call(uint32_t native, rt::Context& c) { rt::native_of(native, 0)(c); }
+
+constexpr uint32_t kHeap = 0x8C400000u, kHeapBytes = 0x10000u;
+
+void test_heap() {
+    namespace heap = shinobi::heap;
+    heap::init(kHeap + 5, kHeapBytes + 31);  // rounded: the start up, the size down
+    CHECK(rt::ld32(kBuild.shinobi_data + 0x28u) == kHeap + 32);
+    CHECK(heap::free_bytes() == kHeapBytes - 32);
+    const uint32_t a = heap::alloc(100), b = heap::alloc(1);
+    CHECK(a != 0 && b != 0 && a != b);
+    CHECK(a % 32 == 0 && b % 32 == 0);
+    CHECK(b < a);  // cut from the top of the free block
+    CHECK(heap::free_bytes() == kHeapBytes - 32 - 5 * 32 - 2 * 32);
+    heap::release(a);
+    heap::release(b);
+    CHECK(heap::free_bytes() == kHeapBytes - 32);  // merged back into one block
+    heap::release(0);                               // ignored, as the guest ignores it
+    // A request within 31 bytes of 4 GB: 0, not a block from the wrapped 32-bit sum.
+    CHECK(heap::alloc(0xFFFFFFF0u) == 0);
+    CHECK(heap::alloc(kHeapBytes) == 0);  // larger than the heap
+    // Freed twice: once while the block is still a free block of its own...
+    const uint32_t c = heap::alloc(64), d = heap::alloc(64);
+    heap::release(c);
+    CHECK(stops([&] { heap::release(c); }, kBuild.natives.free, c));
+    // ... and once it has been merged into its neighbour.
+    heap::release(d);
+    CHECK(stops([&] { heap::release(d); }, kBuild.natives.free, d));
+    CHECK(heap::free_bytes() == kHeapBytes - 32);
+    // Blocks the allocator never gave out.
+    CHECK(stops([] { heap::release(0x8C010000u); }, kBuild.natives.free, 0x8C010000u));  // outside the heap
+    const uint32_t e = heap::alloc(64);
+    CHECK(stops([&] { heap::release(e + 4); }, kBuild.natives.free, e + 4));  // not on a unit
+    heap::release(e);
+    // A free list that no longer comes back to where its walk began.
+    const uint32_t first = rt::ld32(kBuild.shinobi_data + 0x4u);
+    rt::st32(first, first + 32);  // the heap's one free block now links to a word inside itself
+    rt::st32(first + 32, first + 32);
+    rt::st32(first + 36, 1);
+    CHECK(stops([] { (void)heap::free_bytes(); }, kBuild.natives.malloc));
+    heap::init(kHeap, kHeapBytes);
+}
+
+void test_heap_init_native() {
+    rt::Context c;
+    c.r[4] = 0x0C000000u, c.r[5] = 0x1000u;  // RAM's uncached view, not where the heap's headers are written
+    CHECK(stops([&] { call(kBuild.natives.heap_init, c); }, kBuild.natives.heap_init, 0x0C000000u));
+    c.r[4] = 0x8CFFFF00u, c.r[5] = 0x1000u;  // past RAM's end
+    CHECK(stops([&] { call(kBuild.natives.heap_init, c); }, kBuild.natives.heap_init, 0x8CFFFF00u));
+    c.r[4] = kHeap, c.r[5] = 63;  // too small for a block
+    CHECK(stops([&] { call(kBuild.natives.heap_init, c); }, kBuild.natives.heap_init, kHeap));
+    c.r[4] = kHeap, c.r[5] = kHeapBytes;
+    call(kBuild.natives.heap_init, c);
+    CHECK(shinobi::heap::free_bytes() == kHeapBytes - 32);
+    c.r[4] = 200;
+    call(kBuild.natives.malloc, c);
+    CHECK(c.r[0] >= kHeap && c.r[0] < kHeap + kHeapBytes);
+    c.r[4] = c.r[0];
+    call(kBuild.natives.free, c);
+    CHECK(shinobi::heap::free_bytes() == kHeapBytes - 32);
+    // Another operations table than the default stops the entry points.
+    rt::st32(shinobi::heap::kTablePointer, 0x8C001234u);
+    c.r[4] = 16;
+    CHECK(stops([&] { call(kBuild.natives.malloc, c); }, kBuild.natives.malloc, 0x8C001234u));
+    rt::st32(shinobi::heap::kTablePointer, shinobi::heap::kDefaultTable);
+}
+
+void test_chain() {
+    rt::Context c;
+    // An index chain_add never returns.
+    c.r[4] = 0;
+    CHECK(stops([&] { call(kBuild.natives.chain_remove, c); }, kBuild.natives.chain_remove, 0));
+    c.r[4] = 256;
+    CHECK(stops([&] { call(kBuild.natives.chain_remove, c); }, kBuild.natives.chain_remove, 256));
+    // An event chain_add doesn't take (a CPU exception code).
+    c.r[4] = 0x100, c.r[5] = 0x8C010000u, c.r[6] = 1, c.r[7] = 0;
+    CHECK(stops([&] { call(kBuild.natives.chain_add, c); }, kBuild.natives.chain_add, 0x100));
+    // A list whose head links a word outside the records: the dispatcher stops rather than
+    // calling through it. (Event 0x900's head, 0x1000 after the records.)
+    const uint32_t head = kBuild.chain_records + 0x1000u + (0x900u >> 4) * 4;
+    rt::st32(head, 0x8C010000u);
+    CHECK(stops([&] { call(kBuild.natives.chain_dispatch_900, c); }, kBuild.natives.chain_dispatch_900, 0x8C010000u));
+    // A list that loops: record 1 links itself (its handler a native that does nothing).
+    const uint32_t record = kBuild.chain_records + 16;
+    rt::st32(head, record);
+    rt::st32(record, kNothing), rt::st32(record + 4, record);
+    CHECK(stops([&] { call(kBuild.natives.chain_dispatch_900, c); }, kBuild.natives.chain_dispatch_900, record));
+    rt::st32(head, 0), rt::st32(record + 4, 0);
+    // An empty list dispatches nothing, with IMASK 6.
+    c.sr = 0;
+    call(kBuild.natives.chain_dispatch_900, c);
+    CHECK(((c.sr >> 4) & 15u) == 6);
+}
+
+void test_clock() {
+    rt::Context c;
+    constexpr uint32_t kDate = 0x8C500000u;
+    c.r[4] = kDate;
+    call(kBuild.natives.rtc_get_date, c);
+    CHECK(c.r[0] == 0);
+    const uint32_t year = rt::ld16(kDate), month = rt::ld8(kDate + 2), day = rt::ld8(kDate + 3);
+    CHECK(year >= 2024 && year <= 2099);
+    CHECK(month >= 1 && month <= 12 && day >= 1 && day <= 31);
+    CHECK(rt::ld8(kDate + 4) < 24 && rt::ld8(kDate + 5) < 60 && rt::ld8(kDate + 6) < 60 && rt::ld8(kDate + 7) < 7);
+    CHECK(rt::ld8(kDate + 8) < 30);  // the moon's age in days
+    // The request flags set: something the port doesn't do stops.
+    rt::st32(kBuild.shinobi_data + 0x38u, 1);
+    CHECK(stops([&] { call(kBuild.natives.rtc_get_date, c); }, kBuild.natives.rtc_get_date, 1));
+    rt::st32(kBuild.shinobi_data + 0x38u, 0);
+    if constexpr (kBuild.natives.rtc_date_to_count != 0) {
+        // The date back into the count: what get_date kept beside it.
+        const uint32_t kept = rt::ld32(kBuild.shinobi_data + 0x34u);
+        // The guest's month table (the days before each month), as the image has it.
+        static constexpr uint32_t kBefore[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+        for (uint32_t k = 0; k < 12; ++k) rt::st32(kBuild.rtc_month_days + 4 * k, kBefore[k]);
+        c.r[4] = kDate, c.r[5] = kDate + 16;
+        call(kBuild.natives.rtc_date_to_count, c);
+        CHECK(rt::ld32(kDate + 16) == kept);
+        CHECK(c.r[6] == kept && c.r[7] == 60 && c.r[0] == rt::ld8(kDate + 6));
+        // 2000-03-01 00:00:00: 18,322 days after 1950-01-01.
+        rt::st16(kDate, 2000), rt::st8(kDate + 2, 3), rt::st8(kDate + 3, 1), rt::st8(kDate + 4, 0), rt::st8(kDate + 5, 0), rt::st8(kDate + 6, 0);
+        call(kBuild.natives.rtc_date_to_count, c);
+        CHECK(rt::ld32(kDate + 16) == 18322u * 86400u);
+        // A month the table hasn't.
+        rt::st8(kDate + 2, 13);
+        CHECK(stops([&] { call(kBuild.natives.rtc_date_to_count, c); }, kBuild.natives.rtc_date_to_count, 13));
+        rt::st8(kDate + 2, 0);
+        CHECK(stops([&] { call(kBuild.natives.rtc_date_to_count, c); }, kBuild.natives.rtc_date_to_count, 0));
+    }
+}
+
+void test_scheduler() {
+    rt::Context c;
+    constexpr uint32_t kScheduler = 0x8C600000u;
+    rt::st32(kScheduler + 0x208u, 11);  // more threads than the scheduler has records for
+    c.r[4] = kScheduler;
+    CHECK(stops([&] { call(kBuild.natives.thread_scheduler_pass, c); }, kBuild.natives.thread_scheduler_pass, 11));
+    // No threads: the tick count goes up and the scheduler before is current again.
+    rt::st32(kScheduler + 0x208u, 0), rt::st32(kScheduler + 0x204u, 41);
+    rt::st32(kBuild.thread_current, 0x8C123450u);
+    call(kBuild.natives.thread_scheduler_pass, c);
+    CHECK(rt::ld32(kScheduler + 0x204u) == 42);
+    CHECK(rt::ld32(kBuild.thread_current) == 0x8C123450u);
+    // A yield outside any guest thread.
+    CHECK(stops([&] { call(kBuild.natives.thread_yield, c); }, kBuild.natives.thread_yield, 0));
+}
+
+void test_gdrom() {
+    rt::Context c;
+    // The state of a request never sent.
+    c.r[4] = 77, c.r[5] = 0x8C500100u;
+    CHECK(stops([&] { call(kBuild.natives.gd_check_command, c); }, kBuild.natives.gd_check_command, 77));
+    c.r[4] = 0;
+    CHECK(stops([&] { call(kBuild.natives.gd_check_command, c); }, kBuild.natives.gd_check_command, 0));
+    // A stream's DMA: gd_send_command takes no stream command, so reaching it stops.
+    c.r[4] = 5;
+    CHECK(stops([&] { call(kBuild.natives.gd_dma_transfer, c); }, kBuild.natives.gd_dma_transfer, 5));
+}
+
+void test_library() {
+    rt::Context c;
+    constexpr uint32_t kFrom = 0x8C700000u, kTo = 0x8C700100u;
+    for (uint32_t k = 0; k < 16; ++k) rt::st8(kFrom + k, 0x10 + k);
+    // An 8-byte-unit copy: the bytes, fr0/fr1 the last unit, the registers as the guest leaves them.
+    c.r[4] = kTo, c.r[5] = kFrom, c.r[6] = 16;
+    call(kBuild.natives.copy, c);
+    CHECK(std::memcmp(rt::g_mem + kTo, rt::g_mem + kFrom, 16) == 0);
+    CHECK(c.r[4] == kTo + 16 && c.r[5] == kFrom + 16 && c.r[6] == 0 && c.t == 1);
+    CHECK(rt::bits(c.fr[0]) == rt::ld32(kFrom + 8) && rt::bits(c.fr[1]) == rt::ld32(kFrom + 12));
+    // A byte-unit copy: r0 the last byte, sign-extended.
+    rt::st8(kFrom + 2, 0x80);
+    c.r[4] = kTo + 1, c.r[5] = kFrom, c.r[6] = 3;
+    call(kBuild.natives.copy, c);
+    CHECK(rt::ld8(kTo + 3) == 0x80 && c.r[0] == 0xFFFFFF80u);
+    // A count of 0 would wrap the guest's loop.
+    c.r[4] = kTo, c.r[5] = kFrom, c.r[6] = 0;
+    CHECK(stops([&] { call(kBuild.natives.copy, c); }, kBuild.natives.copy, 0));
+    c.r[4] = kTo, c.r[5] = 0;
+    CHECK(stops([&] { call(kBuild.natives.clear, c); }, kBuild.natives.clear, 0));
+    // A clear in 2-byte units.
+    c.r[4] = kTo + 2, c.r[5] = 6;
+    call(kBuild.natives.clear, c);
+    CHECK(rt::ld16(kTo + 2) == 0 && rt::ld32(kTo + 4) == 0 && rt::ld8(kTo + 1) == 0x10);
+    CHECK(c.r[4] == kTo + 8 && c.r[5] == 0 && c.r[0] == 0);
+    // memclr leaves fr0/fr1 zero only when it would take the store queues' path.
+    c.fr[0] = c.fr[1] = 1.0f;
+    c.r[4] = kTo + 1, c.r[5] = 40;  // 31 to the boundary, then 9: no whole block
+    call(kBuild.natives.memclr, c);
+    CHECK(c.fr[0] == 1.0f && c.r[0] == kTo + 1);
+    c.r[4] = kTo, c.r[5] = 64;
+    call(kBuild.natives.memclr, c);
+    CHECK(c.fr[0] == 0.0f && c.fr[1] == 0.0f);
+    // memset with a non-zero byte keeps fpul as r8 on that path.
+    c.r[4] = kTo, c.r[5] = 0x1AB, c.r[6] = 64, c.r[8] = 0x12345678u, c.fpul = 0;
+    call(kBuild.natives.memset, c);
+    CHECK(rt::ld8(kTo + 63) == 0xAB && c.fpul == 0x12345678u);
+    // The sound mode can't be set without a work area, nor to anything but 0 and 1.
+    rt::st32(kBuild.work_area, 0);
+    c.r[4] = 1;
+    call(kBuild.natives.set_sound_mode, c);
+    CHECK(c.r[0] == 0xFFFFFFFFu);
+    c.r[4] = 0x8C710000u;
+    call(kBuild.natives.set_work_area, c);
+    c.r[4] = 2;
+    call(kBuild.natives.set_sound_mode, c);
+    CHECK(c.r[0] == 0xFFFFFFFFu);
+    c.r[4] = 1;
+    call(kBuild.natives.set_sound_mode, c);
+    CHECK(c.r[0] == 0 && rt::ld8(0x8C00007Eu) == 1);
+    c.r[4] = kTo;
+    call(kBuild.natives.sound_mode, c);
+    CHECK(c.r[0] == 0 && rt::ld32(kTo) == 1);
+    c.r[4] = 0;
+    call(kBuild.natives.language, c);
+    CHECK(c.r[0] == 0xFFFFFFFFu);  // a null r4
+    shinobi::set_console(3, true);
+    c.r[4] = kTo;
+    call(kBuild.natives.language, c);
+    CHECK(rt::ld32(kTo) == 3);
+}
+
+}  // namespace
+
+int main() {
+    rt::GuestMemory memory;
+    if (!memory.reserve() || !memory.commit(0x8C000000u, 16u << 20)) {
+        std::fprintf(stderr, "shinobi_test: cannot map guest RAM\n");
+        return 1;
+    }
+    rt::g_mem = memory.base();
+#ifdef QILIN_CHECKED_MEMORY
+    rt::g_regions[0] = {0x8C000000u, 0x8D000000u};
+    rt::g_region_count = 1;
+#endif
+    shinobi::provide_library();
+    shinobi::provide_chain();
+    shinobi::provide_rtc();
+    shinobi::provide_threads();
+    shinobi::provide_gdrom_bios();
+    test_heap();
+    test_heap_init_native();
+    test_chain();
+    test_clock();
+    test_scheduler();
+    test_gdrom();
+    test_library();
+    if (g_failures) {
+        std::fprintf(stderr, "shinobi_test: %d failed\n", g_failures);
+        return 1;
+    }
+    std::printf("shinobi_test: all passed\n");
+    return 0;
+}

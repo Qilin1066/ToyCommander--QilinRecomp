@@ -52,7 +52,10 @@ bool menu_scene() {
 hud::Viewports hud_viewports(const ta::Scene& scene) {
     using namespace qilin::rt;
     hud::Viewports out;
-    static const bool trace = std::getenv("QILIN_TRACE_HUD") != nullptr;
+    static const bool trace = [] {  // set and not 0 (QILIN_TRACE_HUD=0 turned it on)
+        const char* t = std::getenv("QILIN_TRACE_HUD");
+        return t && *t && *t != '0';
+    }();
 
     const uint32_t menu = ld32(0x8C0A5A6Cu);
     if (movie_playing()) return out;

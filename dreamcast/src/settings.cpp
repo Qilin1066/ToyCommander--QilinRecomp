@@ -48,6 +48,38 @@ std::string lower(std::string s) {
     for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return s;
 }
+// The first `c` outside double quotes (in a value, "" is a quote inside one).
+size_t find_unquoted(const std::string& s, char c, size_t from = 0) {
+    bool quoted = false;
+    for (size_t i = from; i < s.size(); ++i) {
+        if (s[i] == '"') quoted = !quoted;
+        else if (s[i] == c && !quoted) return i;
+    }
+    return std::string::npos;
+}
+// A key's name as written: SDL's names include ",", "#", "Keypad ," and
+// "Keypad #", which the file's comments and lists would cut, so such a name
+// goes in double quotes (a quote inside doubled).
+std::string quoted_if_needed(const std::string& name) {
+    if (name.find_first_of(",#\"") == std::string::npos && name == trim(name)) return name;
+    std::string q = "\"";
+    for (char ch : name) q += ch == '"' ? std::string("\"\"") : std::string(1, ch);
+    return q + '"';
+}
+// The reverse: a name in double quotes loses them; false for an unclosed one.
+bool unquote(std::string& name) {
+    if (name.empty() || name.front() != '"') return true;
+    std::string out;
+    for (size_t at = 1; at < name.size(); ++at) {
+        if (name[at] != '"') out += name[at];
+        else if (at + 1 < name.size() && name[at + 1] == '"') out += '"', ++at;
+        else if (at + 1 == name.size()) {
+            name = out;
+            return true;
+        } else return false;
+    }
+    return false;
+}
 
 bool parse_binding(const std::string& text, Binding& b, std::string& why) {
     const std::string t = trim(text);
@@ -61,7 +93,12 @@ bool parse_binding(const std::string& text, Binding& b, std::string& why) {
         why = "'" + t + "' isn't an input: write pad:<button>, key:<key> or mouse";
         return false;
     }
-    const std::string kind = lower(trim(t.substr(0, colon))), name = trim(t.substr(colon + 1));
+    const std::string kind = lower(trim(t.substr(0, colon)));
+    std::string name = trim(t.substr(colon + 1));
+    if (!unquote(name)) {
+        why = "'" + t + "': a name that opens with a quote needs its closing quote";
+        return false;
+    }
     if (kind == "pad") {
         for (const PadName& p : kPadNames)
             if (lower(name) == lower(p.name)) {
@@ -118,7 +155,7 @@ bool key_reserved(const std::string& name) {
 std::string binding_text(const Binding& b) {
     switch (b.kind) {
         case Binding::kMouse: return "mouse";
-        case Binding::kKey: return "key:" + b.key;
+        case Binding::kKey: return "key:" + quoted_if_needed(b.key);
         case Binding::kPad:
             if (const char* n = pad_button_name(b.pad)) return std::string("pad:") + n;
     }
@@ -233,7 +270,7 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
                 const std::string after = trim(rest.substr(at + 1));
                 if (!after.empty() && after.front() != '#') return fail("unexpected text after the closing quote");
             } else {
-                value = trim(rest.substr(0, rest.find('#')));
+                value = trim(rest.substr(0, find_unquoted(rest, '#')));  // (a list item may be quoted: key:"#")
             }
             line.erase(eq + 1);
         } else if (hash != std::string::npos) {
@@ -314,12 +351,11 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
             } else if (name == "mask") {
                 if (!number(s.mask, 0, 100)) return false;
             } else if (name == "internal_scale") {
-                if (value == "auto" || value == "0") s.scale = 0;  // auto
+                if (v == "auto" || v == "0") s.scale = 0;  // auto
                 else if (!number(s.scale, 1, 8)) return false;
             } else if (name == "anisotropy") {
-                unsigned x = 0;
-                if (!number(x, 1, 16)) return false;
-                if (x & (x - 1)) return fail("anisotropy is 1, 2, 4, 8 or 16");
+                unsigned x = 0;  // (one message for every wrong value, as msaa's)
+                if (!quiet_number(x, 1, 16) || (x & (x - 1))) return fail("anisotropy is 1, 2, 4, 8 or 16");
                 s.anisotropy = x;
             } else if (name == "msaa") {
                 unsigned x = 0;
@@ -402,17 +438,19 @@ bool parse_lines(const std::string& text, Settings& out, std::vector<std::string
         if (c == kControlCount)
             return fail("'" + name + "' isn't a control (a b x y start up down left right stick_up stick_down stick_left stick_right l r), rumble, rumble_strength, stick_deadzone, volume, mute_unfocused or sound_device");
         if (seen[c]) return fail("'" + name + "' is set twice");
-        seen[c] = true;
-        std::vector<Binding> bindings;
-        std::istringstream items(value);
-        for (std::string item; std::getline(items, item, ',');) {
+        std::vector<Binding> list;  // (built aside and moved in whole: a bad item leaves the control as it was)
+        for (size_t from = 0; from <= value.size();) {
+            const size_t comma = find_unquoted(value, ',', from);
+            const std::string item = value.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+            from = comma == std::string::npos ? value.size() + 1 : comma + 1;
             if (trim(item).empty()) continue;
             Binding b;
             std::string why;
             if (!parse_binding(item, b, why)) return fail(why);
-            bindings.push_back(b);
+            list.push_back(b);
         }
-        s.controls[c] = std::move(bindings);
+        s.controls[c] = std::move(list);
+        seen[c] = true;
         return true;
       };
         if (!one()) {
@@ -536,8 +574,8 @@ std::string settings_text(const Settings& s) {
         "mute_unfocused = " + b(s.mute_unfocused) + "\n"
         "# The playback device, by name (empty: the system's default, followed when it changes), from the next start.\n"
         "sound_device = " + q(s.sound_device) + "\n"
-        "# The Dreamcast controller on port A. A gamepad's left stick and triggers work its stick and triggers\n"
-        "# in full; the inputs below press its buttons, its stick all the way or its triggers all the way in.\n"
+        "# The Dreamcast controller on port A. A gamepad's left stick and triggers are analogue.\n"
+        "# Binding Pad LT or Pad RT to a Dreamcast trigger routes its full range there. Digital bindings press all the way.\n"
         "# Each control takes a list of inputs, separated by commas; an empty list leaves it unused. The\n"
         "# settings menu's Controls page sets them by pressing them.\n"
         "#   pad:<button>  a gamepad's button by an Xbox pad's names: Up Down Left Right A B X Y Start Back Guide\n"
@@ -587,6 +625,8 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         bad += ".bad";
         std::error_code ec;
         std::filesystem::copy_file(file, bad, std::filesystem::copy_options::overwrite_existing, ec);
+        // (Then the file is left as it is, its mistakes and all: said why.)
+        if (ec) qilin::rt::log("settings: cannot keep %s as it was (%s): it is left unchanged", qilin::utf8_path(bad).c_str(), ec.message().c_str());
         for (const std::string& e : errors) qilin::rt::log("settings: %s, %s: left at its default", qilin::utf8_path(file).c_str(), e.c_str());
         const bool kept = !ec && save_settings(folder, s);
         qilin::rt::log("settings: %zu line%s of %s didn't read%s", errors.size(), errors.size() == 1 ? "" : "s", qilin::utf8_path(file).c_str(),
@@ -599,7 +639,7 @@ Settings load_settings(const std::filesystem::path& folder, std::vector<std::str
         }
         return s;
     }
-    if (!missing) qilin::rt::fatal("cannot read existing settings; the file has been left unchanged");
+    if (!missing) qilin::rt::fatal("cannot read the existing settings %s; the file has been left unchanged", qilin::utf8_path(file).c_str());
     const Settings s = default_settings();
     // A folder that can't be written (read-only, full) needn't stop the game: the defaults, said so.
     if (!save_settings(folder, s))

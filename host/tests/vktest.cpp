@@ -3,6 +3,7 @@
 // Exit 77 (skipped) where there's no Vulkan 1.3 device.
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "qilin/host/display.hpp"
@@ -31,9 +32,31 @@ bool vulkan_13_device() {
     vkDestroyInstance(inst, nullptr);
     return ok;
 }
+// A failed call's message reaches the program's handler, names the result and
+// says what to do about a lost device (no device needed for this).
+bool fatal_message_names_the_result() {
+    struct Told {
+        std::string text;
+    };
+    qilin::host::set_fatal_handler([](const char* message) { throw Told{message}; });
+    bool ok = false;
+    try {
+        qilin::host::check(VK_ERROR_DEVICE_LOST, "vkQueueSubmit");
+    } catch (const Told& told) {
+        ok = told.text.find("vkQueueSubmit failed with VK_ERROR_DEVICE_LOST (-4)") != std::string::npos &&
+             told.text.find("update the graphics driver") != std::string::npos;
+        if (!ok) std::printf("vktest: a lost device's message was: %s%c", told.text.c_str(), 10);
+    }
+    qilin::host::set_fatal_handler(nullptr);
+    return ok;
+}
 }  // namespace
 
 int main() {
+    if (!fatal_message_names_the_result()) {
+        std::puts("vktest: FAILED: a failed Vulkan call's message");
+        return 1;
+    }
     if (!vulkan_13_device()) {
         std::puts("vktest: no Vulkan 1.3 device here: skipped");
         return std::getenv("QILIN_REQUIRE_GRAPHICS") ? 1 : 77;  // CI under Xvfb and Mesa: a skip is a failure
@@ -102,6 +125,92 @@ int main() {
         // crt.frag's beams worked out by hand for grey 128: 148 at a centre, 103 in the gap.
         if (std::abs(g(4) - 148) > 3 || std::abs(g(13) - 148) > 3 || std::abs(g(9) - 103) > 3) {
             std::printf("vktest: CRT: line centre %d, gap %d, next centre %d\n", g(4), g(9), g(13));
+            ++failures;
+        }
+    }
+    // SMAA: a hard diagonal edge (white below it, black above), shown with nearest sampling, is
+    // only black and white without it; with it, the edge's pixels are blended.
+    {
+        constexpr int kSide = 32;
+        std::vector<uint8_t> edge(kSide * kSide * 4);
+        for (int y = 0; y < kSide; ++y)
+            for (int x = 0; x < kSide; ++x) {
+                const uint8_t v = 2 * x < y ? 255 : 0;  // a shallow slope: long steps, SMAA's case
+                uint8_t* p = &edge[size_t(y * kSide + x) * 4];
+                p[0] = p[1] = p[2] = v, p[3] = 255;
+            }
+        qilin::host::Picture plain;
+        plain.scaling = qilin::host::Scaling::stretch;
+        plain.smooth = false;
+        const auto blended = [&](const qilin::host::Picture& p) {
+            d.set_picture(p);
+            d.present(kSide, kSide, edge.data(), 64.0f / 36.0f, kSide);
+            const std::vector<uint8_t> s = d.read_back();
+            int n = 0;
+            for (size_t i = 0; i < s.size(); i += 4) n += s[i] > 24 && s[i] < 231;
+            return n;
+        };
+        const int without = blended(plain);
+        qilin::host::Picture smaa = plain;
+        smaa.smaa = true;
+        const int with = blended(smaa);
+        if (without != 0 || with == 0) {
+            std::printf("vktest: SMAA: %d blended pixels without it, %d with\n", without, with);
+            ++failures;
+        }
+    }
+    // FSR 1: a flat red picture scaled up (fit, not whole multiples) stays flat red inside the
+    // same bars: EASU and RCAS ran, at the shown size, and wrote every pixel of it.
+    {
+        qilin::host::Picture fsr;
+        fsr.fsr = true;
+        fsr.sharpness = 1.0f;
+        d.set_picture(fsr);
+        d.present(8, 4, frame.data(), 2.0f, 4);
+        const std::vector<uint8_t> s = d.read_back();
+        auto px2 = [&](int x, int y) { return &s[static_cast<size_t>(y * 64 + x) * 4]; };
+        bool flat = true;
+        for (int y = 2; y < 34; ++y)
+            for (int x = 0; x < 64; ++x) flat = flat && px2(x, y)[0] >= 250 && px2(x, y)[1] <= 5 && px2(x, y)[2] <= 5;
+        if (!flat || px2(32, 0)[0] != 0 || px2(32, 35)[0] != 0) {
+            std::printf("vktest: FSR: the picture isn't flat red inside its bars (centre %u,%u,%u; top bar %u)\n", px2(32, 18)[0],
+                        px2(32, 18)[1], px2(32, 18)[2], px2(32, 0)[0]);
+            ++failures;
+        }
+    }
+    // A paused picture keeps its upload and effect results. Sharpening
+    // changes only RCAS, and a new upload invalidates the whole chain.
+    {
+        qilin::host::Picture effects;
+        effects.smaa = effects.fsr = true;
+        d.set_picture(effects);
+        d.take_present_stats();
+        d.present(8, 4, frame.data(), 2.0f, 4);
+        const auto first = d.read_back();
+        const auto initial = d.take_present_stats();
+        d.present_again();
+        const auto repeated = d.take_present_stats();
+        if (initial.uploads != 1 || initial.smaa_passes != 3 || initial.fsr_passes != 2 ||
+            repeated.uploads || repeated.smaa_passes || repeated.fsr_passes || d.read_back() != first) {
+            std::puts("vktest: paused composition did not reuse its frame and five effect passes");
+            ++failures;
+        }
+        effects.sharpness = 0.25f;
+        d.set_picture(effects);
+        d.present_again();
+        const auto sharpened = d.take_present_stats();
+        if (sharpened.uploads || sharpened.smaa_passes || sharpened.fsr_passes != 1) {
+            std::puts("vktest: a sharpening change should record only RCAS");
+            ++failures;
+        }
+        for (size_t i = 0; i < frame.size(); i += 4) frame[i] = 0, frame[i + 1] = 255;
+        d.present(8, 4, frame.data(), 2.0f, 4);
+        const auto refreshed = d.take_present_stats();
+        const auto green = d.read_back();
+        const size_t centre = (18 * 64 + 32) * 4;
+        if (refreshed.uploads != 1 || refreshed.smaa_passes != 3 || refreshed.fsr_passes != 2 ||
+            green[centre] > 5 || green[centre + 1] < 250) {
+            std::puts("vktest: new pixels at the same size should refresh both effects");
             ++failures;
         }
     }

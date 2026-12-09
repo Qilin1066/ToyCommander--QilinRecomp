@@ -44,6 +44,10 @@ void init_sections() {
 }  // namespace
 
 void boot(rt::Context& c, std::span<const uint8_t> boot_file) {
+    // (rt::check is a no-op outside checked builds: the copy writes host memory directly, so the
+    // file must fit in RAM's view whatever the build.)
+    if (boot_file.size() > rt::kRamBytes || !rt::in_ram(qilin::kBootFileBase, static_cast<uint32_t>(boot_file.size())))
+        rt::fatal("the boot file (%zu bytes) doesn't fit in RAM from %08X", boot_file.size(), qilin::kBootFileBase);
     rt::check(qilin::kBootFileBase, static_cast<uint32_t>(boot_file.size()));
     std::memcpy(rt::g_mem + qilin::kBootFileBase, boot_file.data(), boot_file.size());
     c = rt::Context{};

@@ -71,6 +71,15 @@ std::string error_of(const std::string& text) {
 
 int main() {
     using namespace dreamcast::video;
+    const auto repeat = press_timing("0-18446744073709551615/20");
+    check(repeat && repeat->active(8) && !repeat->active(19) && repeat->active(UINT64_MAX - 15), "a full-width repeat stays bounded");
+    const auto held = press_timing("18446744073709551614+4");
+    check(held && held->active(UINT64_MAX) && !held->active(0), "a hold cannot wrap to frame zero");
+    check(!press_timing("10-1/20") && !press_timing("18446744073709551616") && !press_timing("1+0"), "invalid scripted input is rejected");
+    const auto long_repeat = press_timing("100-200/40+5");
+    check(long_repeat && long_repeat->active(104) && !long_repeat->active(105) && long_repeat->active(180) && !long_repeat->active(220),
+          "a repeat can say how long each press is held");
+    check(!press_timing("100-200/40+0") && !press_timing("100-200/40+") && !press_timing("100-200/19+5"), "and a bad hold is rejected");
     const auto screen = screen_size("1280x960");
     check(screen && screen->width == 1280 && screen->height == 960, "read the complete headless screen size");
     check(!screen_size("1280x960extra") && !screen_size("4294967424x960") && !screen_size("1280x+960"),
@@ -121,6 +130,21 @@ int main() {
     check(error_of("[controls]\njump = pad:A\n").rfind("line 2: 'jump' isn't a control", 0) == 0, "an unknown control is reported with its line");
     check(error_of("[controls]\na = pad:Z\n").rfind("line 2: 'Z' isn't a pad button", 0) == 0, "an unknown pad button");
     check(error_of("[controls]\na = Z\n").rfind("line 2: 'Z' isn't an input", 0) == 0, "an input without its kind");
+    {
+        // SDL's key names include "#" (UK keyboards), "," and "Keypad #": quoted in the file, read back whole.
+        tc::Settings s = tc::default_settings(), back;
+        std::string e;
+        s.controls[0] = {{tc::Binding::kKey, 0, "#"}, {tc::Binding::kKey, 0, ","}, {tc::Binding::kKey, 0, "Keypad #"},
+                         {tc::Binding::kKey, 0, "Z"}};
+        const std::string text = tc::settings_text(s);
+        check(tc::parse_settings(text, back, e) && same(back, s), "keys named #, , and Keypad # read back as written");
+        check(text.find("a = key:\"#\", key:\",\", key:\"Keypad #\", key:Z") != std::string::npos, "and are written in quotes");
+        check(tc::parse_settings("[controls]\na = key:\"#\" # a comment\n", back, e) && back.controls[0].size() == 1 &&
+                  back.controls[0][0].key == "#",
+              "a comment after a quoted key is still a comment");
+        check(error_of("[controls]\na = key:\"#\n").find("closing quote") != std::string::npos, "an unclosed quote is reported");
+        check(tc::parse_settings("[display]\ninternal_scale = Auto\n", back, e) && back.scale == 0, "internal_scale's auto in any case");
+    }
     {
         tc::Settings s;
         std::string e;
@@ -201,6 +225,9 @@ int main() {
     check(error_of("[console]\nsound = surround\n").find("sound is mono or stereo") != std::string::npos, "a sound mode that isn't");
     check(error_of("[controls]\nrumble = maybe\n").find("rumble is true or false") != std::string::npos, "a boolean that isn't");
     check(error_of("[display]\nanisotropy = 3\n").find("anisotropy is 1, 2, 4, 8 or 16") != std::string::npos, "anisotropy that isn't a power of 2");
+    check(error_of("[display]\nanisotropy = 32\n").find("anisotropy is 1, 2, 4, 8 or 16") != std::string::npos &&
+              error_of("[display]\nanisotropy = high\n").find("anisotropy is 1, 2, 4, 8 or 16") != std::string::npos,
+          "anisotropy out of range or not a number: the same sentence");
     check(error_of("[display]\nmsaa = 3\n").find("msaa is 1, 2, 4 or 8") != std::string::npos, "msaa that isn't a power of 2");
     check(error_of("[display]\nmsaa = 16\n").find("msaa is 1, 2, 4 or 8") != std::string::npos, "msaa beyond 8");
     check(error_of("[display]\nmsaa = 0\n").find("msaa is 1, 2, 4 or 8") != std::string::npos, "msaa of 0");
@@ -250,6 +277,12 @@ int main() {
         const tc::Settings unwritable = tc::load_settings(dir / "not-a-folder");
         check(same(unwritable, d), "a folder that can't be written: the defaults, without stopping");
         check(!tc::save_settings(dir / "not-a-folder", changed), "and saving there says it failed");
+        {
+            std::vector<std::string> errors;
+            const tc::Settings corrected = tc::parse_settings_keeping_going("[controls]\na = bad\na = key:W\n", errors);
+            check(errors.size() == 1 && corrected.controls[tc::kCtlA].size() == 1 && corrected.controls[tc::kCtlA][0].key == "W",
+                  "an invalid binding does not hide a later valid one");
+        }
         // A file with mistakes: the game starts, the good lines kept, the bad ones at their defaults.
         const std::string broken = "[display]\nlook = crt\nvsync = maybe\nanisotropy = 3\nmsaa = 3\n[nonsense]\nvolume = 3\n[controls]\nvolume = 40\n"
                                    "a = key:Q, pad:Nope\nb = key:W\n[console]\nlanguage = 9\n";
@@ -277,8 +310,10 @@ int main() {
         std::filesystem::remove(file);
         std::filesystem::create_directory(file);
         bool refused = false;
-        try { (void)tc::load_settings(dir); } catch (const std::runtime_error&) { refused = true; }
+        std::string why;
+        try { (void)tc::load_settings(dir); } catch (const std::runtime_error& error) { refused = true, why = error.what(); }
         check(refused && std::filesystem::is_directory(file), "unreadable existing settings are not replaced with defaults");
+        check(why.find(QILIN_APP ".ini") != std::string::npos, "and the error names the file");
         std::filesystem::remove_all(dir);
     }
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

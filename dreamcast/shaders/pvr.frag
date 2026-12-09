@@ -108,10 +108,13 @@ float table_fog(float z) {
 layout(early_fragment_tests) in;
 layout(std430, set = 1, binding = 1) coherent buffer Heads { uint head[]; } heads;
 layout(std430, set = 1, binding = 2) coherent buffer Nodes {
-    uint count;
+    uint spill_count;
     uint capacity;
     uint width;
     uint samples;
+    uvec2 origin;
+    uint first_slots;
+    uint padding;
     uvec4 node[];
 } nodes;
 #endif
@@ -176,13 +179,20 @@ void main() {
     // Shared triangle edges cover disjoint MSAA samples, not two complete
     // pixels. Preserve that mask for the per-sample blend in sort.comp.
     const uint coverage = uint(gl_SampleMaskIn[0]) & 255u;
-    if (coverage == 0u) discard;
-    const uint n = atomicAdd(nodes.count, 1u);
-    if (n < nodes.capacity) {  // over: dropped, and the renderer makes the list longer for the next frame
-        const uint pixel = uint(gl_FragCoord.y) * nodes.width + uint(gl_FragCoord.x);
-        const uint next = atomicExchange(heads.head[pixel], n);
-        nodes.node[n] = uvec4(packUnorm4x8(c), floatBitsToUint(gl_FragCoord.z), push.sort_word | (coverage << 18), next);
+    const uint none = 0xFFFFFFFFu;
+    if (coverage == 0u || gl_HelperInvocation) return;
+    const uvec2 pixel_in_clip = uvec2(gl_FragCoord.xy) - nodes.origin;
+    const uint pixel = pixel_in_clip.y * nodes.width + pixel_in_clip.x;
+    uint n = pixel;
+    uint next = atomicCompSwap(heads.head[pixel], none, n);
+    if (next != none) {
+        n = nodes.first_slots + atomicAdd(nodes.spill_count, 1u);
+        if (n >= nodes.capacity) return;  // grow the spill pool for the next frame
+        next = atomicExchange(heads.head[pixel], n);
     }
+    // No fragment reads another fragment's node. The render-to-compute
+    // barrier publishes the node contents before sort.comp follows the links.
+    nodes.node[n] = uvec4(packUnorm4x8(c), floatBitsToUint(gl_FragCoord.z), push.sort_word | (coverage << 18), next);
     colour = vec4(0.0);  // not written (the pipeline's mask)
 #else
     colour = c;

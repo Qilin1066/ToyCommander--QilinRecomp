@@ -169,8 +169,13 @@ void struct_copy_odd(rt::Context& c) { struct_copy(c, 0x8C04DE48u, 1); }
 // calls every entry that is neither 0 nor -1. main calls the first itself.
 // In this build the first has 9 entries in one table (0x8C0C5400) and the
 // second 4 (0x8C0C5424).
+// A table's bounds that aren't a short run of aligned words (the image's are 9 and 4 entries; a
+// damaged or misread word made it call through whatever memory followed) stop, naming the word
+// that holds the start.
 void call_table(rt::Context& c, uint32_t first_word, uint32_t end_word) {
-    for (uint32_t at = rt::ld32(first_word); at < rt::ld32(end_word); at += 4) {
+    const uint32_t first = rt::ld32(first_word), end = rt::ld32(end_word);
+    if ((first & 3u) || (end & 3u) || end < first || end - first > 64 * 4) throw rt::Stop{rt::Stop::Unsupported, first_word, first};
+    for (uint32_t at = first; at < end; at += 4) {
         const uint32_t fn = rt::ld32(at);
         if (fn != 0 && fn != 0xFFFFFFFFu) rt::call_guest(c, fn);
     }

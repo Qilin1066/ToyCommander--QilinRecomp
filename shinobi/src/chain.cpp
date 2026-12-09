@@ -19,6 +19,15 @@ bool g_bus_dispatcher_installed = false;
 
 uint32_t head_of(uint32_t event) { return kHeads + (event >> 4) * 4; }
 
+// A list's next record, checked: lists link records of the table only, and no list is longer
+// than the table. A damaged link would otherwise send the walk through any memory, or round
+// for ever: stop, naming the link and the native walking it.
+uint32_t next_record(uint32_t link, uint32_t& steps, uint32_t entry) {
+    if (link != 0 && (link < kRecords + 16 || link >= kRecords + kRecordCount * 16 || (link - kRecords) % 16 || steps++ >= kRecordCount))
+        throw rt::Stop{rt::Stop::Unsupported, entry, link};
+    return link;
+}
+
 // Kamui 2's callback registration (lifted): r4 = the dispatcher, r5 = 0.
 // 0x8C087E34 sets the callback the guest code uses for event 0x900,
 // 0x8C087E1C the one for 0x920.
@@ -39,8 +48,9 @@ void shinobi_chain_add(rt::Context& c) {
     const bool bus = (event >> 8) == 0xAu || (event >> 8) == 0xBu;
     if (!kamui && !bus) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.chain_add, event};
     const uint32_t head = head_of(event);
-    uint32_t next = rt::ld32(head), prev = next;
-    while (next != 0 && rt::ld32(next + 12) < priority) prev = next, next = rt::ld32(next + 4);
+    uint32_t steps = 0;
+    uint32_t next = next_record(rt::ld32(head), steps, kBuild.natives.chain_add), prev = next;
+    while (next != 0 && rt::ld32(next + 12) < priority) prev = next, next = next_record(rt::ld32(next + 4), steps, kBuild.natives.chain_add);
     uint32_t index = 1;
     while (index < kRecordCount && (rt::ld32(kRecords + index * 16 + 12) & kInUse)) ++index;
     if (index == kRecordCount) {
@@ -81,6 +91,9 @@ void shinobi_chain_add(rt::Context& c) {
 // puts the default handler back in its slot of the vector table, which the
 // port doesn't keep).
 void shinobi_chain_remove(rt::Context& c) {
+    // An index chain_add never returns (0 is its "none free"; the table has 255 more) names no
+    // record: the guest code would clear a word of whatever is at its address.
+    if (c.r[4] == 0 || c.r[4] >= kRecordCount) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.chain_remove, c.r[4]};
     const uint32_t record = kRecords + (c.r[4] << 4);
     for (uint32_t index = 1; index < kRecordCount; ++index) {
         const uint32_t r = kRecords + index * 16;
@@ -110,7 +123,10 @@ void shinobi_chain_remove(rt::Context& c) {
 // list in turn, with its argument in r4.
 void dispatch(rt::Context& c, uint32_t event) {
     c.sr = (c.sr & ~0xF0u) | 0x60u;
-    for (uint32_t r = rt::ld32(head_of(event)); r != 0; r = rt::ld32(r + 4)) {
+    // (A system bus event's dispatcher is the port's raise_bus_event, at no guest address: 0.)
+    const uint32_t entry = event == 0x900u ? kBuild.natives.chain_dispatch_900 : event == 0x920u ? kBuild.natives.chain_dispatch_920 : 0u;
+    uint32_t steps = 0;
+    for (uint32_t r = next_record(rt::ld32(head_of(event)), steps, entry); r != 0; r = next_record(rt::ld32(r + 4), steps, entry)) {
         c.r[4] = rt::ld32(r + 8);
         rt::call_guest(c, rt::ld32(r));
     }

@@ -37,6 +37,7 @@ namespace {
 //     mach, +72 macl, +76 gbr, +80 fr0-fr15, +144 fpul, +148 fpscr)
 constexpr uint32_t kCurrent = kBuild.thread_current, kPrevious = kBuild.thread_current + 4u;
 constexpr uint32_t kTicks = 0x204u, kSlots = 0x208u, kThreads = 0x210u, kRunning = 0xD78u, kThreadBytes = 0x124u;
+constexpr uint32_t kMostThreads = (kRunning - kThreads) / kThreadBytes;  // 10: the records' room
 constexpr uint32_t kExit = kBuild.thread_exit;   // where a killed thread's saved PR is pointed
 constexpr uint32_t kCleanup = kBuild.thread_cleanup;  // a dead thread's slot freed (lifted)
 
@@ -83,8 +84,8 @@ std::thread big_stack_thread(F f) {
     // 16 MB, and let the std::thread wait for it.
     return std::thread([f = std::move(f)]() mutable {
         pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 16u << 20);
+        if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, 16u << 20) != 0)
+            rt::fatal("cannot give a guest thread's host thread a 16 MB stack");
         pthread_t t;
         auto* body = new F(std::move(f));
         if (pthread_create(&t, &attr, [](void* p) -> void* {
@@ -94,7 +95,7 @@ std::thread big_stack_thread(F f) {
             }, body) != 0)
             rt::fatal("cannot start a host thread for a guest thread");
         pthread_attr_destroy(&attr);
-        pthread_join(t, nullptr);
+        if (pthread_join(t, nullptr) != 0) rt::fatal("cannot wait for a guest thread's host thread");
     });
 #endif
 }
@@ -190,9 +191,17 @@ void bury(uint32_t record) {
 // count goes up and the previous scheduler is current again.
 void scheduler_pass(rt::Context& c) {
     const uint32_t sched = c.r[4];
+    // The scheduler holds at most kMostThreads records: a larger count would run "threads" from
+    // the words after them (its running-thread word among them). Read again as the pass goes
+    // (a thread may start another); stop, naming the count.
+    const auto slots = [sched] {
+        const uint32_t n = rt::ld32(sched + kSlots);
+        if (n > kMostThreads) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.thread_scheduler_pass, n};
+        return n;
+    };
     rt::st32(kPrevious, rt::ld32(kCurrent));
     rt::st32(kCurrent, sched);
-    for (uint32_t i = 0; i < rt::ld32(sched + kSlots);) {
+    for (uint32_t i = 0; i < slots();) {
         const uint32_t rec = sched + kThreads + i * kThreadBytes;
         rt::st32(sched + kRunning, rec);
         switch (rt::ld32(rec + 12)) {

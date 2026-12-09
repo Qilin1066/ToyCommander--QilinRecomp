@@ -37,6 +37,45 @@ inline std::optional<ScreenSize> screen_size(std::string_view text) {
     return size;
 }
 
+struct PressTiming {
+    uint64_t first = 0;
+    uint64_t last = 0;
+    uint64_t every = 1;
+    uint64_t length = 10;
+
+    bool active(uint64_t picture) const {
+        if (picture < first) return false;
+        const uint64_t since_first = picture - first;
+        const uint64_t phase = since_first % every;
+        return since_first - phase <= last - first && phase < length;
+    }
+};
+
+inline std::optional<PressTiming> press_timing(std::string_view text) {
+    PressTiming timing;
+    const auto split = text.find_first_of("+-");
+    if (!read_decimal(text.substr(0, split), timing.first)) return std::nullopt;
+    timing.last = timing.first;
+    if (split == std::string_view::npos) {
+        timing.every = timing.length;
+    } else if (text[split] == '+') {
+        if (!read_decimal(text.substr(split + 1), timing.length) || timing.length == 0) return std::nullopt;
+        timing.every = timing.length;
+    } else {
+        // <first>-<last>/<every>[+<length>]: a press every so many pictures,
+        // each held for <length> (10 if not given).
+        text.remove_prefix(split + 1);
+        const auto slash = text.find('/');
+        if (slash == std::string_view::npos || !read_decimal(text.substr(0, slash), timing.last)) return std::nullopt;
+        text.remove_prefix(slash + 1);
+        const auto plus = text.find('+');
+        if (!read_decimal(text.substr(0, plus), timing.every) || timing.every < 20 || timing.last < timing.first ||
+            (plus != std::string_view::npos && (!read_decimal(text.substr(plus + 1), timing.length) || timing.length == 0)))
+            return std::nullopt;
+    }
+    return timing;
+}
+
 struct CaptureOptions {
     std::string_view folder;
     uint64_t every = 60;

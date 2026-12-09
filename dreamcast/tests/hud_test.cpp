@@ -25,7 +25,7 @@ void quad(ta::Scene& scene, float x, float y, float w, float h, float z = 0.9f, 
         v.x = x + (k & 1u ? w : 0), v.y = y + (k & 2u ? h : 0), v.z = z;
         scene.vertices.push_back(v);
     }
-    scene.strips.push_back(s);
+    scene.strips(ta::kTranslucent).push_back(s);
 }
 }
 
@@ -69,7 +69,7 @@ int main() {
                 for (unsigned p = 0; p < views.count; ++p) {
                     const auto& safe = views.safe[p];
                     for (unsigned k = 0; k < 4; ++k) {
-                        const auto& strip = scene.strips[p * 4 + k];
+                        const auto& strip = scene.strips(ta::kTranslucent)[p * 4 + k];
                         const auto& a = placement[p * 4 + k];
                         const auto& v = scene.vertices[strip.first + (k & 1 ? 1 : 0) + (k & 2 ? 2 : 0)];
                         const float x = v.x * ui + cx + a.x, y = v.y * ui + cy + a.y;
@@ -119,7 +119,7 @@ int main() {
     const auto split_p = hud::place(split_scene, split, 640, 480, 2);
     for (unsigned k = 0; k < 2; ++k) {
         const float x = float(k) * 320;
-        check(split_p[k * 3].player == -1 && hud::player_fill(split, split_scene.strips[k * 3], split_scene.vertices.data() + k * 12),
+        check(split_p[k * 3].player == -1 && hud::player_fill(split, split_scene.strips(ta::kTranslucent)[k * 3], split_scene.vertices.data() + k * 12),
               "player tint/fade fills remain world-sized and cannot join HUD corners");
         check(near(x + 4 + 320 + split_p[k * 3 + 1].x, (x + 4) * 2), "split fill cannot prevent corner anchoring");
         check(near(x + 160 + 320 + split_p[k * 3 + 2].x, (x + 160) * 2), "split crosshair stays at its own player's centre");
@@ -188,7 +188,7 @@ int main() {
         check(near(hud::frame_coordinate(36, 4, 635, 32, wide, ui) - 4 * wide, 32 * ui), "rounded corners keep their proportions");
         check(near(hud::frame_coordinate(475, 4, 475, 32, 1, ui), 475), "portrait preview reaches native bottom border");
     }
-    panel.strips.erase(panel.strips.begin());
+    panel.strips(ta::kTranslucent).erase(panel.strips(ta::kTranslucent).begin());
     check(!hud::adjustment_frame(panel, racer.safe[0], 32), "incomplete textured panel cannot identify a border preview");
     std::printf("Native HUD/aspect geometry: %d failures\n", failures);
     return failures ? 1 : 0;

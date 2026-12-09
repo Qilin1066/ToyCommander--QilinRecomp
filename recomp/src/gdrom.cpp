@@ -2,12 +2,14 @@
 #include "path.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #include <libchdr/chd.h>
@@ -19,6 +21,22 @@ namespace qilin::gdrom {
 namespace {
 
 std::unexpected<std::string> fail(std::string message) { return std::unexpected(std::move(message)); }
+
+constexpr uint32_t kMaxTracks = 99;                 // a CD's, and so a GD-ROM's, track numbers
+constexpr uintmax_t kMaxTrackSheet = 1024 * 1024;  // a .cue or .gdi: a few hundred bytes
+
+// A track sheet (.cue, .gdi) no larger than any real one, read whole.
+std::expected<std::string, std::string> read_track_sheet(const std::filesystem::path& path) {
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(path, ec);
+    if (ec) return fail("cannot open " + qilin::utf8_path(path));
+    if (size > kMaxTrackSheet) return fail(qilin::utf8_path(path.filename()) + ": too large for a track sheet");
+    std::ifstream f(path, std::ios::binary);
+    std::string text(static_cast<size_t>(size), '\0');
+    if (!f || !f.read(text.data(), static_cast<std::streamsize>(text.size()))) return fail("cannot read " + qilin::utf8_path(path));
+    if (text.find('\0') != std::string::npos) return fail(qilin::utf8_path(path.filename()) + ": not a text track sheet (a NUL in it)");
+    return text;
+}
 
 std::string trimmed(std::string_view s) {
     const size_t a = s.find_first_not_of(" \t\r\n");
@@ -48,8 +66,9 @@ constexpr uint8_t kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
 }  // namespace
 
 std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue) {
-    std::ifstream f(cue);
-    if (!f) return fail("cannot open " + qilin::utf8_path(cue));
+    const auto text = read_track_sheet(cue);
+    if (!text) return std::unexpected(text.error());
+    std::istringstream f(*text);
     Disc disc;
     bool high = false;
     std::filesystem::path file;
@@ -80,18 +99,19 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             else if (line != "REM SINGLE-DENSITY AREA") continue;
         } else if (key == "FILE") {
             const size_t a = line.find('"'), b = line.rfind('"');
-            if (a == std::string::npos || b <= a) return fail(where() + "FILE without a quoted name");
+            if (a == std::string::npos || b <= a + 1 || !trimmed(std::string_view(line).substr(4, a - 4)).empty())
+                return fail(where() + "FILE without a quoted name");
             if (trimmed(std::string_view(line).substr(b + 1)) != "BINARY") return fail(where() + "only BINARY files are supported");
             if (!file_used) return fail(where() + "a FILE with no TRACK");
             file = cue.parent_path() / native_path(line.substr(a + 1, b - a - 1));
             file_used = false;
         } else if (key == "TRACK") {
             unsigned number = 0;
-            std::string mode;
-            words >> number >> mode;
+            std::string mode, extra;
+            if (!(words >> number >> mode) || (words >> extra)) return fail(where() + "a malformed TRACK line");
             if (auto r = finish_track(); !r) return std::unexpected(r.error());
             if (file_used) return fail(where() + "more than one TRACK in a FILE is not supported");
-            if (number != disc.tracks_.size() + 1) return fail(where() + "tracks are not numbered in order");
+            if (number != disc.tracks_.size() + 1 || number > kMaxTracks) return fail(where() + "tracks are not numbered in order");
             if (mode != "AUDIO" && mode != "MODE1/2352") return fail(where() + "track mode '" + mode + "' is not supported");
             Track t;
             t.number = number;
@@ -161,14 +181,23 @@ std::FILE* open_for_reading(const std::filesystem::path& p) {
 #endif
 }
 
-// A .chd open for reading, with the hunk last read.
+// A .chd open for reading, with the hunks last read: a few, least recently
+// used out first, within 4 MB (one, if a hunk is larger), so a read that goes
+// back and forth across a hunk's edge doesn't decompress it again.
 struct ChdFile {
     std::FILE* stdio = nullptr;
     chd_file* chd = nullptr;
     uint32_t hunk_bytes = 0, unit_bytes = 0, hunks = 0, frames_per_hunk = 0;
     uint64_t frame_count = 0;  // the frames the image holds (its logical size)
-    std::vector<uint8_t> hunk;
-    uint32_t hunk_no = UINT32_MAX;
+    struct Hunk {
+        std::vector<uint8_t> bytes;
+        uint32_t number = UINT32_MAX;
+        uint64_t last_use = 0;
+    };
+    static constexpr uint32_t kMaxHunks = 4, kCacheBytes = 4u << 20;
+    std::array<Hunk, kMaxHunks> cache;
+    uint32_t cache_slots = 1;
+    uint64_t uses = 0;
 
     ChdFile() = default;
     ChdFile(const ChdFile&) = delete;
@@ -191,7 +220,7 @@ struct ChdFile {
             return fail(name + ": not a CD or GD-ROM image (its units are " + std::to_string(unit_bytes) + " bytes, not 2448)");
         frames_per_hunk = hunk_bytes / unit_bytes;
         frame_count = h->logicalbytes / unit_bytes;
-        hunk.resize(hunk_bytes);
+        cache_slots = std::clamp(kCacheBytes / hunk_bytes, 1u, kMaxHunks);
         return {};
     }
 
@@ -199,13 +228,23 @@ struct ChdFile {
     std::expected<void, std::string> read_frame(uint64_t frame, uint8_t* out, uint32_t bytes) {
         const uint64_t h = frame / frames_per_hunk;
         if (frame >= frame_count || h >= hunks) return fail("frame " + std::to_string(frame) + " lies beyond the CHD's end");
-        if (h != hunk_no) {
-            hunk_no = UINT32_MAX;
-            if (const chd_error e = chd_read(chd, static_cast<uint32_t>(h), hunk.data()); e != CHDERR_NONE)
-                return fail("cannot read hunk " + std::to_string(h) + " of the CHD: " + chd_error_string(e));
-            hunk_no = static_cast<uint32_t>(h);
+        Hunk* entry = &cache[0];
+        for (uint32_t i = 0; i < cache_slots; ++i) {
+            if (cache[i].number == h) {
+                entry = &cache[i];
+                break;
+            }
+            if (cache[i].last_use < entry->last_use) entry = &cache[i];
         }
-        std::memcpy(out, hunk.data() + (frame % frames_per_hunk) * unit_bytes, bytes);
+        if (entry->number != h) {
+            entry->number = UINT32_MAX;
+            entry->bytes.resize(hunk_bytes);
+            if (const chd_error e = chd_read(chd, static_cast<uint32_t>(h), entry->bytes.data()); e != CHDERR_NONE)
+                return fail("cannot read hunk " + std::to_string(h) + " of the CHD: " + chd_error_string(e));
+            entry->number = static_cast<uint32_t>(h);
+        }
+        entry->last_use = ++uses;
+        std::memcpy(out, entry->bytes.data() + (frame % frames_per_hunk) * unit_bytes, bytes);
         return {};
     }
 };
@@ -242,11 +281,15 @@ std::expected<std::vector<std::string>, std::string> gdi_fields(std::string_view
 // disc's start, 150 sectors before sector 0), if it holds a decodable one.
 std::optional<uint32_t> header_address(const uint8_t* raw) {
     if (!std::equal(std::begin(kSync), std::end(kSync), raw) || (raw[15] != 1 && raw[15] != 2)) return std::nullopt;
-    const auto bcd = [](uint8_t b) -> std::optional<uint32_t> {
-        if ((b >> 4) > 9 || (b & 15) > 9) return std::nullopt;
+    const auto bcd = [](uint8_t b, uint32_t tens) -> std::optional<uint32_t> {
+        if (uint32_t{b} >> 4 > tens || (b & 15) > 9) return std::nullopt;
         return (b >> 4) * 10u + (b & 15);
     };
-    const auto m = bcd(raw[12]), s = bcd(raw[13]), f = bcd(raw[14]);
+    // A GD-ROM's high-density area runs to about 122 minutes: past 99 the
+    // minute's tens digit goes on as a hex nibble (0xA0 is 100, 0xC1 is 121),
+    // as a full disc's last sectors show (18 Wheeler's, from sector 445,350).
+    // Seconds and frames are plain BCD.
+    const auto m = bcd(raw[12], 15), s = bcd(raw[13], 9), f = bcd(raw[14], 9);
     if (!m || !s || !f || *s >= 60 || *f >= 75) return std::nullopt;
     const uint32_t msf = (*m * 60 + *s) * 75 + *f;
     if (msf < 150) return std::nullopt;
@@ -270,8 +313,9 @@ std::expected<Disc, std::string> Disc::open(const std::filesystem::path& image) 
 
 std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi) {
     const std::string name = qilin::utf8_path(gdi.filename());
-    std::ifstream f(gdi);
-    if (!f) return fail("cannot open " + qilin::utf8_path(gdi));
+    const auto text = read_track_sheet(gdi);
+    if (!text) return std::unexpected(text.error());
+    std::istringstream f(*text);
     std::string raw;
     unsigned line_no = 0;
     std::optional<uint32_t> count;
@@ -284,7 +328,7 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         const std::string where = name + " line " + std::to_string(line_no) + ": ";
         if (!count) {
             count = whole_number(line);
-            if (!count || *count < 3 || *count > 99) return fail(where + "the first line must be the number of tracks");
+            if (!count || *count < 3 || *count > kMaxTracks) return fail(where + "the first line must be the number of tracks");
             continue;
         }
         const auto fields = gdi_fields(line);
@@ -347,7 +391,8 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
             }
             break;
         }
-        meta[std::min<size_t>(length, sizeof meta - 1)] = 0;
+        if (i >= kMaxTracks || length >= sizeof meta) return fail(name + ": too many tracks, or a track description too long");
+        meta[length] = 0;
         unsigned n = 0, frames = 0, pad = 0, pregap = 0, postgap = 0;
         char type[32] = {}, subtype[32] = {}, pgtype[32] = {}, pgsub[32] = {};
         if (std::sscanf(meta, "TRACK:%u TYPE:%31s SUBTYPE:%31s FRAMES:%u PAD:%u PREGAP:%u PGTYPE:%31s PGSUB:%31s POSTGAP:%u", &n, type, subtype,
@@ -601,12 +646,33 @@ std::expected<Bootstrap, std::string> Disc::bootstrap() const {
     return parse_bootstrap(*ip);
 }
 
+namespace {
+// A name from the disc becomes a host path when the disc is extracted. Besides
+// separators, Windows changes some names on its own: it drops trailing spaces
+// and dots ("A " and "A." are "A"), reads ':' as a stream name, refuses
+// <>"|?* and control characters, and opens a device for CON, PRN, AUX, NUL,
+// COM1-9 and LPT1-9, with or without an extension. Two disc names would then
+// write one host file, or a file would vanish into a device: refuse them.
+bool usable_name(const std::string& name) {
+    if (name.empty() || name == "." || name == "..") return false;
+    if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') return false;
+    for (const char ch : name)
+        if (static_cast<unsigned char>(ch) < 0x20 || std::string_view("/\\:<>\"|?*").find(ch) != std::string_view::npos) return false;
+    std::string base = name.substr(0, name.find('.'));
+    for (char& ch : base) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    while (!base.empty() && base.back() == ' ') base.pop_back();
+    if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL") return false;
+    return !(base.size() == 4 && (base.starts_with("COM") || base.starts_with("LPT")) && base[3] >= '1' && base[3] <= '9');
+}
+}  // namespace
+
 std::expected<std::vector<File>, std::string> Disc::files() const {
     const auto pvd = read_sector(kHighDensityStart + 16);
     if (!pvd) return std::unexpected(pvd.error());
     if ((*pvd)[0] != 1 || std::string_view(reinterpret_cast<const char*>(pvd->data()) + 1, 5) != "CD001")
         return fail("no ISO 9660 volume descriptor at sector " + std::to_string(kHighDensityStart + 16));
     if (read_le16(pvd->data() + 128) != kSectorData) return fail("the file system's block size is not 2048");
+    if ((*pvd)[156 + 1]) return fail("the root directory has an extended attribute record: not supported");
 
     struct Dir {
         std::string path;
@@ -615,13 +681,18 @@ std::expected<std::vector<File>, std::string> Disc::files() const {
     std::vector<Dir> todo{{"", read_le32(pvd->data() + 156 + 2), read_le32(pvd->data() + 156 + 10)}};
     std::vector<File> out;
     size_t visited = 0;
+    std::set<uint32_t> seen;  // directories by sector: one reached twice is a loop
     while (!todo.empty()) {
         const Dir dir = todo.back();
         todo.pop_back();
         if (++visited > 10000 || dir.size > (16u << 20)) return fail("the file system's directories are malformed");
+        if (!seen.insert(dir.sector).second) return fail("directory '" + dir.path + "' is reached twice (a loop)");
         const auto data = read(dir.sector, dir.size);
         if (!data) return fail("directory '" + dir.path + "': " + data.error());
         const std::vector<uint8_t>& d = *data;
+        // Names differing only in case would be one file where they're
+        // extracted to on Windows and macOS: refuse them.
+        std::set<std::string, std::less<>> names;
         for (size_t o = 0; o < d.size();) {
             const size_t len = d[o];
             if (len == 0) {  // records don't cross sectors: the rest of this one is padding
@@ -633,13 +704,21 @@ std::expected<std::vector<File>, std::string> Disc::files() const {
             const uint32_t sector = read_le32(&d[o + 2]), size = read_le32(&d[o + 10]);
             const bool is_dir = d[o + 25] & 2;
             if (d[o + 25] & 0x80) return fail("directory '" + dir.path + "': multi-extent files are not supported");
+            const bool interleaved = d[o + 26] || d[o + 27], extended = d[o + 1] != 0;
             std::string name(reinterpret_cast<const char*>(&d[o + 33]), d[o + 32]);
             o += len;
             if (name == std::string(1, '\0') || name == "\1") continue;  // this directory, its parent
             if (const size_t semi = name.find(';'); semi != std::string::npos) name.resize(semi);
-            if (name.empty() || name.find_first_of("/\\") != std::string::npos || name == "." || name == "..")
-                return fail("directory '" + dir.path + "' has an unusable file name");
+            if (!is_dir && name.ends_with('.')) name.pop_back();  // "README.;1": a file with no extension
+            if (!usable_name(name)) return fail("directory '" + dir.path + "' has an unusable file name");
+            std::string folded = name;
+            for (char& ch : folded) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            if (!names.insert(std::move(folded)).second) return fail("directory '" + dir.path + "' names '" + name + "' twice");
             const std::string path = dir.path.empty() ? name : dir.path + "/" + name;
+            if (interleaved) return fail("'" + path + "' is interleaved: not supported");
+            // An extended attribute record takes the extent's first blocks: the data would start
+            // after them, not at `sector` (no Dreamcast disc has one).
+            if (extended) return fail("'" + path + "' has an extended attribute record: not supported");
             if (is_dir) todo.push_back({path, sector, size});
             else out.push_back({path, sector, size});
         }

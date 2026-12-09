@@ -46,6 +46,19 @@ int main(int argc, char**) {
     check(qilin::host::atomic_write(folder / "toycommander.ini", "msaa = 4\n"), "write a settings file there");
     check(qilin::host::read_file(folder / "toycommander.ini", bytes) && bytes == "msaa = 4\n", "read it back");
 
+    // The development switches that name a file (QILIN_SHOT, QILIN_WAV, QILIN_RAM_DUMP) read the
+    // environment and open their files the same way: every character kept.
+    check(portable || qilin::env_utf8("QILIN_SAVE_DIR") == qilin::utf8_path(dir), "an environment variable's text is read as UTF-8");
+    check(qilin::env_utf8("QILIN_NOT_SET_ANYWHERE").empty(), "one that isn't set is empty");
+    const std::string shot = qilin::utf8_path(folder / "frame_1.ppm");
+    if (std::FILE* f = qilin::open_utf8(shot, "wb")) {
+        check(std::fputs("P6", f) >= 0 && std::fclose(f) == 0, "write a file named in UTF-8");
+        check(qilin::host::read_file(folder / "frame_1.ppm", bytes) && bytes == "P6", "it is in the folder with that name");
+        if (portable) fs::remove(folder / "frame_1.ppm", ec);
+    } else {
+        check(false, "open a file named in UTF-8");
+    }
+
     if (!portable) fs::remove_all(dir.parent_path().parent_path(), ec);
     if (failures) return 1;
     std::puts("paths: ok");

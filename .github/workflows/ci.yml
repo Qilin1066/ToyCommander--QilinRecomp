@@ -30,6 +30,16 @@ jobs:
     timeout-minutes: 60   # a hung test or download otherwise holds the runner for six hours
     steps:
       - uses: actions/checkout@v5
+      # Nothing .gitignore names is tracked: game data, lifted code and build output never reach the
+      # repository (as Metropolis Street Racer's and 18 Wheeler's CI check).
+      - name: Check for tracked local data and build files
+        shell: bash
+        run: |
+          unexpected="$(git ls-files --cached --ignored --exclude-standard)"
+          if [ -n "$unexpected" ]; then
+            printf 'Ignored files are tracked:\n%s\n' "$unexpected"
+            exit 1
+          fi
       # Compiler errors and warnings become annotations on the commit (file,
       # line and message), readable on GitHub without opening the log.
       - name: Annotate compiler messages

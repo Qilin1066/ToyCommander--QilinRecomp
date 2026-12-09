@@ -30,31 +30,34 @@ struct Timer {
 Timer g_timer[3];
 uint8_t g_tocr = 0, g_tstr = 0;
 
-uint64_t rate(const Timer& t) {
+// A peripheral cycle is exactly 20 ns, so a prescaled tick is a whole number
+// of nanoseconds: dividing time by it keeps /1024's 48,828.125 Hz exact over
+// long runs, where a whole-Hz rate would drift (Metropolis Street Racer's
+// 9611f55).
+uint64_t tick_ns(const Timer& t) {
     static constexpr uint32_t kDiv[5] = {4, 16, 64, 256, 1024};
-    return kPeripheralHz / kDiv[t.tcr & 7u];
-}
-// The whole ticks in the guest nanoseconds since counting began: floor(ns *
-// rate / 1e9), exact (whole seconds and the rest scaled apart, so neither
-// product overflows), not in steps of a microsecond's 12 or 13 ticks.
-uint64_t ticks_since(const Timer& t, uint64_t now) {
-    const uint64_t ns = now - t.since, hz = rate(t);
-    return ns / 1'000'000'000u * hz + ns % 1'000'000'000u * hz / 1'000'000'000u;
+    return 1'000'000'000u / kPeripheralHz * kDiv[t.tcr & 7u];
 }
 
-// The counter now, and whether it has underflowed since it was set.
+// The counter now, and whether it has underflowed since it was set. A wrap
+// is committed to the counter with its prescaler phase kept, so the reload
+// value in force at each wrap is the one used (a TCOR write changes only
+// later wraps).
 uint32_t current(int n, uint64_t now) {
     Timer& t = g_timer[n];
     if (!(g_tstr & (1u << n))) return t.count;
-    const uint64_t elapsed = ticks_since(t, now);
+    const uint64_t period_ns = tick_ns(t);
+    const uint64_t elapsed = (now - t.since) / period_ns;
     if (elapsed <= t.count) return t.count - static_cast<uint32_t>(elapsed);
     t.underflowed = true;
     const uint64_t period = uint64_t(t.tcor) + 1, e = elapsed - t.count - 1;
-    return t.tcor - static_cast<uint32_t>(e % period);
+    t.count = t.tcor - static_cast<uint32_t>(e % period);
+    t.since += elapsed * period_ns;
+    return t.count;
 }
-// Restart counting from the current value (on any change of how it counts).
-void rebase(int n) {
-    const uint64_t now = guest_ns();
+// Restart counting from the current value (on a start, a stop or a change
+// of prescaler).
+void rebase(int n, uint64_t now) {
     g_timer[n].count = current(n, now);
     g_timer[n].since = now;
 }
@@ -86,20 +89,32 @@ void write(uint32_t a, uint32_t v, unsigned) {
         return;
     }
     if (off == 0x04) {
-        for (int n = 0; n < 3; ++n) rebase(n);
+        // Only a timer started or stopped here restarts its count: the others
+        // keep their phase.
+        const uint64_t now = guest_ns();
+        for (int n = 0; n < 3; ++n)
+            if ((v ^ g_tstr) & (1u << n)) rebase(n, now);
         g_tstr = static_cast<uint8_t>(v & 7u);
-        for (int n = 0; n < 3; ++n) g_timer[n].since = guest_ns();
         return;
     }
     if (off >= 0x08 && off < 0x2C) {
         const int n = static_cast<int>((off - 0x08) / 12);
         Timer& t = g_timer[n];
         switch ((off - 0x08) % 12) {
-        case 0: t.tcor = v; return;
-        case 4: t.count = v, t.since = guest_ns(); return;
+        case 0:
+            (void)current(n, guest_ns());  // wraps so far used the old reload value
+            t.tcor = v;
+            return;
+        case 4: {
+            const uint64_t now = guest_ns();
+            (void)current(n, now);  // a count write doesn't acknowledge an underflow
+            t.count = v, t.since = now;
+            return;
+        }
         case 8:
             if ((v & 7u) > 4 || (v & 0x20u) || (n == 2 && (v & 0xC0u))) unsupported(a, v);
-            rebase(n);
+            if (const uint64_t now = guest_ns(); (v ^ t.tcr) & 7u) rebase(n, now);
+            else (void)current(n, now);
             t.tcr = v & 0xFFu & ~0x100u;
             if (!(v & 0x100u)) t.underflowed = false;  // UNF is cleared by writing 0
             return;

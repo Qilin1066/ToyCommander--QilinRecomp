@@ -112,12 +112,11 @@ jobs:
           [ -n "$(ls "$top/LICENSES/llvm-mingw")" ] && [ -n "$(ls "$top/LICENSES/Vulkan-Headers")" ] || { echo "a licence folder is empty" >&2; exit 1; }
           [ "$(tr -d '\r' < "$top/kit/VERSION")" = "$VERSION" ] || { echo "kit/VERSION isn't $VERSION" >&2; exit 1; }
           tr -d '\r' < "$top/kit/game.txt" > "$RUNNER_TEMP/game.txt"
-          grep -qx "game=$GAME" "$RUNNER_TEMP/game.txt"
-          grep -qx "title=$TITLE" "$RUNNER_TEMP/game.txt"
-          grep -qx "release_asset_prefix=$PACKAGE-" "$RUNNER_TEMP/game.txt"
-          grep -qx "release_tag_prefix=$GAME-v" "$RUNNER_TEMP/game.txt"
-          grep -qx 'input_extensions=cue;gdi;chd' "$RUNNER_TEMP/game.txt"
-          grep -qx 'compiler=toolchain/bin/x86_64-w64-mingw32-clang++.exe' "$RUNNER_TEMP/game.txt"
+          # Each line game.txt must hold, named when it doesn't (a bare grep fails without a word).
+          for line in "game=$GAME" "title=$TITLE" "release_asset_prefix=$PACKAGE-" "release_tag_prefix=$GAME-v" \
+                      'input_extensions=cue;gdi;chd' 'compiler=toolchain/bin/x86_64-w64-mingw32-clang++.exe'; do
+            grep -qxF "$line" "$RUNNER_TEMP/game.txt" || { echo "kit/game.txt lacks the line: $line" >&2; cat "$RUNNER_TEMP/game.txt" >&2; exit 1; }
+          done
           (cd "$top" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$RUNNER_TEMP/present.txt"
           tr -d '\r' < "$top/kit/files.txt" | LC_ALL=C sort > "$RUNNER_TEMP/listed.txt"
           diff "$RUNNER_TEMP/listed.txt" "$RUNNER_TEMP/present.txt"
@@ -128,6 +127,7 @@ jobs:
           name: ${{ matrix.package }}-${{ env.VERSION }}-windows-x64
           path: ${{ matrix.package }}-${{ env.VERSION }}-windows-x64.zip
           retention-days: 14
+          if-no-files-found: error   # a missing download fails the run, not a warning
       # The release may already be there (the Linux or macOS download's
       # workflow made it), or be made by one of them at the same moment:
       # upload if it exists, else create it, and once more after a pause if

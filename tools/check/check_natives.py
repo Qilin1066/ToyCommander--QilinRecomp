@@ -13,7 +13,8 @@ register). This lists the ones without:
     build/qilin lift <the game's .cue> --out gen
     python3 tools/check/check_natives.py gen toycommander/src
 
-Exit status 1 if any reachable replaced function has no native. Reads only
+Exit status 1 if any reachable replaced function has no native, 2 if either
+folder isn't what it should be. Reads only
 the generated code (never committed) and the game's own sources.
 """
 import argparse
@@ -29,10 +30,18 @@ def main():
     parser.add_argument("src", help="the game's sources (toycommander/src or toyracer/src)")
     args = parser.parse_args()
 
+    # A wrong folder must fail, not pass with nothing to check.
+    lifted = glob.glob(os.path.join(args.gen, "lifted_*.cpp"))
+    if not os.path.isfile(os.path.join(args.gen, "stubs.cpp")) or not lifted:
+        print(f"{args.gen}: no stubs.cpp or lifted_*.cpp: not a folder qilin lift wrote", file=sys.stderr)
+        return 2
+    if not os.path.isfile(os.path.join(args.src, "build.hpp")):
+        print(f"{args.src}: no build.hpp: not a game's sources (toycommander/src, toyracer/src)", file=sys.stderr)
+        return 2
     with open(os.path.join(args.gen, "stubs.cpp")) as f:
         replaced = set(re.findall(r"fn_([0-9A-F]{8})", f.read()))
     reached = set()
-    for path in glob.glob(os.path.join(args.gen, "lifted_*.cpp")):
+    for path in lifted:
         with open(path) as f:
             text = f.read()
         reached |= set(re.findall(r"fn_([0-9A-F]{8})\(c\)", text))

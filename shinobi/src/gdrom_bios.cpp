@@ -74,8 +74,13 @@ std::vector<uint8_t> g_sectors;
 uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
     if (!g_disc) rt::fatal("gdrom: no disc");
     if (frame < kFrameOffset || count == 0 || count > 0x10000u) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, frame};
-    if (!g_reader) g_reader.emplace(*g_disc);
     const uint32_t bytes = count * 2048;
+    // Outside RAM the sectors go a word at a time through the bus, as the drive's DMA moves
+    // words: an odd address (or a range past the top of the address space) stops, naming it,
+    // before anything is read.
+    if (!rt::in_ram(to, bytes) && ((to & 3u) || uint64_t{to} + bytes > (uint64_t{1} << 32)))
+        throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, to};
+    if (!g_reader) g_reader.emplace(*g_disc);
     g_sectors.resize(bytes);
     if (auto r = g_reader->read(frame - kFrameOffset, count, g_sectors.data()); !r) rt::fatal("gdrom: %s", r.error().c_str());
     if (rt::in_ram(to, bytes)) {
@@ -130,11 +135,11 @@ void write_toc(uint32_t area, uint32_t to) {
 // nothing here has sent it yet). Other formats and lengths stop.
 uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
     if (!g_disc) rt::fatal("gdrom: no disc");
+    if (format != 1 || bytes != 14) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, format << 16 | (bytes & 0xFFFFu)};
     const sound::CdState cd = [] {
         auto held = sound::lock();
         return sound::cd_state();
     }();
-    if (format != 1 || bytes != 14) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, format << 16 | (bytes & 0xFFFFu)};
     uint8_t q[14] = {};
     q[1] = cd.playing ? 0x11 : cd.at != 0 ? 0x12 : 0x15;
     q[3] = 14;

@@ -16,6 +16,7 @@
 #include "sound.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -25,13 +26,13 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
-#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "clock.hpp"
 #include "gdrom.hpp"
+#include "path.hpp"
 #include "qilin/host/audio.hpp"
 #include "system.hpp"
 
@@ -42,6 +43,8 @@ namespace rt = qilin::rt;
 namespace {
 
 constexpr uint32_t kRamMask = (2u << 20) - 1;
+constexpr uint32_t kPhaseUnits = 1u << 18;  // exact pitch fraction at octave -8
+constexpr size_t kMaxPendingFrames = kRate * 150 / 1000;
 
 std::mutex g_mutex;
 const uint8_t* g_regs = nullptr;
@@ -55,7 +58,15 @@ uint32_t reg(uint32_t off) {
 }
 
 // 3 dB steps: 10^(-3 n / 20).
-float attenuation(unsigned steps) { return static_cast<float>(std::pow(10.0, -3.0 * steps / 20.0)); }
+float total_level(unsigned steps) {
+    static const auto gains = [] {
+        std::array<float, 256> table{};
+        for (size_t i = 0; i < table.size(); ++i) table[i] = static_cast<float>(std::pow(10.0, -0.375 * double(i) / 20.0));
+        return table;
+    }();
+    return gains[steps];
+}
+float attenuation(unsigned steps) { return total_level(steps * 8); }
 float send_level(unsigned level) { return level == 0 ? 0.0f : attenuation(15 - level); }
 // The two sides' gains for a pan value.
 void pan(unsigned p, float& left, float& right) {
@@ -71,10 +82,11 @@ constexpr int kStepMin = 127, kStepMax = 24576;
 
 struct Channel {
     bool on = false, ended = false;
-    uint32_t start = 0;  // the start address, latched at key on
+    bool looped = false;  // LP: passed its loop end since 0x2810 was last read
+    uint32_t start = 0;   // the start address, latched at key on
     unsigned format = 0;
     uint32_t index = 0;  // the sample `now` is (CA)
-    double frac = 0;     // how far from `before` to `now`
+    uint32_t phase = 0;  // fraction from before to now in kPhaseUnits
     float before = 0, now = 0;
     // ADPCM: the decoder's state after `index`, and after the loop's start
     // the first time it was passed (a loop goes back to it).
@@ -87,20 +99,30 @@ Channel g_ch[64];
 
 int16_t pcm16(uint32_t a) { return static_cast<int16_t>(g_ram[a & kRamMask] | g_ram[(a + 1) & kRamMask] << 8); }
 
+constexpr unsigned kDynamicFormat = 4;
+
 // Sample i of channel c, decoding forward for ADPCM (i is index + 1).
+// Mixing picks the hardware format outside the per-sample loop.
+template <unsigned Format = kDynamicFormat>
 float decode_next(Channel& c, uint32_t i) {
-    switch (c.format) {
-    case 0: return pcm16(c.start + 2 * i);
-    case 1: return static_cast<float>(static_cast<int8_t>(g_ram[(c.start + i) & kRamMask])) * 256.0f;
-    case 2: {
+    if constexpr (Format == 0) {
+        return pcm16(c.start + 2 * i);
+    } else if constexpr (Format == 1) {
+        return static_cast<float>(static_cast<int8_t>(g_ram[(c.start + i) & kRamMask])) * 256.0f;
+    } else if constexpr (Format == 2) {
         const uint8_t byte = g_ram[(c.start + i / 2) & kRamMask];
         const int n = (i & 1u) ? byte >> 4 : byte & 15;
         const int diff = ((2 * (n & 7) + 1) * c.step) >> 3;
         c.signal = std::clamp(c.signal + ((n & 8) ? -diff : diff), -32768, 32767);
         c.step = std::clamp((c.step * kStepScale[n & 7]) >> 8, kStepMin, kStepMax);
         return static_cast<float>(c.signal);
-    }
-    default: rt::fatal("sound: channel format %u (long ADPCM) isn't supported", c.format);
+    } else {
+        switch (c.format) {
+        case 0: return decode_next<0>(c, i);
+        case 1: return decode_next<1>(c, i);
+        case 2: return decode_next<2>(c, i);
+        default: rt::fatal("sound: channel format %u (long ADPCM) isn't supported", c.format);
+        }
     }
 }
 
@@ -115,29 +137,77 @@ void key_on(unsigned n) {
     if (reg(n * 0x80u + 8) == 0) c.saved = true, c.saved_signal = c.signal, c.saved_step = c.step, c.saved_sample = c.now;
 }
 
-// One step forward through the samples: the loop's end goes back to its
-// start, or ends the channel.
-void advance(Channel& c, uint32_t base) {
-    const uint32_t lsa = reg(base + 8), lea = reg(base + 12);
+// LEA is the first sample outside the loop. Step back to LSA or end the
+// channel before reading that sample.
+template <unsigned Format = kDynamicFormat>
+void advance(Channel& c, uint32_t lsa, uint32_t lea, bool loop) {
     c.before = c.now;
-    if (c.index >= lea) {
-        if (!(reg(base) & 0x200u)) {
+    if (c.index + 1 >= lea) {
+        c.looped = true;
+        if (!loop) {
             c.ended = true;
             c.now = 0;
             return;
         }
         c.index = lsa;
-        if (c.format == 2) {
+        if ((Format == kDynamicFormat ? c.format : Format) == 2) {
             if (!c.saved) rt::fatal("sound: an ADPCM loop back to a start never played");
             c.signal = c.saved_signal, c.step = c.saved_step, c.now = c.saved_sample;
         } else {
-            c.now = decode_next(c, lsa);
+            c.now = decode_next<Format>(c, lsa);
         }
         return;
     }
     ++c.index;
-    c.now = decode_next(c, c.index);
+    c.now = decode_next<Format>(c, c.index);
     if (c.index == lsa && !c.saved) c.saved = true, c.saved_signal = c.signal, c.saved_step = c.step, c.saved_sample = c.now;
+}
+
+// PCM has no decoder history. Keep the exact last two samples and the loop
+// status without reading the intervening samples from sound RAM.
+template <unsigned Format>
+void skip_pcm(Channel& c, uint32_t lsa, uint32_t lea, bool loop, uint64_t steps) {
+    const uint32_t until_end = lea > c.index ? lea - c.index : 1;
+    if (steps < until_end) {
+        c.index += static_cast<uint32_t>(steps);
+        c.before = steps == 1 ? c.now : decode_next<Format>(c, c.index - 1);
+        c.now = decode_next<Format>(c, c.index);
+        return;
+    }
+
+    c.index += until_end - 1;
+    if (until_end > 1) c.now = decode_next<Format>(c, c.index);
+    advance<Format>(c, lsa, lea, loop);
+    steps -= until_end;
+    if (c.ended || !steps) return;
+
+    const uint32_t length = lea > lsa ? lea - lsa : 1;
+    const uint32_t into = static_cast<uint32_t>(steps % length);
+    c.index = lsa + into;
+    c.before = decode_next<Format>(c, into != 0 ? c.index - 1 : lsa + length - 1);
+    c.now = decode_next<Format>(c, c.index);
+}
+
+// Advance old audio without mixing it. At a loop wrap, whole turns can
+// be omitted because PCM repeats and ADPCM restores its saved decoder state.
+void skip_channel(Channel& c, uint32_t lsa, uint32_t lea, bool loop, uint32_t pitch, uint64_t frames) {
+    const uint64_t phase = c.phase + (frames % kPhaseUnits) * pitch;
+    uint64_t steps = (frames / kPhaseUnits) * pitch + phase / kPhaseUnits;
+    c.phase = static_cast<uint32_t>(phase % kPhaseUnits);
+    if (!steps || c.ended) return;
+    if (c.format == 0) return skip_pcm<0>(c, lsa, lea, loop, steps);
+    if (c.format == 1) return skip_pcm<1>(c, lsa, lea, loop, steps);
+    while (steps && !c.ended) {
+        const bool wraps = c.index + 1 >= lea;
+        advance(c, lsa, lea, loop);
+        --steps;
+        if (wraps && loop) {
+            const uint32_t length = lea > lsa ? lea - lsa : 1;
+            // Decode one full turn after the wrap to reproduce the last
+            // sample before the loop start, even after a live register change.
+            if (steps > length) steps = length + steps % length;
+        }
+    }
 }
 
 // CD audio: the drive's play.
@@ -183,26 +253,83 @@ void cd_fill(uint32_t sector) {
     g_cd.reading = std::async(std::launch::async, [from = next, n = g_cd.ahead_count] { return g_cd.reader->read(from, n, g_cd.ahead); });
 }
 
-void cd_sample(float& left, float& right) {
+void skip_cd(uint64_t frames) {
     if (!g_cd.playing) return;
-    const uint32_t sector = g_cd.at - kFrameOffset;
-    if (g_cd.buffer.empty() || sector < g_cd.buffered || sector >= g_cd.buffered + g_cd.buffer.size() / (2 * kFramesPerSector)) cd_fill(sector);
-    const size_t k = (size_t{sector - g_cd.buffered} * kFramesPerSector + g_cd.frame) * 2;
-    left = g_cd.buffer[k], right = g_cd.buffer[k + 1];
-    if (++g_cd.frame < kFramesPerSector) return;
-    g_cd.frame = 0;
-    if (++g_cd.at < g_cd.end) return;
-    // The end: again from the start for each repeat left (15: for ever), or stop there.
-    if (g_cd.repeats == 15 || g_cd.repeats-- > 0) {
+    const uint64_t remaining = uint64_t{g_cd.end - g_cd.at} * kFramesPerSector - g_cd.frame;
+    if (frames >= remaining) {
+        frames -= remaining;
+        const uint64_t length = uint64_t{g_cd.end - g_cd.start} * kFramesPerSector;
+        const uint64_t wraps = frames / length + 1;
+        if (g_cd.repeats < 15 && wraps > g_cd.repeats) {
+            g_cd.playing = false;
+            g_cd.at = g_cd.end;
+            g_cd.frame = g_cd.repeats = 0;
+            return;
+        }
+        if (g_cd.repeats < 15) g_cd.repeats -= static_cast<uint32_t>(wraps);
         g_cd.at = g_cd.start;
-    } else {
-        g_cd.playing = false;
+        g_cd.frame = 0;
+        frames %= length;
     }
+    frames += g_cd.frame;
+    g_cd.at += static_cast<uint32_t>(frames / kFramesPerSector);
+    g_cd.frame = static_cast<uint32_t>(frames % kFramesPerSector);
 }
 
 void (*g_tick)() = nullptr;
-uint64_t g_rendered = 0;     // samples rendered since guest time 0
+uint64_t g_rendered = 0;     // the guest sample clock processed through this point
+uint64_t g_discarded = 0;   // stale frames dropped before device submission
 std::vector<int16_t> g_out;  // rendered, not yet taken by the mixer thread
+
+struct Voice {
+    Channel* channel;
+    uint32_t lsa, lea;
+    bool loop;
+    uint32_t step;
+    float left, right;
+};
+struct Stereo {
+    float left, right;
+};
+
+void mix_cd(Stereo* out, size_t frames, const float (&left)[2], const float (&right)[2]) {
+    while (frames && g_cd.playing) {
+        const uint32_t sector = g_cd.at - kFrameOffset;
+        const size_t buffered_sectors = g_cd.buffer.size() / (2 * kFramesPerSector);
+        if (sector < g_cd.buffered || sector - g_cd.buffered >= buffered_sectors) cd_fill(sector);
+
+        const size_t first = size_t{sector - g_cd.buffered} * kFramesPerSector + g_cd.frame;
+        const size_t count = std::min(frames, g_cd.buffer.size() / 2 - first);
+        const int16_t* pcm = g_cd.buffer.data() + 2 * first;
+        for (size_t i = 0; i < count; ++i) {
+            const float l = pcm[2 * i], r = pcm[2 * i + 1];
+            out[i].left += l * left[0] + r * left[1];
+            out[i].right += l * right[0] + r * right[1];
+        }
+        skip_cd(count);
+        frames -= count;
+        out += count;
+    }
+}
+
+template <unsigned Format>
+void mix_voice(const Voice& v, Stereo* out, size_t frames) {
+    Channel& c = *v.channel;
+    const auto lsa = v.lsa, lea = v.lea, step = v.step;
+    const bool loop = v.loop;
+    const float gain_l = v.left, gain_r = v.right;
+    for (size_t i = 0; i < frames; ++i) {
+        const float x = c.before + (c.now - c.before) * (static_cast<float>(c.phase) / kPhaseUnits);
+        out[i].left += x * gain_l;
+        out[i].right += x * gain_r;
+        c.phase += step;
+        while (c.phase >= kPhaseUnits) {
+            c.phase -= kPhaseUnits;
+            advance<Format>(c, lsa, lea, loop);
+            if (c.ended) return;
+        }
+    }
+}
 
 // The mix's last step (18 Wheeler's): a soft knee that approaches the 16-bit
 // ceiling without flattening loud samples, one gain for both channels so the
@@ -219,14 +346,8 @@ void limit_output(float& left, float& right) {
     right *= gain;
 }
 
-void render(uint64_t samples) {
-    struct Live {
-        Channel* c;
-        uint32_t base;
-        double step;
-        float left, right;
-    };
-    Live live[64];
+void render(size_t samples, uint64_t skipped) {
+    Voice live[64];
     unsigned count = 0;
     for (unsigned n = 0; n < 64; ++n) {
         Channel& c = g_ch[n];
@@ -237,9 +358,27 @@ void render(uint64_t samples) {
         float l, r;
         pan(levels & 0x1Fu, l, r);
         const float g = send_level((levels >> 8) & 15u) *
-                        static_cast<float>(std::pow(10.0, -0.375 * double((reg(base + 0x28) >> 8) & 0xFFu) / 20.0));
-        live[count++] = {&c, base, std::ldexp(1.0 + double(pitch & 0x3FFu) / 1024.0, oct), l * g, r * g};
+                        total_level((reg(base + 0x28) >> 8) & 0xFFu);
+        const Voice voice{&c, reg(base + 8), reg(base + 12), (reg(base) & 0x200u) != 0,
+                          (1024u + (pitch & 0x3FFu)) << (oct + 8), l * g, r * g};
+        // A silent voice (ADPCM too: its skip decodes as the mix would, whole loop turns left out) isn't mixed.
+        if (c.format <= 2 && voice.left == 0.0f && voice.right == 0.0f) {
+            skip_channel(c, voice.lsa, voice.lea, voice.loop, voice.step, skipped + samples);
+            continue;
+        }
+        live[count++] = voice;
     }
+    if (skipped) {
+        for (unsigned k = 0; k < count; ++k) {
+            const Voice& v = live[k];
+            skip_channel(*v.channel, v.lsa, v.lea, v.loop, v.step, skipped);
+        }
+        skip_cd(skipped);
+    }
+    const size_t at = g_out.size();
+    g_out.resize(at + samples * 2);
+    if (!count && !g_cd.playing) return;
+
     float cd_l[2], cd_r[2];
     for (unsigned k = 0; k < 2; ++k) {
         const uint32_t v = reg(0x2040u + 4 * k);
@@ -250,27 +389,32 @@ void render(uint64_t samples) {
     // DAC18B (bit 8) leaves two extra bits of mixer headroom: the sum is
     // scaled to the host's 16-bit range before the output limiter.
     const float master = send_level(output & 15u) * ((output & 0x100u) ? 0.25f : 1.0f);
-    const size_t at = g_out.size();
-    g_out.resize(at + samples * 2);
-    for (uint64_t s = 0; s < samples; ++s) {
-        float left = 0, right = 0;
+    // Mix a block one voice at a time so its sample stream and decoder
+    // state stay hot. Each sample still sums voices in channel order.
+    constexpr size_t kBlockFrames = 128;
+    Stereo mix[kBlockFrames];
+    for (size_t first = 0; first < samples;) {
+        const size_t frames = std::min(samples - first, kBlockFrames);
+        std::fill_n(mix, frames, Stereo{});
         for (unsigned k = 0; k < count; ++k) {
-            Live& v = live[k];
-            Channel& c = *v.c;
-            if (c.ended) continue;
-            const float x = c.before + (c.now - c.before) * static_cast<float>(c.frac);
-            left += x * v.left, right += x * v.right;
-            c.frac += v.step;
-            while (c.frac >= 1.0 && !c.ended) c.frac -= 1.0, advance(c, v.base);
+            const Voice& voice = live[k];
+            if (voice.channel->ended) continue;
+            switch (voice.channel->format) {
+            case 0: mix_voice<0>(voice, mix, frames); break;
+            case 1: mix_voice<1>(voice, mix, frames); break;
+            case 2: mix_voice<2>(voice, mix, frames); break;
+            default: rt::fatal("sound: channel format %u (long ADPCM) isn't supported", voice.channel->format);
+            }
         }
-        float in_l = 0, in_r = 0;
-        cd_sample(in_l, in_r);
-        left += in_l * cd_l[0] + in_r * cd_l[1], right += in_l * cd_r[0] + in_r * cd_r[1];
-        left *= master;
-        right *= master;
-        limit_output(left, right);
-        g_out[at + 2 * s] = static_cast<int16_t>(left);
-        g_out[at + 2 * s + 1] = static_cast<int16_t>(right);
+        if (g_cd.playing) mix_cd(mix, frames, cd_l, cd_r);
+        int16_t* out = g_out.data() + at + first * 2;
+        for (size_t i = 0; i < frames; ++i) {
+            float left = mix[i].left * master, right = mix[i].right * master;
+            limit_output(left, right);
+            out[2 * i] = static_cast<int16_t>(left);
+            out[2 * i + 1] = static_cast<int16_t>(right);
+        }
+        first += frames;
     }
 }
 
@@ -284,9 +428,8 @@ void wav_header() {
     uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 2, 0,
                      0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0, 0, 0};
     le32(h + 4, 36 + g_wav_bytes), le32(h + 24, kRate), le32(h + 28, kRate * 4), le32(h + 40, g_wav_bytes);
-    std::fseek(g_wav, 0, SEEK_SET);
-    std::fwrite(h, 1, sizeof h, g_wav);
-    std::fseek(g_wav, 0, SEEK_END);
+    if (std::fseek(g_wav, 0, SEEK_SET) != 0 || std::fwrite(h, 1, sizeof h, g_wav) != sizeof h || std::fseek(g_wav, 0, SEEK_END) != 0)
+        rt::fatal("QILIN_WAV: cannot write the file's header (disc full?)");
 }
 
 }  // namespace
@@ -302,11 +445,19 @@ void set_tick(void (*tick)()) { g_tick = tick; }
 void sync() {
     if (!g_regs) return;
     const uint64_t target = samples_at(guest_ns(), kRate);
-    if (target > g_rendered) render(target - g_rendered), g_rendered = target;
+    if (target <= g_rendered) return;
+    const uint64_t elapsed = target - g_rendered;
+    const auto frames = static_cast<size_t>(std::min<uint64_t>(elapsed, kMaxPendingFrames));
+    const size_t queued = g_out.size() / 2;
+    const size_t discard = queued > kMaxPendingFrames - frames ? queued - (kMaxPendingFrames - frames) : 0;
+    if (discard) g_out.erase(g_out.begin(), g_out.begin() + static_cast<std::ptrdiff_t>(discard * 2));
+    const uint64_t skipped = elapsed - frames;
+    g_discarded += discard + skipped;
+    render(frames, skipped);
+    g_rendered = target;
 }
 
 void key_execute() {
-    sync();
     for (unsigned n = 0; n < 64; ++n) {
         const bool kyonb = reg(n * 0x80u) & 0x4000u;
         if (kyonb && !g_ch[n].on) key_on(n);
@@ -314,10 +465,33 @@ void key_execute() {
     }
 }
 
+void take_samples(std::vector<int16_t>& block) {
+    block.swap(g_out);
+    g_out.clear();
+}
+
 uint32_t position(unsigned channel) { return g_ch[channel & 63u].index; }
 
 bool finished(unsigned channel) {
     return g_ch[channel & 63u].on && g_ch[channel & 63u].ended;
+}
+
+// A driver streaming through a looping channel (Metropolis Street Racer's
+// music: CRI ADX into a ring in sound RAM) reads how far the channel has played here to know when
+// to refill; without it the ring's first part plays over and over.
+uint32_t monitor(uint32_t offset, unsigned size) {
+    sync();
+    Channel& c = g_ch[(reg(0x280C) >> 8) & 63u];
+    uint32_t v = c.index & 0xFFFFu;
+    if (offset < 0x2814) {
+        // A sounding channel is at full level. A silent one is released.
+        v = c.on && !c.ended ? 0u : (3u << 13 | 0x1FFFu);
+        if (c.looped) v |= 0x8000u;
+        // Acknowledge LP only when the read includes the byte carrying bit 15.
+        if (size > 1 || (offset & 1u)) c.looped = false;
+    }
+    if (size == 1) return (v >> ((offset & 1u) * 8)) & 0xFFu;
+    return v;
 }
 
 void cd_play(unsigned first, unsigned last, uint32_t repeats) {
@@ -328,8 +502,10 @@ void cd_play(unsigned first, unsigned last, uint32_t repeats) {
         if (t.number == first) from = &t;
         if (t.number == last) to = &t;
     }
-    if (!from || !to || !from->audio || !to->audio || last < first || repeats > 15)
+    if (!from || !to || !from->audio || !to->audio || last < first || from->start >= to->end() || repeats > 15)
         rt::fatal("sound: CD play of tracks %u to %u, %u repeats", first, last, repeats);
+    static const bool trace = std::getenv("QILIN_TRACE_SOUND") != nullptr;
+    if (trace) std::fprintf(stderr, "sound: CD play of tracks %u to %u, %u repeats\n", first, last, repeats);
     g_cd.playing = true, g_cd.repeats = repeats, g_cd.frame = 0;
     g_cd.start = from->start + kFrameOffset, g_cd.end = to->end() + kFrameOffset, g_cd.at = g_cd.start;
     g_cd.buffer.clear();
@@ -352,23 +528,34 @@ void set_volume(unsigned percent, bool muted) {
     if (g_device) g_device->set_volume(percent, muted);
 }
 
-std::string g_device_name;  // set_device's
-void set_device(std::string name) { g_device_name = std::move(name); }
-
 void set_paused(bool paused) {
     if (g_device) g_device->set_paused(paused);
 }
 
+std::string g_device_name;  // set_device's
+void set_device(std::string name) { g_device_name = std::move(name); }
+
 void start() {
+    // The sound starts now, not at guest time 0: the time before (a game's
+    // intro movie, played first) had no sound of the chip's, and rendering it
+    // all at once held the mixer for a moment, only to cut it as too far ahead.
+    {
+        auto held = lock();
+        g_rendered = samples_at(guest_ns(), kRate);
+    }
     const char* headless = std::getenv("QILIN_HEADLESS");
-    if (!(headless && *headless && *headless != '0')) g_device = std::make_unique<qilin::host::AudioOut>(g_device_name);
-    if (const char* path = std::getenv("QILIN_WAV")) {
-        g_wav = std::fopen(path, "wb");
-        if (!g_wav) rt::fatal("QILIN_WAV: cannot write %s", path);
+    if (!(headless && *headless && *headless != '0')) g_device = std::make_unique<qilin::host::AudioOut>(g_device_name, kRate);
+    if (const std::string path = qilin::env_utf8("QILIN_WAV"); !path.empty()) {  // (any characters, on Windows too)
+        g_wav = qilin::open_utf8(path, "wb");
+        if (!g_wav) rt::fatal("QILIN_WAV: cannot write %s", path.c_str());
         wav_header();
     }
     std::thread([] {
         std::vector<int16_t> block;
+        const char* stats_env = std::getenv("QILIN_SOUND_STATS");
+        const bool stats_always = stats_env && *stats_env && *stats_env != '0';
+        auto next_stats = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        uint64_t discarded = 0;
         for (;;) {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             {
@@ -387,16 +574,42 @@ void start() {
                     }
                     rt::end(3);
                 }
-                block.swap(g_out);
-                g_out.clear();
+                take_samples(block);
+                discarded += std::exchange(g_discarded, uint64_t{0});
+            }
+            // A sound device that stopped asking for sound (unplugged): the system's default instead.
+            if (g_device)
+                if (const std::string note = g_device->keep_playing(); !note.empty()) rt::log("%s", note.c_str());
+            // Every 10 s, in the log when the sound didn't flow evenly (ran dry or
+            // was cut for being too far ahead), or always with QILIN_SOUND_STATS.
+            if (const auto now = std::chrono::steady_clock::now(); now >= next_stats) {
+                next_stats = now + std::chrono::seconds(10);
+                if (discarded) {
+                    rt::log("sound: discarded %.1f ms of stale mixer audio", double(discarded) * 1000.0 / kRate);
+                    discarded = 0;
+                }
+                if (g_device) {
+                    const auto s = g_device->take_stats();
+                    if (s.empty || s.dropped || s.open_failures || s.recoveries || s.outage_ms > 0 || stats_always)
+                        rt::log("sound: %u pushes, queued %.1f ms on average (most %.1f), speed %.4f; ran dry %u times in %u requests; "
+                                "%u cuts (%.1f ms) for being ahead, %u open failures, %u recoveries, %.1f ms lost during outages",
+                                s.pushes, s.average_ms, s.max_ms, s.ratio, s.empty, s.callbacks, s.dropped, s.dropped_ms,
+                                s.open_failures, s.recoveries, s.outage_ms);
+                }
             }
             if (block.empty()) continue;
             if (g_device) g_device->push(block.data(), block.size() / 2, kRate);
             if (g_wav) {
-                std::fwrite(block.data(), 2, block.size(), g_wav);
-                g_wav_bytes += static_cast<uint32_t>(block.size() * 2);
+                // A WAV's sizes are 32-bit: about 6.7 hours at 44.1 kHz stereo. Past that the header
+                // would wrap and mislabel the file, so the recording stops there, as does a failed write.
+                const uint64_t bytes = uint64_t{block.size()} * 2;
+                if (g_wav_bytes + bytes > 0xFFFFFFFFull - 36)
+                    rt::fatal("QILIN_WAV: the recording reached the WAV format's 4 GB limit");
+                if (std::fwrite(block.data(), 2, block.size(), g_wav) != block.size())
+                    rt::fatal("QILIN_WAV: cannot write the sound (disc full?)");
+                g_wav_bytes += static_cast<uint32_t>(bytes);
                 wav_header();
-                std::fflush(g_wav);
+                if (std::fflush(g_wav) != 0) rt::fatal("QILIN_WAV: cannot write the sound (disc full?)");
             }
         }
     }).detach();

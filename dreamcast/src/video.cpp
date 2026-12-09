@@ -6,12 +6,16 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,6 +24,7 @@
 
 #include "clock.hpp"
 #include "game.hpp"
+#include "path.hpp"
 #include "guest.hpp"
 #include "menu.hpp"
 #include "pvr.hpp"
@@ -47,15 +52,25 @@ std::thread::id g_thread;
 std::string g_shot_folder;
 uint64_t g_shot_every = 60, g_pictures = 0;
 uint32_t g_scale = 2, g_last_drawn = 0;
-uint32_t g_shown_width = 0, g_shown_height = 0;  // the last picture shown (F9's capture)
+std::optional<uint32_t> g_last_presented;  // the frame buffer last shown (F9's capture): a guest address, never a Vulkan handle
 // QILIN_SHOT_SCREEN=1 (headless): each shot also as the screen shows it (screen_<n>.ppm: the
 // window's picture after scaling, SMAA, FSR and the look), at the headless target's size.
 bool g_shot_screen = false;
 uint32_t g_target_width = 0, g_target_height = 0;
-bool g_drawn = false;  // a render since the last picture shown
+bool g_drawn = false;            // a render since the last vertical blank
+bool g_present_pending = false;  // the window still needs the latest picture
 // The widening the screen asks for (screen_widening), kept by the window's
 // thread for the guest's.
 std::atomic<float> g_screen_widening{1.0f};
+
+// The program ends here (the window closed, Quit in the menu): the pipelines
+// made since the saver's last write kept first, as nothing runs after _Exit
+// (18 Wheeler's).
+[[noreturn]] void quit() {
+    if (g_renderer) g_renderer->save_pipelines();
+    std::fflush(nullptr);
+    std::_Exit(0);  // guest threads are parked on host threads: no static destructors
+}
 
 // Headless resize regression runs: QILIN_RESIZE=540x960@3000,720x720@3200,...
 // Uses real display extents and the normal camera/renderer resize path.
@@ -110,10 +125,7 @@ void park_in_background(bool time_stopped) {
     if (!time_stopped) pause_guest_time(true);
     sound::set_paused(true);
     while (g_display->in_background()) {
-        if (!g_display->poll()) {
-            std::fflush(nullptr);
-            std::_Exit(0);
-        }
+        if (!g_display->poll()) quit();
         SDL_Delay(50);  // the system suspends the app meanwhile: this only runs on the way in and out
     }
     sound::set_paused(false);
@@ -143,18 +155,24 @@ void background(renderer::Source& src) {
     const uint32_t at = (pvr_register(kParamBase) & 0x00F00000u) + ((t >> 3) & 0x1FFFFFu) * 4u;
     const uint32_t skip = (t >> 24) & 7u, vertex_words = 3u + skip, offset = t & 7u;
     if (t & (1u << 27)) throw rt::Stop{rt::Stop::Unsupported, 0, t};  // a background with two volumes
-    if (at + (3u + (offset + 3u) * vertex_words) * 4u > (8u << 20)) throw rt::Stop{rt::Stop::Unsupported, 0, t};
     const auto word = [&](uint32_t k) {
         uint32_t w;
         std::memcpy(&w, vram() + at + k * 4u, 4);
         return w;
     };
+    if (uint64_t{at} + 3u * 4u > (8u << 20)) throw rt::Stop{rt::Stop::Unsupported, 0, t};
+    const uint32_t isp = word(0);
+    const bool textured = (isp >> 25) & 1u, with_offset = (isp >> 24) & 1u, uv16 = (isp >> 22) & 1u;
+    // The words each vertex is read for (x y z, u v, base, offset), which the ISP word decides,
+    // whatever the skip: the check covers the last of them, not only the skip's size.
+    const uint32_t read_words = 3u + (textured ? (uv16 ? 1u : 2u) : 0u) + 1u + (with_offset ? 1u : 0u);
+    if (uint64_t{at} + (3u + (offset + 2u) * uint64_t{vertex_words} + read_words) * 4u > (8u << 20))
+        throw rt::Stop{rt::Stop::Unsupported, 0, t};
     ta::Strip& s = src.background;
     s = {};
     s.list = ta::kOpaque;
-    s.isp = word(0), s.tsp[0] = word(1), s.tcw[0] = word(2);
-    s.textured = (s.isp >> 25) & 1u;
-    const bool with_offset = (s.isp >> 24) & 1u, uv16 = (s.isp >> 22) & 1u;
+    s.isp = isp, s.tsp[0] = word(1), s.tcw[0] = word(2);
+    s.textured = textured;
     // The strip's PCW bits the renderer reads: texture, offset, Gouraud.
     s.pcw = (s.textured ? 0x08u : 0u) | (with_offset ? 0x04u : 0u) | ((s.isp >> 23) & 1u ? 0x02u : 0u);
     float depth = as_float(pvr_register(kIspBackgndD) & ~0xFu);
@@ -191,12 +209,14 @@ void background(renderer::Source& src) {
 
 void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, const char* name = "frame_") {
     const std::string path = g_shot_folder + "/" + name + std::to_string(g_pictures) + ".ppm";
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) rt::fatal("can't write %s", path.c_str());
-    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+    if (!w || !h || rgba.size() % 4 != 0 || rgba.size() / 4 != uint64_t(w) * h)
+        rt::fatal("QILIN_SHOT: no complete image was read back");
+    std::FILE* f = qilin::open_utf8(path, "wb");
+    if (!f) rt::fatal("can't write %s: %s", path.c_str(), std::strerror(errno));
+    const bool header = std::fprintf(f, "P6\n%u %u\n255\n", w, h) >= 0;
     std::vector<uint8_t> rgb(rgba.size() / 4 * 3);
     for (size_t k = 0, o = 0; k + 3 < rgba.size(); k += 4, o += 3) rgb[o] = rgba[k], rgb[o + 1] = rgba[k + 1], rgb[o + 2] = rgba[k + 2];
-    const bool written = std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
+    const bool written = header && std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
     if (std::fclose(f) != 0 || !written) rt::fatal("can't write %s", path.c_str());
 }
 
@@ -269,16 +289,18 @@ void start() {
     if (!o.headless) {
         g_menu = std::make_unique<Menu>(*g_display, g_settings, g_data);
         g_menu->set_running_scale(g_scale);
-        // F9's pictures: the frame buffer drawn last, as QILIN_SHOT writes it,
-        // at the size it was shown (on the window's thread, as the menu runs).
+        // F9's pictures: the frame buffer shown last, as QILIN_SHOT writes it,
+        // at its own size (on the window's thread, as the menu runs).
         g_menu->set_frame_source([](std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
-            if (!g_renderer || !g_shown_width) return false;
-            rgba = g_renderer->read_back();
-            width = g_shown_width, height = g_shown_height;
+            if (!g_renderer || !g_last_presented) return false;
+            const renderer::Picture picture = g_renderer->picture(*g_last_presented);
+            if (!picture.image) return false;
+            rgba = g_renderer->read_back(*g_last_presented);
+            width = picture.width, height = picture.height;
             return !rgba.empty() && rgba.size() == size_t{width} * height * 4;
         });
     }
-    if (const char* shots = std::getenv("QILIN_SHOT"); shots && *shots) {
+    if (const std::string shots = qilin::env_utf8("QILIN_SHOT"); !shots.empty()) {  // (a folder of any characters, on Windows too)
         const auto options = capture_options(shots, false);
         if (!options) rt::fatal("QILIN_SHOT: <folder>[,<every>], every at least 1");
         g_shot_folder = options->folder;
@@ -292,6 +314,23 @@ void start() {
 }
 
 float screen_widening() { return g_screen_widening.load(std::memory_order_relaxed); }
+
+// Diagnostics list the strips in the order they were sent, though the scene
+// keeps each hardware list apart for drawing: vertex offsets give the order.
+template <class Visitor>
+static void for_submitted_strip(const ta::Scene& scene, Visitor visit) {
+    std::span<const ta::Strip> lists[] = {
+        scene.strips(ta::kOpaque), scene.strips(ta::kPunchThrough), scene.strips(ta::kTranslucent),
+    };
+    for (;;) {
+        std::span<const ta::Strip>* next = nullptr;
+        for (auto& list : lists)
+            if (!list.empty() && (!next || list.front().first < next->front().first)) next = &list;
+        if (!next) return;
+        visit(next->front());
+        *next = next->subspan(1);
+    }
+}
 
 void render() {
     if (!g_renderer) return;
@@ -349,22 +388,28 @@ void render() {
                      pvr_register(0x005F8048u), pvr_register(0x005F804Cu), src.width, src.height, pvr_register(kFbXClip), pvr_register(kFbYClip),
                      pvr_register(0x005F80F4u), pvr_register(0x005F802Cu), pvr_register(0x005F813Cu), pvr_register(kFbRSof1),
                      pvr_register(0x005F8054u), pvr_register(kFbRCtrl), pvr_register(kFbRSize), pvr_register(0x005F80F0u));
-        for (const ta::Strip& s : src.scene->strips)
-            if (s.textured) {
-                const uint32_t at = (s.tcw[0] & 0x1FFFFFu) << 3;
-                if (at >= 0x100000u && at < 0x800000u && (at & 0xFFF00000u) != 0 && at % 0x1000u == 0)
-                    std::fprintf(stderr, "  texture at %06X (TCW %08X)\n", at, s.tcw[0]);
-            }
+        for_submitted_strip(*src.scene, [](const ta::Strip& s) {
+            if (!s.textured) return;
+            const uint32_t at = (s.tcw[0] & 0x1FFFFFu) << 3;
+            if (at >= 0x100000u && at < 0x800000u && (at & 0xFFF00000u) != 0 && at % 0x1000u == 0)
+                std::fprintf(stderr, "  texture at %06X (TCW %08X)\n", at, s.tcw[0]);
+        });
     }
     // QILIN_DUMP_SCENE=<picture>: the first render at or after that picture,
     // strip by strip (list, words, vertex count, x/y extent, 1/w range), to stderr.
-    static const long dump_at = std::getenv("QILIN_DUMP_SCENE") ? std::atol(std::getenv("QILIN_DUMP_SCENE")) : -1;
-    if (dump_at >= 0 && static_cast<long>(g_pictures) >= dump_at) {
+    static const auto dump_at = []() -> std::optional<uint64_t> {
+        const char* text = std::getenv("QILIN_DUMP_SCENE");
+        if (!text) return std::nullopt;
+        uint64_t picture = 0;
+        if (!read_decimal(std::string_view(text), picture)) rt::fatal("QILIN_DUMP_SCENE: invalid picture number");
+        return picture;
+    }();
+    if (dump_at && g_pictures >= *dump_at) {
         static bool dumped = false;
         if (!dumped) {
             dumped = true;
             std::fprintf(stderr, "scene source %ux%u clip %u,%u..%u,%u hud players %u\n", src.width,src.height,src.clip_x0,src.clip_y0,src.clip_x1,src.clip_y1,src.hud_viewports.count);
-            for (const ta::Strip& s : src.scene->strips) {
+            for_submitted_strip(*src.scene, [&](const ta::Strip& s) {
                 float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
                 for (uint32_t k = s.first; k < s.first + s.count; ++k) {
                     const ta::Vertex& v = src.scene->vertices[k];
@@ -373,7 +418,7 @@ void render() {
                 }
                 std::fprintf(stderr, "strip list %d pcw %08X isp %08X tsp %08X tcw %08X n %u x %.1f..%.1f y %.1f..%.1f z %g..%g\n",
                              int(s.list), s.pcw, s.isp, s.tsp[0], s.tcw[0], s.count, x0, x1, y0, y1, z0, z1);
-            }
+            });
         }
     }
     g_renderer->draw(src);
@@ -391,23 +436,44 @@ void run_menu() {
     pause_guest_time(true);
     g_menu->set_parked(true);
     while (g_menu->wants_pause()) {
-        if (!g_display->poll()) {
-            std::fflush(nullptr);
-            std::_Exit(0);
-        }
+        if (!g_display->poll()) quit();
         park_in_background(true);
         g_menu->tick();
         if (g_menu->quit_requested()) {
             rt::log("quit from the settings menu");
-            std::fflush(nullptr);
-            std::_Exit(0);  // guest threads are parked on host threads: no static destructors
+            quit();
         }
         if (!g_menu->wants_pause()) break;
-        g_display->present_again();
+        // The picture shown last, again, without counting it as a new frame.
+        const renderer::Picture picture = g_renderer->picture(g_last_presented.value_or(g_last_drawn));
+        if (picture.image)
+            g_display->present_image(picture.image, picture.view, picture.width, picture.height, 4.0f / 3.0f * picture.widen,
+                                     picture.height / g_scale, false, picture.revision);
+        else
+            g_display->present_again();
         if (!g_settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
     }
     g_menu->set_parked(false);
     pause_guest_time(false);
+}
+
+// Every 10 s, in the log when presenting timed out (or always with
+// QILIN_PRESENT_STATS=1).
+void log_presentation() {
+    if (!g_display->sdl_window()) return;
+    using clock = std::chrono::steady_clock;
+    static auto next = clock::now() + std::chrono::seconds(10);
+    const auto now = clock::now();
+    if (now < next) return;
+    next = now + std::chrono::seconds(10);
+    static const bool verbose = [] {
+        const char* value = std::getenv("QILIN_PRESENT_STATS");
+        return value && *value && *value != '0';
+    }();
+    const auto stats = g_display->take_present_stats();
+    if (verbose || stats.gpu_timeouts || stats.present_timeouts || stats.acquire_timeouts)
+        rt::log("display: %u presents, %.1f ms waiting, %u GPU fence timeouts, %u present timeouts, %u acquire timeouts",
+                stats.presents, stats.wait_ms, stats.gpu_timeouts, stats.present_timeouts, stats.acquire_timeouts);
 }
 
 void vblank() {
@@ -423,32 +489,49 @@ void vblank() {
     sound::set_volume(g_settings.volume, g_settings.mute_unfocused && g_display->sdl_window() && !g_display->focused());
     const float strength = g_settings.rumble ? float(g_settings.rumble_strength) / 100.0f : 0.0f;
     for (unsigned port = 0; port < 4; ++port) g_display->rumble(port, strength * maple::vibration(port));
-    if (!g_drawn) return;
+    log_presentation();
+    if (!g_drawn && !g_present_pending) return;
     // The frame buffer the display reads, if the game has drawn it; else the
     // one drawn last.
-    renderer::Picture p = g_renderer->picture(pvr_register(kFbRSof1) & 0x00FFFFFCu);
-    if (!p.image) p = g_renderer->picture(g_last_drawn);
+    uint32_t address = pvr_register(kFbRSof1) & 0x00FFFFFCu;
+    renderer::Picture p = g_renderer->picture(address);
+    if (!p.image) {
+        address = g_last_drawn;
+        p = g_renderer->picture(address);
+    }
     if (!p.image) return;
-    g_drawn = false;
-    ++g_pictures;
-    const bool shoot = !g_shot_folder.empty() && g_pictures % g_shot_every == 0;
-    if (shoot) shot(g_renderer->read_back(), p.width, p.height);
+    // Picture numbers, captures and scripted presses count the game's
+    // pictures, whether or not the window could take this one at once (a
+    // picture it refused is offered again at the next blank: Metropolis Street
+    // Racer's 9611f55).
+    bool shoot = false;
+    if (g_drawn) {
+        g_drawn = false;
+        g_present_pending = true;
+        ++g_pictures;
+        shoot = !g_shot_folder.empty() && g_pictures % g_shot_every == 0;
+        if (shoot) shot(g_renderer->read_back(address), p.width, p.height);
+    }
     // 4:3, widened as it was drawn: never stretched (a movie is never widened).
-    g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale);
+    if (!g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale, true, p.revision))
+        return;
     if (shoot && g_shot_screen) shot(g_display->read_back(), g_target_width, g_target_height, "screen_");
-    g_shown_width = p.width, g_shown_height = p.height;
+    g_last_presented = address;
+    g_present_pending = false;
     if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
 }
 
 namespace {
 // QILIN_PRESS=<button>@<picture>[,...]: presses a button for ten pictures from
 // the given one (button: a, b, x, y, start, up, down, left, right, lt, rt),
-// for driving a run without a window; <button>@<first>-<last>/<every>
-// presses it every so many pictures.
+// for driving a run without a window; <button>@<picture>+<pictures> holds it
+// that long, and <button>@<first>-<last>/<every>[+<pictures>] presses it every
+// so many pictures (video_options.hpp's press_timing). QILIN_PRESS_2 to _4:
+// ports B to D.
 struct Press {
     uint16_t button;
     bool lt, rt;
-    uint64_t from, duration;
+    PressTiming timing;
 };
 std::vector<Press> scripted_presses(const char* s) {
     std::vector<Press> out;
@@ -459,37 +542,19 @@ std::vector<Press> scripted_presses(const char* s) {
     } kNames[] = {{"a", maple::kA},      {"b", maple::kB},      {"x", maple::kX},        {"y", maple::kY},
                   {"start", maple::kStart}, {"up", maple::kUp}, {"down", maple::kDown}, {"left", maple::kLeft},
                   {"right", maple::kRight}, {"lt", 0},          {"rt", 0}};
-    std::string all = s;
-    size_t at = 0;
-    while (at < all.size()) {
-        size_t end = all.find(',', at);
-        if (end == std::string::npos) end = all.size();
+    const std::string all = s;
+    if (all.ends_with(',')) rt::fatal("QILIN_PRESS: missing input after the last comma");
+    for (size_t at = 0; at < all.size();) {
+        const size_t end = std::min(all.find(',', at), all.size());
         const std::string item = all.substr(at, end - at);
         const size_t sign = item.find('@');
         if (sign == std::string::npos) rt::fatal("QILIN_PRESS: %s has no @<picture>", item.c_str());
         const std::string name = item.substr(0, sign);
-        bool found = false;
-        for (const auto& n : kNames)
-            if (name == n.name) {
-            {
-                // <picture>, or <first>-<last>/<every>: a press every so many pictures.
-                char* rest = nullptr;
-                const uint64_t first = std::strtoull(item.c_str() + sign + 1, &rest, 10);
-                uint64_t last = first, every = 1;
-                if (*rest == '-') {
-                    last = std::strtoull(rest + 1, &rest, 10);
-                    if (*rest != '/') rt::fatal("QILIN_PRESS: %s: <first>-<last>/<every>", item.c_str());
-                    every = std::strtoull(rest + 1, &rest, 10);
-                    if (every < 20) rt::fatal("QILIN_PRESS: %s: presses at least 20 pictures apart", item.c_str());
-                }
-                uint64_t duration = 10;
-                if (*rest == '+') duration = std::strtoull(rest + 1, &rest, 10);
-                if (*rest || duration == 0 || duration > 60000) rt::fatal("QILIN_PRESS: invalid press duration in %s", item.c_str());
-                for (uint64_t at2 = first; at2 <= last; at2 += every) out.push_back({n.button, name == "lt", name == "rt", at2, duration});
-            }
-                found = true;
-            }
-        if (!found) rt::fatal("QILIN_PRESS: no button called %s", name.c_str());
+        const auto* button = std::find_if(std::begin(kNames), std::end(kNames), [&](const auto& n) { return name == n.name; });
+        if (button == std::end(kNames)) rt::fatal("QILIN_PRESS: no button called %s", name.c_str());
+        const auto timing = press_timing(std::string_view(item).substr(sign + 1));
+        if (!timing) rt::fatal("QILIN_PRESS: invalid timing in %s (repeat interval must be at least 20)", item.c_str());
+        out.push_back({button->button, name == "lt", name == "rt", *timing});
         at = end + 1;
     }
     return out;
@@ -504,7 +569,7 @@ void apply_scripted(maple::Controls& c, unsigned port) {
     if (!env[port]) return;
     c.connected = true;
     for (const auto& p : presses[port])
-        if (g_pictures >= p.from && g_pictures - p.from < p.duration) {
+        if (p.timing.active(g_pictures)) {
             c.buttons |= p.button;
             if (p.lt) c.lt = 255;
             if (p.rt) c.rt = 255;
@@ -525,26 +590,61 @@ std::vector<Input> g_inputs[kControlCount];
 bool g_inputs_ready = false;
 
 void look_up_controls() {
+    std::string unknown;  // key names SDL doesn't know (a typo in the file): said, not left dead quietly
     for (unsigned c = 0; c < kControlCount; ++c) {
         g_inputs[c].clear();
-        for (const Binding& b : g_settings.controls[c])
-            g_inputs[c].push_back({b.kind, b.pad, b.kind == Binding::kKey ? g_display->key_code(b.key.c_str()) : -1});
+        for (const Binding& b : g_settings.controls[c]) {
+            const int code = b.kind == Binding::kKey ? g_display->key_code(b.key.c_str()) : -1;
+            if (b.kind == Binding::kKey && code < 0) unknown += (unknown.empty() ? "" : ", ") + ("key:" + b.key);
+            g_inputs[c].push_back({b.kind, b.pad, code});
+        }
+    }
+    if (!unknown.empty()) {
+        const std::string text = "controls: no key is called " + unknown + " (bound in the settings file): those bindings do nothing";
+        rt::log("%s", text.c_str());  // (into the log too, which F9's capture carries)
     }
     g_inputs_ready = true;
 }
 }  // namespace
 
-// Ports B to D: the host's other pads, through the pad inputs the settings
-// bind (the keyboard is port A's).
-maple::Controls other_player(unsigned port) {
+// A port's controller through the bindings (settings.hpp): any pad input
+// bound to a button or a digital stick direction; the stick with the dead
+// zone; each trigger's pressure, with an explicit trigger-to-trigger binding
+// routing that axis to the trigger chosen (an unmapped axis keeps its own
+// route). Port A also takes the keyboard's and the mouse's bindings and
+// always has a controller; the others are the host's other pads (Metropolis
+// Street Racer's 9611f55). While the menu is open it has the input: port A
+// stays connected with nothing pressed, the others are disconnected.
+maple::Controls pad_controls(unsigned port) {
     maple::Controls c;
     const qilin::host::Display::PadState p = g_display->pad_state(port);
-    if (!p.connected || (g_menu && g_menu->is_open())) return c;
-    c.connected = true;
-    if (!g_inputs_ready) look_up_controls();
+    c.connected = port == 0 || (p.connected && (!g_menu || !g_menu->is_open()));
+    if (!c.connected || (g_menu && g_menu->is_open())) return c;
+    if (!g_inputs_ready || (g_menu && g_menu->take_controls_changed())) look_up_controls();
+    using namespace qilin::host;
+    const uint32_t held = p.buttons | (p.lt > 0.5f ? uint32_t{kPadLT} : 0u) | (p.rt > 0.5f ? uint32_t{kPadRT} : 0u);
     bool on[kControlCount] = {};
-    for (unsigned k = 0; k < kControlCount; ++k)
-        for (const Input& in : g_inputs[k]) on[k] = on[k] || (in.kind == Binding::kPad && (p.buttons & in.pad));
+    const float source_pressure[] = {p.lt, p.rt};
+    float pressure[2] = {};
+    bool mapped[2] = {};
+    for (unsigned k = 0; k < kControlCount; ++k) {
+        for (const Input& in : g_inputs[k]) {
+            if (in.kind == Binding::kPad) {
+                // A trigger bound to any control no longer drives its native Dreamcast trigger.
+                if (in.pad == kPadLT || in.pad == kPadRT) mapped[in.pad == kPadRT ? 1u : 0u] = true;
+                if ((k == kCtlL || k == kCtlR) && (in.pad == kPadLT || in.pad == kPadRT)) {
+                    const unsigned source = in.pad == kPadRT ? 1u : 0u;
+                    const unsigned target = k == kCtlR ? 1u : 0u;
+                    pressure[target] = std::max(pressure[target], source_pressure[source]);
+                } else {
+                    on[k] |= (held & in.pad) != 0;
+                }
+            } else if (port == 0) {
+                if (in.kind == Binding::kKey) on[k] |= in.key >= 0 && g_display->key_down(in.key);
+                else if (in.kind == Binding::kMouse) on[k] |= (g_display->buttons() & kPadClick) != 0;
+            }
+        }
+    }
     static constexpr struct {
         Control control;
         uint16_t dc;
@@ -552,12 +652,17 @@ maple::Controls other_player(unsigned port) {
                     {kCtlUp, maple::kUp}, {kCtlDown, maple::kDown}, {kCtlLeft, maple::kLeft}, {kCtlRight, maple::kRight}};
     for (const auto& b : kButtons)
         if (on[b.control]) c.buttons |= b.dc;
+    for (unsigned i = 0; i < 2; ++i)
+        if (!mapped[i]) pressure[i] = std::max(pressure[i], source_pressure[i]);
+    // The pad's stick and triggers in full; a bound input all the way.
     const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    c.lt = on[kCtlL] ? 255 : byte(p.lt), c.rt = on[kCtlR] ? 255 : byte(p.rt);
+    c.lt = on[kCtlL] ? 255 : byte(pressure[0]), c.rt = on[kCtlR] ? 255 : byte(pressure[1]);
     float lx = p.lx, ly = p.ly;
     apply_stick_deadzone(lx, ly, g_settings.stick_deadzone);
     c.x = static_cast<uint8_t>(std::lround(std::clamp(lx, -1.0f, 1.0f) * 127.5f + 127.5f));
     c.y = static_cast<uint8_t>(std::lround(std::clamp(ly, -1.0f, 1.0f) * 127.5f + 127.5f));
+    if (on[kCtlStickLeft] != on[kCtlStickRight]) c.x = on[kCtlStickLeft] ? 0 : 255;
+    if (on[kCtlStickUp] != on[kCtlStickDown]) c.y = on[kCtlStickUp] ? 0 : 255;
     return c;
 }
 
@@ -570,48 +675,14 @@ maple::Controls controls(unsigned port) {
         apply_scripted(c, port);
         return c;
     }
-    if (port != 0) {
-        c = other_player(port);
-        if (!(g_menu && g_menu->is_open())) apply_scripted(c, port);
-        return c;
-    }
-    c.connected = true;  // port A always has a pad: the keyboard if nothing else
-    if (g_menu && g_menu->is_open()) return c;  // the menu has the input
-    if (!g_inputs_ready || (g_menu && g_menu->take_controls_changed())) look_up_controls();
-    const qilin::host::Display::PadState p = g_display->pad_state();
-    const uint32_t all = g_display->buttons();
-    bool on[kControlCount] = {};
-    for (unsigned k = 0; k < kControlCount; ++k)
-        for (const Input& in : g_inputs[k])
-            on[k] = on[k] || (in.kind == Binding::kPad && (p.buttons & in.pad)) || (in.kind == Binding::kKey && in.key >= 0 && g_display->key_down(in.key)) ||
-                    (in.kind == Binding::kMouse && (all & qilin::host::kPadClick));
-    static constexpr struct {
-        Control control;
-        uint16_t dc;
-    } kButtons[] = {{kCtlA, maple::kA}, {kCtlB, maple::kB}, {kCtlX, maple::kX}, {kCtlY, maple::kY}, {kCtlStart, maple::kStart},
-                    {kCtlUp, maple::kUp}, {kCtlDown, maple::kDown}, {kCtlLeft, maple::kLeft}, {kCtlRight, maple::kRight}};
-    for (const auto& b : kButtons)
-        if (on[b.control]) c.buttons |= b.dc;
-    // The pad's stick and triggers in full; a bound input all the way.
-    const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-    c.lt = on[kCtlL] ? 255 : byte(p.lt), c.rt = on[kCtlR] ? 255 : byte(p.rt);
-    float lx = p.lx, ly = p.ly;
-    apply_stick_deadzone(lx, ly, g_settings.stick_deadzone);
-    c.x = static_cast<uint8_t>(std::lround(std::clamp(lx, -1.0f, 1.0f) * 127.5f + 127.5f));
-    c.y = static_cast<uint8_t>(std::lround(std::clamp(ly, -1.0f, 1.0f) * 127.5f + 127.5f));
-    if (on[kCtlStickLeft] != on[kCtlStickRight]) c.x = on[kCtlStickLeft] ? 0 : 255;
-    if (on[kCtlStickUp] != on[kCtlStickDown]) c.y = on[kCtlStickUp] ? 0 : 255;
-    apply_scripted(c, 0);
+    c = pad_controls(port);
+    if (!(g_menu && g_menu->is_open())) apply_scripted(c, port);
     return c;
 }
 
 void poll() {
     if (!g_display || std::this_thread::get_id() != g_thread) return;
-    if (!g_display->poll()) {
-        if (g_renderer) g_renderer->save_pipelines();  // (nothing runs after _Exit)
-        std::fflush(nullptr);
-        std::_Exit(0);
-    }
+    if (!g_display->poll()) quit();
     // Full screen as last left (F11, Alt+Enter), kept for the next start.
     if (g_display->take_fullscreen_changed() && g_display->fullscreen() != g_settings.fullscreen) {
         g_settings.fullscreen = g_display->fullscreen();

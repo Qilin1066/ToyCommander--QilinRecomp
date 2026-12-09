@@ -82,7 +82,7 @@ You need CMake 3.25 or later and one of:
 | Apple Clang | Xcode 16 | |
 | MSVC | Visual Studio 2022 17.10 | |
 
-SDL3, the Vulkan headers, volk and Dear ImGui are fetched and pinned at configure time. On Linux, SDL3 needs the X11, Wayland and sound development packages listed in `.github/workflows/ci.yml`.
+SDL3, the Vulkan headers, volk, Dear ImGui and libchdr are fetched and pinned at configure time, and AMD FSR 1's and SMAA's files are downloaded and checked by SHA-256 (into the build folder's `third_party`). On Linux, SDL3 needs the X11, Wayland and sound development packages listed in `.github/workflows/ci.yml`.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -154,8 +154,8 @@ After changing a native, run `python3 tools/check/native_footprints.py`; CI fail
 | `host/` | The window, Vulkan 1.3 device, display, sound output and data folder |
 | `toycommander/src/` | Toy Commander's own: its addresses (`build.hpp`), natives and game code |
 | `toyracer/src/` | Toy Racer's own, the same |
-| `tools/check/` | The decoder cross-check, the native checks, the Windows launcher check |
-| `tools/player-kit/` | Each game's Windows download |
+| `tools/check/` | The decoder cross-check (`verify_decoder.py`) and the native checks (`check_natives.py`, `native_footprints.py`) |
+| `tools/player-kit/` | Each game's downloads (Windows, Linux, macOS, and the iOS kit inside the Mac app) and their launcher |
 | `tools/dcref/` | Measures the FPU's approximate instructions and the PowerVR2's fog against a Dreamcast emulator run as a black box (Linux developer tool; the emulator is fetched, never committed) |
 | `docs/` | Design notes: the roadmap, the disc, the code analysis, the recompiler core, the runtime. Toy Racer's are in `docs/toyracer/`, with [the notes from its earlier repository](docs/toyracer/notes-from-its-repo.md) |
 

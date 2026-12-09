@@ -38,57 +38,93 @@ class AudioQueue {
 public:
     AudioQueue(size_t target_frames, size_t cap_frames) { set_limits(target_frames, cap_frames); }
 
-    size_t size() const { return (data_.size() - head_) / 2; }
+    size_t size() const { return queued_; }
     bool playing() const { return playing_; }
     void set_limits(size_t target_frames, size_t cap_frames) { target_ = std::max(size_t{1}, target_frames), cap_ = std::max(cap_frames, target_); }
 
-    // Add sound. Over the cap, the oldest goes, down to the target: returns how many frames that was.
+    // Add sound. Over the cap, the oldest goes, down to the target.
     size_t push(const int16_t* lr, size_t frames) {
         if (!frames) return 0;
-        const size_t before = size();
         size_t dropped = 0;
-        if (frames > cap_ || before > cap_ - frames) {
-            dropped = before + frames - target_;
+        if (frames > cap_ || queued_ > cap_ - frames) {
+            dropped = queued_ + frames - target_;
             if (frames >= target_) {
-                // A large batch never allocates more than the retained target.
-                data_.assign(lr + (frames - target_) * 2, lr + frames * 2);
-                head_ = 0;
-                return dropped;
+                lr += (frames - target_) * 2;
+                frames = target_;
+                head_ = queued_ = 0;
+            } else {
+                advance(dropped);
             }
-            head_ += dropped * 2;
         }
-        if (head_ > 0 && (head_ * 2 >= data_.size() || data_.size() + frames * 2 > cap_ * 2)) {
-            data_.erase(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(head_));
+        const size_t needed = queued_ + frames;
+        if (needed > capacity()) {
+            std::vector<int16_t> larger(std::min(cap_, std::max(needed, capacity() * 2)) * 2);
+            size_t offset = 0;
+            segments(queued_, [&](const int16_t* src, size_t n) {
+                std::memcpy(larger.data() + offset * 2, src, n * 2 * sizeof(int16_t));
+                offset += n;
+            });
+            data_.swap(larger);
             head_ = 0;
         }
-        data_.insert(data_.end(), lr, lr + frames * 2);
+        const size_t tail = wrap(head_ + queued_);
+        const size_t first = std::min(frames, capacity() - tail);
+        std::memcpy(data_.data() + tail * 2, lr, first * 2 * sizeof(int16_t));
+        if (first < frames) std::memcpy(data_.data(), lr + first * 2, (frames - first) * 2 * sizeof(int16_t));
+        queued_ = needed;
         return dropped;
     }
 
-    // Take up to `frames` for the device: none until the target's worth is there (at the start, and
-    // after running dry). Returns how many were written to `out`; `ran_dry` is set when the device
-    // wanted more than there was while playing.
-    size_t pull(int16_t* out, size_t frames, bool& ran_dry) {
+    // Deliver up to two contiguous spans, oldest first. The sink consumes
+    // the samples by return, without retaining pointers into the queue.
+    template <class Sink>
+    size_t drain(size_t frames, bool& ran_dry, Sink&& sink) {
         ran_dry = false;
         if (!frames) return 0;
         if (!playing_) {
-            if (size() < target_) return 0;
+            // An oversized callback can exceed the queue's capacity after
+            // a device change. Start with available audio in that case.
+            const size_t minimum = frames <= cap_ ? std::max(target_, frames) : target_;
+            if (queued_ < minimum) return 0;
             playing_ = true;
         }
-        const size_t n = std::min(frames, size());
-        if (n) std::memcpy(out, data_.data() + head_, n * 2 * sizeof(int16_t));
-        head_ += n * 2;
-        if (n < frames) playing_ = false, ran_dry = true;
-        return n;
+        const size_t count = std::min(frames, queued_);
+        segments(count, sink);
+        advance(count);
+        if (count < frames) playing_ = false, ran_dry = true;
+        return count;
     }
 
-    void clear() { data_.clear(), head_ = 0, playing_ = false; }
+    size_t pull(int16_t* out, size_t frames, bool& ran_dry) {
+        return drain(frames, ran_dry, [&](const int16_t* src, size_t n) {
+            std::memcpy(out, src, n * 2 * sizeof(int16_t));
+            out += n * 2;
+        });
+    }
+
+    void clear() { head_ = queued_ = 0, playing_ = false; }
 
 private:
     std::vector<int16_t> data_;
-    size_t head_ = 0;  // index of the oldest sample
+    size_t head_ = 0, queued_ = 0;  // in stereo frames
     size_t target_, cap_;
     bool playing_ = false;
+
+    size_t capacity() const { return data_.size() / 2; }
+    size_t wrap(size_t at) const { return at < capacity() ? at : at - capacity(); }
+
+    void advance(size_t frames) {
+        queued_ -= frames;
+        head_ = queued_ ? wrap(head_ + frames) : 0;
+    }
+
+    template <class Sink>
+    void segments(size_t count, Sink&& sink) const {
+        if (!count) return;
+        const size_t first = std::min(count, capacity() - head_);
+        sink(data_.data() + head_ * 2, first);
+        if (first < count) sink(data_.data(), count - first);
+    }
 };
 
 class AudioOut {
@@ -100,7 +136,7 @@ public:
     // On the playback device of that name (empty: the system's default, followed when it changes);
     // one that isn't there is reported and the default used. Playback outages are reported and
     // retried; the game keeps running.
-    explicit AudioOut(std::string device = {});
+    explicit AudioOut(std::string device = {}, unsigned initial_rate = 32000);
     // The playback devices' names, for choosing one (the settings menu).
     static std::vector<std::string> playback_devices();
     ~AudioOut();
@@ -112,6 +148,13 @@ public:
 
     void set_volume(unsigned percent, bool muted = false);
 
+    // Now and then from the thread that pushes (it keeps its own count): a
+    // device that stopped asking for sound for a second (unplugged, lost) is
+    // left for the system's default. Returns what changed, for the log
+    // (empty: nothing). With no device at all, push tries again each second.
+    std::string keep_playing();
+    // Tests: the device stops asking for sound, as an unplugged one does.
+    void stop_device_for_test();
     // The device stopped (true) or playing again: for an app sent to the
     // background (iPadOS). A device opened again meanwhile stays as asked.
     void set_paused(bool paused);
@@ -143,15 +186,18 @@ private:
     std::atomic<uint64_t> outage_us_{0};
 
     SDL_AudioStream* stream_ = nullptr;
-    unsigned rate_ = 0;
-    std::string device_;           // the device asked for by name; empty: the default
+    std::string device_;          // the device asked for by name; empty: the default
     bool device_missing_ = false;  // it wasn't there (reported once)
+    bool fallback_ = false;        // the named device stopped: the default for the rest of the run
+    std::atomic<uint64_t> feeds_{0};  // the device's callbacks so far
+    uint64_t feeds_seen_ = 0, checked_ns_ = 0;  // keep_playing's own
+    unsigned silent_ = 0;
+    unsigned rate_ = 0;
     double target_ms_ = kTargetMs, device_period_ms_ = 0;
     double smoothed_ms_ = kTargetMs, ratio_ = 1.0;  // the pushing thread's own
     // SDL stream lock protects the queue, format and resampler state, including callbacks.
     float gain_ = 1.0f;
     AudioQueue queue_{0, 0};
-    std::vector<int16_t> feeding_;  // the device thread's own
     std::atomic<uint64_t> sum_us_{0}, dropped_us_{0};
     std::atomic<uint32_t> max_us_{0}, pushes_{0}, empty_{0}, dropped_{0}, ratio_ppm_{1000000}, callbacks_{0};
 };

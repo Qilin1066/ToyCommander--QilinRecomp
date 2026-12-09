@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <cstring>
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
+
 #include "guest.hpp"
 
 namespace dreamcast::texture {
@@ -24,21 +28,20 @@ constexpr uint32_t rgb565(uint32_t t) { return rgba(x5(t >> 11), x6((t >> 5) & 6
 constexpr uint32_t argb4444(uint32_t t) { return rgba(x4((t >> 8) & 15u), x4((t >> 4) & 15u), x4(t & 15u), x4(t >> 12)); }
 constexpr uint32_t argb8888(uint32_t t) { return rgba((t >> 16) & 255u, (t >> 8) & 255u, t & 255u, t >> 24); }
 
-uint32_t texel16(uint32_t fmt, uint32_t t) {
-    switch (fmt) {
-    case kArgb1555: return argb1555(t);
-    case kRgb565: return rgb565(t);
-    default: return argb4444(t);
-    }
+template <uint32_t Format>
+constexpr uint32_t texel16(uint32_t t) {
+    if constexpr (Format == kArgb1555) return argb1555(t);
+    else if constexpr (Format == kRgb565) return rgb565(t);
+    else return argb4444(t);
 }
-// Calls f with the conversion of a 16-bit format, a type of its own each,
-// so a loop in f is compiled once a format, with no choice a texel.
+
+// Choose the format outside the pixel loop for both scalar and SIMD decoding.
 template <class F>
 void with_texel16(uint32_t fmt, F&& f) {
     switch (fmt) {
-    case kArgb1555: return f([](uint32_t t) { return argb1555(t); });
-    case kRgb565: return f([](uint32_t t) { return rgb565(t); });
-    default: return f([](uint32_t t) { return argb4444(t); });
+    case kArgb1555: return f.template operator()<kArgb1555>();
+    case kRgb565: return f.template operator()<kRgb565>();
+    default: return f.template operator()<kArgb4444>();
     }
 }
 
@@ -77,24 +80,40 @@ uint32_t level_offset(const Params& p, uint32_t s) {
     return t * 2;
 }
 
-uint32_t clamp8(float v) { return static_cast<uint32_t>(std::clamp(v, 0.0f, 255.0f)); }
+// A channel in 32nds, clamped to 0-255 and its fraction dropped.
+uint32_t clamp8(int32_t thirty_seconds) { return static_cast<uint32_t>(std::clamp(thirty_seconds, 0, 255 * 32)) >> 5; }
 
-// YUV422: texel pairs share U and V. The conversion is the hardware manual's.
+// YUV422: texel pairs share U and V. The conversion is the hardware manual's,
+// whose factors (1.375, 0.34375, 0.6875, 1.71875) are all in 32nds: in whole
+// numbers it's the same to the bit as in floats, and cheaper (movies are
+// YUV textures, converted a frame at a time).
 void yuv_pair(uint32_t w0, uint32_t w1, uint32_t* out) {
-    const float u = float(w0 & 255u) - 128.0f, v = float(w1 & 255u) - 128.0f;
-    const float ys[2] = {float(w0 >> 8), float(w1 >> 8)};
-    for (int k = 0; k < 2; ++k) {
-        const float y = ys[k];
-        out[k] = rgba(clamp8(y + 1.375f * v), clamp8(y - 0.34375f * u - 0.6875f * v), clamp8(y + 1.71875f * u), 255u);
-    }
+    const int32_t u = int32_t(w0 & 255u) - 128, v = int32_t(w1 & 255u) - 128;
+    const int32_t red = 44 * v, green = -11 * u - 22 * v, blue = 55 * u;
+    const int32_t ys[2] = {int32_t(w0 >> 8) * 32, int32_t(w1 >> 8) * 32};
+    for (int k = 0; k < 2; ++k) out[k] = rgba(clamp8(ys[k] + red), clamp8(ys[k] + green), clamp8(ys[k] + blue), 255u);
 }
 
+}  // namespace
+
+namespace {
+// v's low 16 bits moved to the even bit positions (bit k to bit 2k).
+constexpr uint32_t spread(uint32_t v) {
+    v &= 0xFFFFu;
+    v = (v | v << 8) & 0x00FF00FFu;
+    v = (v | v << 4) & 0x0F0F0F0Fu;
+    v = (v | v << 2) & 0x33333333u;
+    return (v | v << 1) & 0x55555555u;
+}
 }  // namespace
 
 uint32_t twiddle(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const uint32_t m = std::min(w, h);
     uint32_t i = 0;
-    for (uint32_t bit = 0; (1u << bit) < m; ++bit) i |= ((y >> bit) & 1u) << (2 * bit) | ((x >> bit) & 1u) << (2 * bit + 1);
+    // The low bits of y and x, interleaved (y in the even bits), as many as m's side has.
+    if (m != 0 && !(m & (m - 1)) && m <= 0x10000u) i = spread(y & (m - 1)) | spread(x & (m - 1)) << 1;
+    else
+        for (uint32_t bit = 0; (1u << bit) < m; ++bit) i |= ((y >> bit) & 1u) << (2 * bit) | ((x >> bit) & 1u) << (2 * bit + 1);
     // A rectangle is a row of squares along its longer side.
     if (w > h) i += (x / m) * m * m;
     else if (h > w) i += (y / m) * m * m;
@@ -103,6 +122,12 @@ uint32_t twiddle(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
 
 void twiddle_tables(uint32_t w, uint32_t h, uint32_t* cols, uint32_t* rows) {
     const uint32_t m = std::min(w, h);
+    if (m && !(m & (m - 1)) && m <= 0x10000u) {
+        const uint32_t mask = m - 1;
+        for (uint32_t x = 0; x < w; ++x) cols[x] = (spread(x & mask) << 1) + (x & ~mask) * m;
+        for (uint32_t y = 0; y < h; ++y) rows[y] = spread(y & mask) + (y & ~mask) * m;
+        return;
+    }
     const auto spread = [m](uint32_t v, uint32_t shift) {  // v's bits below m, every other place from `shift`
         uint32_t i = 0;
         for (uint32_t bit = 0; (1u << bit) < m; ++bit) i |= ((v >> bit) & 1u) << (2 * bit + shift);
@@ -111,6 +136,116 @@ void twiddle_tables(uint32_t w, uint32_t h, uint32_t* cols, uint32_t* rows) {
     for (uint32_t x = 0; x < w; ++x) cols[x] = spread(x, 1) + (w > h ? (x / m) * m * m : 0u);
     for (uint32_t y = 0; y < h; ++y) rows[y] = spread(y, 0) + (h > w ? (y / m) * m * m : 0u);
 }
+
+namespace {
+
+template <class Fetch>
+void decode_twiddled(uint32_t w, uint32_t h, uint32_t* out, Fetch fetch) {
+    uint32_t cols[kMaxSide], rows[kMaxSide];
+    twiddle_tables(w, h, cols, rows);
+    if ((w & 3u) || (h & 3u)) {
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x) out[y * w + x] = fetch(cols[x] + rows[y]);
+        return;
+    }
+
+    // All 16 texels of a 4x4 Morton tile are contiguous. Decode four
+    // raster rows together, with the high bits of the input address shared.
+    const auto row = [&](uint32_t* dst, uint32_t i) {
+        dst[0] = fetch(i);
+        dst[1] = fetch(i + 2);
+        dst[2] = fetch(i + 8);
+        dst[3] = fetch(i + 10);
+    };
+    for (uint32_t y = 0; y < h; y += 4) {
+        for (uint32_t x = 0; x < w; x += 4) {
+            uint32_t* dst = out + y * w + x;
+            const uint32_t i = cols[x] + rows[y];
+            row(dst, i);
+            row(dst + w, i + 1);
+            row(dst + w * 2, i + 4);
+            row(dst + w * 3, i + 5);
+        }
+    }
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
+__m128i expand5(__m128i v) { return _mm_or_si128(_mm_slli_epi16(v, 3), _mm_srli_epi16(v, 2)); }
+__m128i expand6(__m128i v) { return _mm_or_si128(_mm_slli_epi16(v, 2), _mm_srli_epi16(v, 4)); }
+__m128i expand4(__m128i v) { return _mm_or_si128(_mm_slli_epi16(v, 4), v); }
+
+// Eight packed pixels to two vectors of RGBA8. All lanes are little-endian.
+template <uint32_t Format>
+void decode8(__m128i packed, uint32_t* first, uint32_t* second) {
+    constexpr int shift_r = Format == kRgb565 ? 11 : Format == kArgb1555 ? 10 : 8;
+    constexpr int shift_g = Format == kArgb4444 ? 4 : 5;
+    const auto field = [&](int mask, __m128i v) { return _mm_and_si128(v, _mm_set1_epi16(static_cast<short>(mask))); };
+    __m128i r, g, b, a;
+    if constexpr (Format == kArgb4444) {
+        r = expand4(field(15, _mm_srli_epi16(packed, shift_r)));
+        g = expand4(field(15, _mm_srli_epi16(packed, shift_g)));
+        b = expand4(field(15, packed));
+        a = expand4(_mm_srli_epi16(packed, 12));
+    } else {
+        r = expand5(field(31, _mm_srli_epi16(packed, shift_r)));
+        b = expand5(field(31, packed));
+        if constexpr (Format == kRgb565) {
+            g = expand6(field(63, _mm_srli_epi16(packed, shift_g)));
+            a = _mm_set1_epi16(255);
+        } else {
+            g = expand5(field(31, _mm_srli_epi16(packed, shift_g)));
+            a = field(255, _mm_srai_epi16(packed, 15));
+        }
+    }
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i rg = _mm_unpacklo_epi8(_mm_packus_epi16(r, zero), _mm_packus_epi16(g, zero));
+    const __m128i ba = _mm_unpacklo_epi8(_mm_packus_epi16(b, zero), _mm_packus_epi16(a, zero));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(first), _mm_unpacklo_epi16(rg, ba));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(second), _mm_unpackhi_epi16(rg, ba));
+}
+
+// Morton order has two adjacent columns of each 2x2 block together. Put
+// their first row before the second so each 32-bit lane is a pair of pixels.
+__m128i morton_pairs(const uint8_t* src) {
+    const __m128i packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+    constexpr int raster = _MM_SHUFFLE(3, 1, 2, 0);
+    return _mm_shufflehi_epi16(_mm_shufflelo_epi16(packed, raster), raster);
+}
+#endif
+
+template <uint32_t Format>
+void decode_raster16(const uint8_t* src, uint32_t* dst, uint32_t width) {
+    uint32_t x = 0;
+#if defined(__x86_64__) || defined(_M_X64)
+    for (; width - x >= 8; x += 8) {
+        const auto packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + 2 * x));
+        decode8<Format>(packed, dst + x, dst + x + 4);
+    }
+#endif
+    for (; x < width; ++x) dst[x] = texel16<Format>(rd16(src, x));
+}
+
+template <uint32_t Format>
+void decode_twiddled16(uint32_t w, uint32_t h, const uint8_t* src, uint32_t* out) {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (!(w & 3u) && !(h & 3u)) {
+        uint32_t cols[kMaxSide], rows[kMaxSide];
+        twiddle_tables(w, h, cols, rows);
+        for (uint32_t y = 0; y < h; y += 4)
+            for (uint32_t x = 0; x < w; x += 4) {
+                const uint8_t* tile = src + 2 * (cols[x] + rows[y]);
+                const auto left = morton_pairs(tile), right = morton_pairs(tile + 16);
+                uint32_t* dst = out + y * w + x;
+                decode8<Format>(_mm_unpacklo_epi32(left, right), dst, dst + w);
+                decode8<Format>(_mm_unpackhi_epi32(left, right), dst + 2 * w, dst + 3 * w);
+            }
+        return;
+    }
+#endif
+    decode_twiddled(w, h, out, [&](uint32_t i) { return texel16<Format>(rd16(src, i)); });
+}
+
+}  // namespace
 
 uint32_t bytes(const Params& p) {
     const uint32_t fmt = format(p.tcw);
@@ -144,20 +279,34 @@ void decode_level(const Params& p, const uint8_t* data, uint32_t level, uint32_t
     if (vq(p.tcw)) {
         // The codebook: 256 blocks of four 16-bit texels, in twiddled order
         // ((0,0), (0,1), (1,0), (1,1) as x, y).
-        uint32_t book[256][4];
-        for (uint32_t e = 0; e < 256; ++e)
-            for (uint32_t k = 0; k < 4; ++k) book[e][k] = texel16(fmt, rd16(data, e * 4 + k));
         if (w == 1) {  // a block's first texel
-            out[0] = book[d[0]][0];
+            with_texel16(fmt, [&]<uint32_t Format> { out[0] = texel16<Format>(rd16(data, d[0] * 4u)); });
             return;
         }
         if (w > 2 * kMaxSide || h > 2 * kMaxSide) unsupported(p);
+        uint32_t book[256][4];  // two complete raster rows per entry
+        with_texel16(fmt, [&]<uint32_t Format> {
+#if defined(__x86_64__) || defined(_M_X64)
+            for (uint32_t e = 0; e < 256; e += 2)
+                decode8<Format>(morton_pairs(data + e * 8), book[e], book[e + 1]);
+#else
+            for (uint32_t e = 0; e < 256; ++e) {
+                const uint32_t i = e * 4;
+                book[e][0] = texel16<Format>(rd16(data, i));
+                book[e][1] = texel16<Format>(rd16(data, i + 2));
+                book[e][2] = texel16<Format>(rd16(data, i + 1));
+                book[e][3] = texel16<Format>(rd16(data, i + 3));
+            }
+#endif
+        });
         uint32_t cols[kMaxSide], rows[kMaxSide];
         twiddle_tables(w / 2, h / 2, cols, rows);
         for (uint32_t y = 0; y < h; y += 2)
             for (uint32_t x = 0; x < w; x += 2) {
                 const uint32_t* b = book[d[cols[x / 2] + rows[y / 2]]];
-                out[y * w + x] = b[0], out[(y + 1) * w + x] = b[1], out[y * w + x + 1] = b[2], out[(y + 1) * w + x + 1] = b[3];
+                uint32_t* dst = out + y * w + x;
+                std::memcpy(dst, b, 2 * sizeof(uint32_t));
+                std::memcpy(dst + w, b + 2, 2 * sizeof(uint32_t));
             }
         return;
     }
@@ -165,21 +314,17 @@ void decode_level(const Params& p, const uint8_t* data, uint32_t level, uint32_t
         if (!p.palette) unsupported(p);
         const uint32_t base = palette_base(p.tcw), half = level_start(p, w) & 1u;  // a 4-bit level that starts at a high nibble
         if (w > kMaxSide || h > kMaxSide) unsupported(p);
-        uint32_t cols[kMaxSide], rows[kMaxSide];
-        twiddle_tables(w, h, cols, rows);
         // The entries this texture can use, converted once.
         uint32_t lut[256];
         const uint32_t entries = fmt == kPalette8 ? 256u : 16u;
         for (uint32_t n = 0; n < entries; ++n) lut[n] = palette_entry(p, base + n);
         if (fmt == kPalette8) {
-            for (uint32_t y = 0; y < h; ++y)
-                for (uint32_t x = 0; x < w; ++x) out[y * w + x] = lut[d[cols[x] + rows[y]]];
+            decode_twiddled(w, h, out, [&](uint32_t i) { return lut[d[i]]; });
         } else {
-            for (uint32_t y = 0; y < h; ++y)
-                for (uint32_t x = 0; x < w; ++x) {
-                    const uint32_t i = cols[x] + rows[y] + half;
-                    out[y * w + x] = lut[(d[i / 2] >> ((i & 1u) * 4)) & 15u];
-                }
+            decode_twiddled(w, h, out, [&](uint32_t i) {
+                i += half;
+                return lut[(d[i / 2] >> ((i & 1u) * 4)) & 15u];
+            });
         }
         return;
     }
@@ -195,17 +340,17 @@ void decode_level(const Params& p, const uint8_t* data, uint32_t level, uint32_t
     }
     if (twiddled(p.tcw)) {
         if (w > kMaxSide || h > kMaxSide) unsupported(p);
-        uint32_t cols[kMaxSide], rows[kMaxSide];
-        twiddle_tables(w, h, cols, rows);
-        with_texel16(fmt, [&](auto conv) {
-            for (uint32_t y = 0; y < h; ++y)
-                for (uint32_t x = 0; x < w; ++x) out[y * w + x] = conv(rd16(d, cols[x] + rows[y]));
-        });
+        with_texel16(fmt, [&]<uint32_t Format> { decode_twiddled16<Format>(w, h, d, out); });
         return;
     }
-    with_texel16(fmt, [&](auto conv) {
-        for (uint32_t y = 0; y < h; ++y)
-            for (uint32_t x = 0; x < w; ++x) out[y * w + x] = x < row ? conv(rd16(d, y * row + x)) : 0u;
+    const uint32_t visible = std::min(w, row);
+    with_texel16(fmt, [&]<uint32_t Format> {
+        for (uint32_t y = 0; y < h; ++y) {
+            const uint8_t* src = d + y * row * 2;
+            uint32_t* dst = out + y * w;
+            decode_raster16<Format>(src, dst, visible);
+            if (visible < w) std::fill(dst + visible, dst + w, 0u);
+        }
     });
 }
 

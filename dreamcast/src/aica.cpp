@@ -95,9 +95,19 @@ uint32_t hw(unsigned port, unsigned word) {
     std::memcpy(&v, g_regs + 0x80u * port + 4 * word, 4);
     return v;
 }
+void store_register(uint32_t off, uint32_t old, uint32_t value) {
+    const uint32_t word = (off & 0x7Fu) / 4;
+    const bool channels = off < 0x2000u;
+    const bool key = channels && word == 0 && (value & 0x8000u);
+    const bool affects_mix = channels ? (word <= 3 || word == 6 || word == 9 || word == 10)
+                                      : (off == 0x2800u || off == 0x2040u || off == 0x2044u);
+    if (key || (affects_mix && (old & 0xFFFFu) != (value & 0xFFFFu))) sound::sync();
+    if (key) value &= ~0x8000u;  // KYONEX is a strobe, KYONB is retained.
+    std::memcpy(g_regs + off, &value, 4);
+    if (key) sound::key_execute();
+}
 void set_hw(unsigned port, unsigned word, uint32_t v) {
-    std::memcpy(g_regs + 0x80u * port + 4 * word, &v, 4);
-    if (word == 0 && (v & 0x8000u)) sound::key_execute();
+    store_register(0x80u * port + 4 * word, hw(port, word), v);
 }
 
 // A channel's registers from its copy (word 0 last, without KYONEX while
@@ -366,7 +376,9 @@ void driver_frame() {
         wr32(g_driver.previous + 4 * port, rd32(g_driver.positions + 4 * port));
         wr32(g_driver.positions + 4 * port, at);
         if (sound::finished(port) && !(hw(port, 0) & 0x200u)) {
-            set_hw(port, 0, hw(port, 0) & 0x87FFu);
+            // KYONB off and the KYONEX strobe: the stored word never keeps KYONEX, so it is
+            // written here, or the ended channel stays on and a later key-on (0x9C) misses it.
+            set_hw(port, 0, (hw(port, 0) & 0x07FFu) | 0x8000u);
             g_ram[g_driver.active + port] = 0;
         }
     }
@@ -402,19 +414,20 @@ void ram_write(uint32_t a, uint32_t v, unsigned n) {
     if (off == kFlag && v != 0 && g_driver_started) take_commands();
 }
 void ram_block(uint32_t a, const uint8_t* data, unsigned n) {
-    const uint32_t off = a - kRamLo;
-    if (off + n > kRamBytes) throw rt::Stop{rt::Stop::Unsupported, 0, a};
-    auto held = sound::lock();
-    std::memcpy(g_ram + off, data, n);
+    write_sound_ram_dma(a, {data, n}, {});
 }
 
 // The registers are 32-bit words on the G2 bus, of which the chip uses the
-// low 16 bits; accesses are 4 bytes wide.
+// low 16 bits. Bytes and halfwords are read and written within their word.
 uint32_t reg_read(uint32_t a, unsigned n) {
-    if (n != 4 || (a & 3u)) throw rt::Stop{rt::Stop::Unsupported, 0, a};
+    if ((n != 1 && n != 2 && n != 4) || (a & (n - 1u))) throw rt::Stop{rt::Stop::Unsupported, 0, a};
     auto held = sound::lock();
-    uint32_t v;
-    std::memcpy(&v, g_regs + (a - kRegLo), 4);
+    const uint32_t off = a - kRegLo;
+    // Preserve the access width for monitor reads with side effects.
+    const uint32_t word = off & ~3u;
+    if (word == 0x2810u || word == 0x2814u) return (off & 2u) ? 0 : sound::monitor(off, n);
+    uint32_t v = 0;
+    std::memcpy(&v, g_regs + off, n);
     return v;
 }
 
@@ -432,7 +445,7 @@ void start_driver() {
     if (table[0] == kDriver180.active && table[1] == kDriver180.messages && table[2] == kDriver180.positions) g_driver = kDriver180;
     else if (table[0] == kDriver190.active && table[1] == kDriver190.messages && table[2] == kDriver190.positions) g_driver = kDriver190;
     else throw rt::Stop{rt::Stop::Unsupported, 0, table[0]};  // a sound driver the stand-in doesn't know
-    if (std::getenv("QILIN_TRACE_SOUND")) std::fprintf(stderr, "sound: the driver is version %s\n", g_driver.version);
+    if (g_trace) std::fprintf(stderr, "sound: the driver is version %s\n", g_driver.version);
     g_driver_started = true;
     for (unsigned port = 0; port < 64; ++port)
         for (unsigned w = 0; w < kRegisters; ++w) set_shadow(port, w, rd32(g_driver.templ + 4 * w));
@@ -447,14 +460,15 @@ void start_driver() {
 }
 
 void reg_write(uint32_t a, uint32_t v, unsigned n) {
-    if (n != 4 || (a & 3u)) throw rt::Stop{rt::Stop::Unsupported, 0, a};
+    if ((n != 1 && n != 2 && n != 4) || (a & (n - 1u))) throw rt::Stop{rt::Stop::Unsupported, 0, a};
     auto held = sound::lock();
-    const uint32_t off = a - kRegLo;
-    uint32_t old;
-    std::memcpy(&old, g_regs + off, 4);
-    std::memcpy(g_regs + off, &v, 4);
-    if (off < 0x2000u && (off & 0x7Fu) == 0 && (v & 0x8000u)) sound::key_execute();  // the SH-4 keying channels itself
-    if (a == kArmReset && (old & 1u) && !(v & 1u)) start_driver();
+    const uint32_t off = (a - kRegLo) & ~3u;
+    uint32_t previous;
+    std::memcpy(&previous, g_regs + off, 4);
+    uint32_t value = previous;
+    std::memcpy(reinterpret_cast<uint8_t*>(&value) + (a & 3u), &v, n);
+    store_register(off, previous, value);
+    if (kRegLo + off == kArmReset && (previous & 1u) && !(value & 1u)) start_driver();
 }
 
 }  // namespace
@@ -464,6 +478,30 @@ void map_aica(const qilin::gdrom::Disc& disc) {
     sound::set_tick(driver_frame);
     rt::map({kRamLo, kRamLo + kRamBytes, "sound RAM", ram_read, ram_write, ram_block});
     rt::map({kRegLo, kRegLo + kRegBytes, "sound chip registers", reg_read, reg_write});
+}
+
+void write_sound_ram_dma(uint32_t address, std::span<const uint8_t> first, std::span<const uint8_t> second) {
+    const uint32_t off = address - kRamLo;
+    if (off >= kRamBytes || first.size() > kRamBytes - off || second.size() > kRamBytes - off - first.size())
+        throw rt::Stop{rt::Stop::Unsupported, 0, address};
+    auto held = sound::lock();
+    sound::sync();  // samples before a DMA refill still use the old ring contents
+    if (!first.empty()) std::memcpy(g_ram + off, first.data(), first.size());
+    if (!second.empty()) std::memcpy(g_ram + off + first.size(), second.data(), second.size());
+    const size_t end = off + first.size() + second.size();
+    if (g_driver_started && off <= kFlag && kFlag + 4 <= end && rd32(kFlag) != 0) take_commands();
+}
+
+bool read_sound_ram_dma(uint32_t address, std::span<uint8_t> first, std::span<uint8_t> second) {
+    const uint32_t off = address - kRamLo;
+    if (off >= kRamBytes || first.size() > kRamBytes - off || second.size() > kRamBytes - off - first.size())
+        throw rt::Stop{rt::Stop::Unsupported, 0, address};
+    auto held = sound::lock();
+    if (g_driver_started && off < g_driver.previous + 256u && off + first.size() + second.size() > g_driver.active)
+        return false;
+    if (!first.empty()) std::memcpy(first.data(), g_ram + off, first.size());
+    if (!second.empty()) std::memcpy(second.data(), g_ram + off + first.size(), second.size());
+    return true;
 }
 
 uint8_t* sound_ram() { return g_ram; }

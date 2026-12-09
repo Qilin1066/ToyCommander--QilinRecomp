@@ -21,9 +21,12 @@ inline constexpr uint32_t kDefaultTable = kBuild.heap_default_table;
 
 // 0x8C0B3E10: r5 bytes from r4, both rounded to 32 bytes.
 void init(uint32_t begin, uint32_t size);
-// 0x8C0B3EF2: a block of at least `bytes`, or 0.
+// 0x8C0B3EF2: a block of at least `bytes`, or 0 (also for a request larger than the heap,
+// which the guest's 32-bit arithmetic would wrap).
 uint32_t alloc(uint32_t bytes);
-// 0x8C0B3FC0: gives a block back (0 is ignored, as the guest ignores it).
+// 0x8C0B3FC0: gives a block back (0 is ignored, as the guest ignores it). A block the
+// allocator never gave out, or one already free, stops (rt::Stop, at the free's address),
+// as does a free list that no longer leads back to where its walk began.
 void release(uint32_t block);
 // The free list's total in bytes, headers excluded (what 0x8C0B3E6E reports).
 uint32_t free_bytes();

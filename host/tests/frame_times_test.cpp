@@ -21,6 +21,10 @@ static bool near(double a, double b) { return std::fabs(a - b) < 1e-3; }
 int main() {
     FrameTimes t;
     check(t.summary().frames == 0 && t.summary().fps == 0, "empty");
+    t.add(std::nan(""));
+    t.add(0);
+    t.add(-1);
+    check(t.size() == 0, "invalid frame times cannot poison the summary");
 
     // 990 frames at 16 ms and 10 at 50 ms: the 1% low is exactly the 50 ms frames.
     for (int i = 0; i < 990; ++i) t.add(16.0);
@@ -60,6 +64,17 @@ int main() {
     // The sound queue itself (frames of left and right; 40 aimed for, 80 the cap).
     {
         using qilin::host::AudioQueue;
+        AudioQueue large_callback(40, 80);
+        std::vector<int16_t> large_input(120), large_output(120);
+        bool large_dry = false;
+        large_callback.push(large_input.data(), 40);
+        check(large_callback.pull(large_output.data(), 60, large_dry) == 0 && !large_dry, "large callback waits for a full first buffer");
+        large_callback.push(large_input.data(), 20);
+        check(large_callback.pull(large_output.data(), 60, large_dry) == 60 && !large_dry, "large callback starts without immediately underrunning");
+        large_callback.clear();
+        large_callback.push(large_input.data(), 40);
+        large_output.resize(200);
+        check(large_callback.pull(large_output.data(), 100, large_dry) == 40 && large_dry, "a callback over capacity still gets available sound");
         AudioQueue q(40, 80);
         std::vector<int16_t> in(400), out(400);
         for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<int16_t>(i);
@@ -92,6 +107,42 @@ int main() {
         for (int i = 0; i < 20; ++i) dropped += q.push(in.data(), 5);
         check(q.size() <= 80 && dropped > 0 && q.pull(out.data(), 5, dry) == 5, "a catching-up burst is cut to the target");
         (void)got;
+    }
+
+    {
+        using qilin::host::AudioQueue;
+        AudioQueue queue(4, 8);
+        int16_t input[32], output[32]{};
+        for (size_t i = 0; i < std::size(input); ++i) input[i] = static_cast<int16_t>(i + 1);
+        bool dry = false;
+        queue.push(input, 6);
+        check(queue.pull(output, 4, dry) == 4 && !dry, "the ring advances by a partial pull");
+        queue.push(input + 12, 4);
+        size_t spans = 0, written = 0;
+        const size_t drained = queue.drain(6, dry, [&](const int16_t* data, size_t frames) {
+            ++spans;
+            std::copy_n(data, frames * 2, output + written);
+            written += frames * 2;
+        });
+        check(drained == 6 && spans == 2 && !dry && std::equal(output, output + 12, input + 8),
+              "the SDL-style drain gets both sides of a wrapped ring in order");
+
+        queue.clear();
+        queue.push(input, 6);
+        queue.pull(output, 4, dry);
+        queue.push(input + 12, 3);
+        queue.push(input + 18, 3);  // grow a ring that already wraps
+        check(queue.pull(output, 8, dry) == 8 && !dry && std::equal(output, output + 16, input + 8),
+              "ring growth preserves queued samples across the wrap");
+
+        queue.clear();
+        queue.push(input, 8);
+        queue.pull(output, 3, dry);
+        queue.set_limits(3, 4);
+        check(queue.size() == 5 && queue.push(input + 16, 2) == 4,
+              "lowering limits applies the new drop policy on the next push");
+        check(queue.pull(output, 3, dry) == 3 && !dry && std::equal(output, output + 6, input + 14),
+              "dropping stale samples keeps the newest old frame and the submitted frames");
     }
 
     if (failures) return EXIT_FAILURE;

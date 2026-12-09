@@ -99,6 +99,10 @@ void start_interrupts() {
         auto next = std::chrono::steady_clock::now();
         for (;;) {
             next += std::chrono::nanoseconds(kFrameNs);
+            // After a stall (the machine asleep, the thread starved) the next
+            // wake is from now, not a burst of wakes catching up on every
+            // frame missed: raise_blanks takes the missed frames as one anyway.
+            if (const auto now = std::chrono::steady_clock::now(); now - next > std::chrono::milliseconds(100)) next = now;
             std::this_thread::sleep_until(next);
             interrupt_pending();
         }

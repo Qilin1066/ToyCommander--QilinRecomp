@@ -31,11 +31,16 @@ struct Date {
 Date host_now() {
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
+    // A failed conversion would leave the year 1900 and the count wrapped below 1950; a host
+    // clock outside the console clock's range (1950 to 2099) would give a date it can't hold.
 #ifdef _WIN32
-    localtime_s(&tm, &t);
+    const bool converted = t != static_cast<std::time_t>(-1) && localtime_s(&tm, &t) == 0;
 #else
-    localtime_r(&t, &tm);
+    const bool converted = t != static_cast<std::time_t>(-1) && localtime_r(&t, &tm) != nullptr;
 #endif
+    if (!converted) rt::fatal("the host's clock can't be read as a local date");
+    if (tm.tm_year + 1900 < 1950 || tm.tm_year + 1900 > 2099)
+        rt::fatal("the host's clock says the year is %d, outside the console clock's 1950 to 2099", tm.tm_year + 1900);
     return {static_cast<uint32_t>(tm.tm_year + 1900), static_cast<uint32_t>(tm.tm_mon + 1), static_cast<uint32_t>(tm.tm_mday),
             static_cast<uint32_t>(tm.tm_hour), static_cast<uint32_t>(tm.tm_min), static_cast<uint32_t>(std::min(tm.tm_sec, 59))};
 }
@@ -95,7 +100,13 @@ void shinobi_rtc_get_date(rt::Context& c) {
 // (Toy Commander's lifted code never reaches its own.)
 void shinobi_rtc_date_to_count(rt::Context& c) {
     const uint32_t at = c.r[4];
-    const uint32_t years = rt::ld16(at) + 0xF862u, month = rt::ld8(at + 2);
+    // The year less 1950: the guest adds the 16-bit literal 0xF862 sign-extended, as mov.w loads
+    // it (and loads the year with mov.w, sign-extended too). Zero-extended, it counted 65,536
+    // years too many.
+    const uint32_t years = rt::ld16s(at) + 0xFFFFF862u, month = rt::ld8(at + 2);
+    // The month indexes the guest's 12-word table: any other would read past it (the guest
+    // code's own sum takes whatever is there). Stop, naming the month.
+    if (month < 1 || month > 12) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.rtc_date_to_count, month};
     const uint32_t shifted = years + 2;
     uint32_t days = years * 0x16Du + (shifted >> 2);
     if ((shifted & 3u) == 0 && month <= 2) --days;

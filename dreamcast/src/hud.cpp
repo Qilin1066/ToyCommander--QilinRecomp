@@ -87,17 +87,37 @@ float frame_coordinate(float value, float low, float high, float tile, float sca
            ((high - low) * scale - 2 * tile * ui);
 }
 
+namespace {
+constexpr ta::List kLists[] = {ta::kOpaque, ta::kOpaqueModifier, ta::kTranslucent, ta::kTranslucentModifier, ta::kPunchThrough};
+// Every strip of the scene, numbered as strip_number numbers it.
+template <class Visit>
+void for_each_strip(const ta::Scene& scene, Visit visit) {
+    size_t number = 0;
+    for (const ta::List list : kLists)
+        for (const ta::Strip& s : scene.strips(list)) visit(number++, s);
+}
+}  // namespace
+
+size_t strip_number(const ta::Scene& scene, ta::List list, size_t index) {
+    size_t before = 0;
+    for (const ta::List l : kLists) {
+        if (l == list) break;
+        before += scene.strips(l).size();
+    }
+    return before + index;
+}
+
 bool adjustment_frame(const ta::Scene& scene, const Rect& safe, float tile) {
     if (!(safe.width > 0 && safe.height > 0)) return false;
     unsigned edges = 0;
-    for (const auto& s : scene.strips) {
-        if (s.count < 3 || size_t(s.first) + s.count > scene.vertices.size()) continue;
+    for_each_strip(scene, [&](size_t, const ta::Strip& s) {
+        if (s.count < 3 || size_t(s.first) + s.count > scene.vertices.size()) return;
         const Box b = bounds(s, scene.vertices.data() + s.first);
         if (tile > 0) {
             const unsigned patch = frame_slice(b, safe, tile);
             if (s.textured || patch == 16u) edges |= patch; // native centre is an untextured gradient
         } else if (!s.textured) edges |= frame_edge(b, safe);
-    }
+    });
     return edges == (tile > 0 ? 511u : 15u);
 }
 
@@ -105,31 +125,33 @@ std::vector<Placement> place(const ta::Scene& scene, const Viewports& viewports,
                              unsigned height, float widening) {
     std::vector<Placement> result;
     if (!viewports.count) return result;
-    result.resize(scene.strips.size());
+    size_t total = 0;
+    for (const ta::List list : kLists) total += scene.strips(list).size();
+    result.resize(total);
     struct Group { Box box; unsigned player; std::vector<size_t> strips; };
     std::vector<Group> groups;
-    for (size_t i = 0; i < scene.strips.size(); ++i) {
-        const ta::Strip& s = scene.strips[i];
-        if (size_t(s.first) + s.count > scene.vertices.size()) continue;
+    // (Groups join across lists and in any order: what was sent first doesn't matter.)
+    for_each_strip(scene, [&](size_t i, const ta::Strip& s) {
+        if (size_t(s.first) + s.count > scene.vertices.size()) return;
         const ta::Vertex* v = scene.vertices.data() + s.first;
-        if (s.count < 3 || v[0].z < viewports.minimum_depth || v[0].z > viewports.maximum_depth) continue;
+        if (s.count < 3 || v[0].z < viewports.minimum_depth || v[0].z > viewports.maximum_depth) return;
         const Box b = bounds(s, v);
         if (viewports.preview && viewports.frame_tile > 0 && frame_slice(b, viewports.safe[0], viewports.frame_tile) &&
             (s.textured || frame_slice(b, viewports.safe[0], viewports.frame_tile) == 16u)) {
             result[i].player = 0;
             result[i].frame = result[i].frame_sliced = true;
-            continue;
+            return;
         }
         bool preview_sprite = viewports.preview && viewports.frame_tile > 0 && s.textured;
         for (unsigned k = 0; preview_sprite && k < s.count; ++k)
             preview_sprite = v[k].z == v[0].z && std::isfinite(v[k].x) && std::isfinite(v[k].y);
-        if (!overlay(width, s, v) && !preview_sprite) continue;
+        if (!overlay(width, s, v) && !preview_sprite) return;
         if (viewports.preview && !s.textured && frame_edge(b, viewports.safe[0])) {
             result[i].player = 0;
             result[i].frame = true;
             result[i].frame_vertical = b.x1 - b.x0 < b.y1 - b.y0;
             if (result[i].frame_vertical) result[i].x = (b.x0 + b.x1) * 0.5f * (widening - 1.0f);
-            continue;
+            return;
         }
         for (unsigned p = 0; p < std::min(viewports.count, 4u); ++p) {
             const Rect& r = viewports.player[p];
@@ -140,7 +162,7 @@ std::vector<Placement> place(const ta::Scene& scene, const Viewports& viewports,
             groups.push_back({b, p, {i}});
             break;
         }
-    }
+    });
     // Join neighbouring pieces transitively, including pieces drawn in different
     // lists/depths (an icon's background, its border and the text above it).
     for (size_t i = 0; i < groups.size(); ++i) {

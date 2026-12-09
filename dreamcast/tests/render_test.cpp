@@ -3,6 +3,8 @@
 // back. The renderer's part skips (exit 77) where there's no Vulkan 1.3
 // device, as on CI runners; the decoder's part always runs.
 #include <algorithm>
+#include <bit>
+#include <cstdarg>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,14 +14,67 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <thread>
 #include <vector>
 
 #include "qilin/host/display.hpp"
 #include "qilin/host/image.hpp"
+#include "aica.hpp"
+#include "bus.hpp"
+#include "guest.hpp"
+#include "memory.hpp"
+#include "pvr.hpp"
 #include "renderer.hpp"
+#include "sh4.hpp"
 #include "ta.hpp"
 #include "texture.hpp"
+#include "vram_layout.hpp"
+
+// The runtime's log, for pvr.cpp's messages (no runtime here).
+namespace qilin::rt {
+void log(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    std::vfprintf(stderr, format, args);
+    va_end(args);
+    std::fputc('\n', stderr);
+}
+}  // namespace qilin::rt
+
+// Use the production PVR and tile accelerator without linking the game.
+// The bus: RAM's other views only (bus.cpp's ram_view), where a DMA's word
+// path goes across a mirror's end; anything else stops the test.
+namespace qilin::rt {
+namespace {
+uint8_t* ram_view(uint32_t a, unsigned n) {
+    const uint32_t physical = a & 0x1FFFFFFFu, offset = physical & 0x00FFFFFFu;
+    if (a >= 0xE0000000u || (physical & 0x1C000000u) != 0x0C000000u || offset + n > kRamBytes) std::abort();
+    return g_mem + kRamLo + offset;
+}
+}  // namespace
+void map(const Device&) {}
+uint32_t bus_read(uint32_t a, unsigned n) {
+    uint32_t v = 0;
+    std::memcpy(&v, ram_view(a, n), n);
+    return v;
+}
+void bus_write(uint32_t a, uint32_t v, unsigned n) { std::memcpy(ram_view(a, n), &v, n); }
+void bus_write_block(uint32_t, const uint8_t*, unsigned) { std::abort(); }
+}
+namespace dreamcast {
+namespace {
+Dma2 channel2{};
+uint32_t completed_bytes = 0;
+}
+Dma2 dma_channel2() { return channel2; }
+void end_dma_channel2(uint32_t bytes) { completed_bytes = bytes; }
+void interrupt_pending() {}
+void write_sound_ram_dma(uint32_t, std::span<const uint8_t>, std::span<const uint8_t>) { std::abort(); }
+bool read_sound_ram_dma(uint32_t, std::span<uint8_t>, std::span<uint8_t>) { std::abort(); }
+}
+namespace dreamcast::maple { void start() { std::abort(); } }
+namespace dreamcast::video { void render() { std::abort(); } }
 
 namespace tex = dreamcast::texture;
 namespace ta = dreamcast::ta;
@@ -36,6 +91,216 @@ void expect(bool ok, const char* what) {
 
 // A texture control word: format, twiddled or not, address in 8-byte units.
 uint32_t tcw(uint32_t format, bool twiddled, uint32_t address = 0) { return format << 27 | (twiddled ? 0u : 1u << 26) | address >> 3; }
+
+void tile_accelerator() {
+    // An opaque list with 32-byte vertices, then a translucent list with
+    // 64-byte vertices. Split the transfer halfway through its first vertex.
+    constexpr uint32_t base = 0x10000, other = 0x20000;
+    uint32_t words[13 * 8]{};
+    words[0] = 4u << 29;
+    for (uint32_t i = 0; i < 3; ++i) {
+        uint32_t* v = words + (1 + i) * 8;
+        v[0] = (7u << 29) | (i == 2 ? 1u << 28 : 0u);
+        v[1] = std::bit_cast<uint32_t>(float(i));
+        v[6] = 0xFFFF0000;
+    }
+    words[5 * 8] = (4u << 29) | (uint32_t(ta::kTranslucent) << 24) | 0x18u;
+    for (uint32_t i = 0; i < 3; ++i) {
+        uint32_t* v = words + (6 + 2 * i) * 8;
+        v[0] = (7u << 29) | (i == 2 ? 1u << 28 : 0u);
+        v[1] = std::bit_cast<uint32_t>(float(i + 10));
+        v[8] = v[10] = std::bit_cast<uint32_t>(1.0f);  // opaque green in the second burst
+    }
+    const auto* data = reinterpret_cast<const uint8_t*>(words);
+    ta::list_init(base);
+    ta::feed(data, 7u * 32);
+    expect(ta::scene(base).vertices.size() == 3, "TA: a split vertex is held until its second burst");
+    ta::feed(data + 7u * 32, 6u * 32);
+    ta::list_init(other);
+    const auto& saved = ta::scene(base);
+    const auto& opaque = saved.strips(ta::kOpaque);
+    const auto& translucent = saved.strips(ta::kTranslucent);
+    expect(saved.vertices.size() == 6 && opaque.size() == 1 && translucent.size() == 1 &&
+               opaque[0].first == 0 && opaque[0].count == 3 && translucent[0].first == 3 &&
+               translucent[0].count == 3 && saved.vertices[3].x == 10.0f && saved.vertices[3].base[0][1] == 1.0f &&
+               saved.lists_ended == (1u << ta::kOpaque | 1u << ta::kTranslucent),
+           "TA: mixed burst sizes preserve complete strips in their hardware lists");
+    expect(ta::scene(other).vertices.empty() && ta::scene(other).strips(ta::kOpaque).empty(),
+           "TA: a new parameter buffer starts with empty lists");
+}
+
+// The parameter types the first test doesn't send: a sprite, a user tile clip
+// with a modifier volume, and a two-volume polygon in intensity colours.
+uint32_t fbits(float f) { return std::bit_cast<uint32_t>(f); }
+
+void tile_accelerator_sprites_and_volumes() {
+    constexpr uint32_t base = 0x30000;
+    ta::list_init(base);
+    // A textured sprite: its global parameters' base colour, then one 64-byte
+    // vertex with A, B, C and D's x and y (D's z on ABC's plane) and A, B and C's
+    // 16-bit texture coordinates (D's completing the parallelogram).
+    {
+        uint32_t w[8 + 16 + 8]{};
+        w[0] = 5u << 29 | 0x08u;
+        w[4] = 0xFF102030u;
+        uint32_t* v = w + 8;
+        v[0] = 7u << 29 | 1u << 28;
+        const float corners[11] = {0, 0, 2, 10, 0, 2, 10, 10, 2, 0, 10};
+        for (int k = 0; k < 11; ++k) v[1 + k] = fbits(corners[k]);
+        v[13] = 0x00000000u;   // A: u 0, v 0
+        v[14] = 0x3F800000u;   // B: u 1, v 0
+        v[15] = 0x3F803F80u;   // C: u 1, v 1
+        w[24] = 0;             // end of list
+        ta::feed(reinterpret_cast<const uint8_t*>(w), sizeof w);
+    }
+    // A user tile clip (tiles 2,1 to 5,3), then an opaque modifier volume's
+    // triangle, which takes it.
+    {
+        uint32_t w[8 + 8 + 16 + 8]{};
+        w[0] = 1u << 29;
+        w[4] = 2, w[5] = 1, w[6] = 5, w[7] = 3;
+        w[8] = 4u << 29 | uint32_t(ta::kOpaqueModifier) << 24;
+        uint32_t* v = w + 16;
+        v[0] = 7u << 29 | 1u << 28;
+        for (int k = 0; k < 9; ++k) v[1 + k] = fbits(float(k + 1));
+        w[32] = 0;
+        ta::feed(reinterpret_cast<const uint8_t*>(w), sizeof w);
+    }
+    // Two volumes, intensity colours (64-byte global parameters with each
+    // volume's face colour), then a strip of three 32-byte vertices.
+    {
+        uint32_t w[16 + 3 * 8 + 8]{};
+        w[0] = 4u << 29 | 0x40u | 0x20u;
+        const float face[8] = {1.0f, 0.5f, 1.0f, 0.25f, 0.5f, 1.0f, 0.0f, 1.0f};  // A R G B, each volume
+        for (int k = 0; k < 8; ++k) w[8 + k] = fbits(face[k]);
+        for (uint32_t i = 0; i < 3; ++i) {
+            uint32_t* v = w + 16 + i * 8;
+            v[0] = 7u << 29 | (i == 2 ? 1u << 28 : 0u);
+            v[1] = fbits(float(i)), v[2] = fbits(1.0f), v[3] = fbits(0.5f);
+            v[4] = fbits(0.5f), v[5] = fbits(1.0f);  // each volume's intensity
+        }
+        w[40] = 0;
+        ta::feed(reinterpret_cast<const uint8_t*>(w), sizeof w);
+    }
+    ta::list_init(base + 0x10000);
+    const ta::Scene& s = ta::scene(base);
+    const auto& opaque = s.strips(ta::kOpaque);
+    expect(opaque.size() == 2 && opaque[0].sprite && opaque[0].count == 4 && opaque[0].textured, "TA: a sprite is a strip of four");
+    if (opaque.size() == 2 && s.vertices.size() >= 7) {
+        const ta::Vertex* v = s.vertices.data() + opaque[0].first;
+        // The strip goes A, B, D, C: D is third.
+        expect(v[0].x == 0 && v[1].x == 10 && v[2].x == 0 && v[2].y == 10 && v[3].x == 10 && v[3].y == 10 && v[2].z == 2.0f,
+               "TA: a sprite's corners as a strip, D's depth on ABC's plane");
+        expect(v[1].u[0] == 1.0f && v[1].v[0] == 0.0f && v[3].u[0] == 1.0f && v[3].v[0] == 1.0f && v[2].u[0] == 0.0f && v[2].v[0] == 1.0f,
+               "TA: a sprite's 16-bit texture coordinates, D's completing the parallelogram");
+        expect(v[2].base[0][0] == 0x10 / 255.0f && v[2].base[0][2] == 0x30 / 255.0f && v[2].base[0][3] == 1.0f,
+               "TA: a sprite's colour from its global parameters");
+        const ta::Strip& two = opaque[1];
+        const ta::Vertex& t = s.vertices[two.first + 2];
+        expect(two.two_volumes && two.count == 3 && t.x == 2.0f && t.base[0][0] == 0.25f && t.base[0][1] == 0.5f && t.base[0][2] == 0.125f &&
+                   t.base[0][3] == 1.0f && t.base[1][0] == 1.0f && t.base[1][1] == 0.0f && t.base[1][2] == 1.0f && t.base[1][3] == 0.5f,
+               "TA: two volumes in intensity colours, each volume's face colour times its own intensity");
+    }
+    const auto& volumes = s.modifiers(ta::kOpaqueModifier);
+    expect(volumes.size() == 1 && volumes[0].count == 1 && volumes[0].first == 0 && s.modifier_triangles.size() == 9 &&
+               s.modifier_triangles[0] == 1.0f && s.modifier_triangles[8] == 9.0f,
+           "TA: a modifier volume's triangle");
+    expect(volumes.size() == 1 && volumes[0].clip[0] == 2 && volumes[0].clip[1] == 1 && volumes[0].clip[2] == 5 && volumes[0].clip[3] == 3 &&
+               opaque.size() == 2 && opaque[1].clip[2] == 5 && opaque[0].clip[2] == 0x3F,
+           "TA: the user tile clip in force when a volume or strip began");
+    expect(s.lists_ended == (1u << ta::kOpaque | 1u << ta::kOpaqueModifier), "TA: each list's end is recorded");
+}
+
+void graphics_dma() {
+    namespace rt = qilin::rt;
+    namespace dc = dreamcast;
+    rt::GuestMemory memory;
+    const bool ok = memory.reserve() && memory.commit(rt::kRamLo, rt::kRamBytes);
+    expect(ok, "graphics DMA: guest RAM is available");
+    if (!ok) return;
+    uint8_t* const previous = rt::g_mem;
+    rt::g_mem = memory.base();
+    uint8_t* const main_ram = memory.base() + rt::kRamLo;
+    constexpr uint32_t kRamSize = rt::kRamBytes;
+
+    constexpr uint32_t ram = 0x8CFFFFF0u;
+    constexpr uint32_t texture_boundary = 0x117FFFE0u;
+    constexpr uint32_t vram_boundary = 0x04FFFFE0u;
+    constexpr uint32_t bytes = 64;
+    uint8_t input[bytes];
+    for (uint32_t k = 0; k < bytes; ++k) input[k] = uint8_t(19 + k * 43);
+    std::memcpy(main_ram + kRamSize - 16, input, 16);
+    std::memcpy(main_ram, input + 16, bytes - 16);
+
+    dc::channel2 = {ram, bytes / 32, 0x12C1u, 1};
+    dc::completed_bytes = 0;
+    dc::set_pvr_register(0x005F6884u, 0);  // lower texture window: interleaved
+    dc::set_pvr_register(0x005F6888u, 1);  // upper texture window: linear
+    dc::set_pvr_register(0x005F6800u, texture_boundary);
+    dc::set_pvr_register(0x005F6804u, bytes);
+    dc::set_pvr_register(0x005F6808u, 1);
+    uint8_t interleaved[32];
+    dc::vram64_read(0x7FFFE0u, interleaved, sizeof interleaved);
+    expect(std::memcmp(interleaved, input, sizeof interleaved) == 0 &&
+               std::memcmp(dc::vram(), input + 32, 32) == 0,
+           "graphics DMA: channel 2 keeps byte order across RAM mirrors and texture modes");
+    expect(dc::completed_bytes == bytes && dc::pvr_register(0x005F6808u) == 0 &&
+               (dc::pvr_register(0x005F6900u) & (1u << 19)) != 0,
+           "graphics DMA: channel 2 finishes and raises its interrupt");
+
+    std::memset(main_ram + kRamSize - 16, 0, 16);
+    std::memset(main_ram, 0, bytes - 16);
+    dc::set_pvr_register(0x005F7C00u, vram_boundary);
+    dc::set_pvr_register(0x005F7C04u, ram);
+    dc::set_pvr_register(0x005F7C08u, bytes);
+    dc::set_pvr_register(0x005F7C0Cu, 1);  // VRAM to RAM
+    dc::set_pvr_register(0x005F7C14u, 1);
+    dc::set_pvr_register(0x005F7C18u, 1);
+    expect(std::memcmp(main_ram + kRamSize - 16, input, 16) == 0 &&
+               std::memcmp(main_ram, input + 16, bytes - 16) == 0,
+           "graphics DMA: bulk readback crosses the 64-bit to 32-bit view and a RAM mirror");
+    expect(dc::pvr_register(0x005F7C18u) == 0 && (dc::pvr_register(0x005F6900u) & (1u << 11)) != 0,
+           "graphics DMA: readback finishes and raises its interrupt");
+    // The first burst starts four bytes before the mode switch. The rest of
+    // that burst still uses the lower window, and only the next goes linear.
+    std::memcpy(main_ram + 0x100, input, bytes);
+    dc::channel2.sar = 0x8C000100u;
+    dc::set_pvr_register(0x005F6800u, texture_boundary + 28);
+    dc::set_pvr_register(0x005F6808u, 1);
+    dc::vram64_read(0x7FFFFCu, interleaved, sizeof interleaved);
+    expect(std::memcmp(interleaved, input, sizeof interleaved) == 0 &&
+               std::memcmp(dc::vram() + 28, input + 32, 32) == 0,
+           "graphics DMA: a contiguous transfer selects the texture mode at the start of each burst");
+    rt::g_mem = previous;
+}
+
+void vram_generations() {
+    namespace vram = dreamcast::vram_layout;
+    static vram::WriteGenerations generations;
+    constexpr uint32_t group = 128u << 10;
+    generations.mark(0, 4, 1);
+    generations.mark(vram::bank_bytes, 4, 2);
+    generations.mark(group - 4, 4, 3);
+    expect(generations.interleaved(0, 4) == 1 && generations.interleaved(4, 4) == 2,
+           "VRAM generations: partial range ignores later writes outside it and distinguishes banks");
+    expect(generations.interleaved(0, group * 2) == 3,
+           "VRAM generations: full groups include their last page");
+    generations.mark(group - 4, 8, 4);
+    expect(generations.interleaved(group * 2, 4) == 4,
+           "VRAM generations: writes spanning a group update both groups");
+    expect(generations.interleaved(vram::total_bytes - 2, 7) == 2 &&
+               generations.interleaved(0, vram::total_bytes) == 4,
+           "VRAM generations: wrapped and full-memory ranges read the correct generations");
+
+    generations.mark(64, 4, 5);
+    expect(generations.interleaved(0, 128) == 2 && generations.interleaved(128, 4) == 5,
+           "VRAM generations: an adjacent texture in the same page keeps its generation");
+    generations.mark(0, 4096, 6);
+    generations.mark(4096 - 4, 8, 7);
+    expect(generations.interleaved(128, 4) == 6 && generations.interleaved(8192 - 8, 16) == 7 &&
+               generations.interleaved(8192 + 128, 4) == 0,
+           "VRAM generations: whole-page stamps survive later partial writes, including a write across a page");
+}
 
 void decoder() {
     // Twiddling: (x, y) interleaves y's bits low, x's high; a 2:1 rectangle is two squares.
@@ -56,6 +321,32 @@ void decoder() {
         expect(same, "twiddle tables: twiddle's place for every texel, every size from 1x1 to 1024x1024");
     }
 
+    // Cover every packed word in every format. A scalar 1x1 decode of
+    // the same word is the reference for both vectorized layouts.
+    {
+        constexpr uint32_t width = 256, height = 256, count = width * height;
+        std::vector<uint8_t> raster(2 * count), morton(2 * count);
+        std::vector<uint32_t> output(count), reference(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t at = tex::twiddle(i % width, i / width, width, height);
+            raster[2 * i] = morton[2 * at] = static_cast<uint8_t>(i);
+            raster[2 * i + 1] = morton[2 * at + 1] = static_cast<uint8_t>(i >> 8);
+        }
+        for (const auto format : {tex::kArgb1555, tex::kRgb565, tex::kArgb4444}) {
+            tex::Params scalar;
+            scalar.width = scalar.height = 1, scalar.tcw = tcw(format, false);
+            for (uint32_t i = 0; i < count; ++i) tex::decode(scalar, raster.data() + 2 * i, &reference[i]);
+            tex::Params p;
+            p.width = width, p.height = height;
+            p.tcw = tcw(format, false);
+            tex::decode(p, raster.data(), output.data());
+            expect(output == reference, "packed texture: raster decoding matches each scalar word");
+            p.tcw = tcw(format, true);
+            tex::decode(p, morton.data(), output.data());
+            expect(output == reference, "packed texture: Morton decoding matches each scalar word");
+        }
+    }
+
     // RGB565, raster order, 8x8: texel k = k (so red/green/blue bits vary).
     {
         tex::Params p;
@@ -67,6 +358,72 @@ void decoder() {
         tex::decode(p, d.data(), out.data());
         expect(out[9] == 0xFFFF00FFu, "RGB565: red and blue full, opaque");  // R=255, G=0, B=255, A=255 (bytes R,G,B,A)
         expect(out[0] == 0xFF000000u, "RGB565: black, opaque");
+    }
+    {
+        // Compare both rectangle orientations with raster data using the
+        // per-texel addressing reference to build their Morton input.
+        for (const bool tall : {false, true}) {
+            tex::Params p;
+            p.width = tall ? 8u : 32u;
+            p.height = tall ? 32u : 8u;
+            p.tcw = tcw(tex::kRgb565, true);
+            std::vector<uint8_t> morton(tex::bytes(p)), raster(morton.size());
+            for (uint32_t y = 0; y < p.height; ++y) {
+                for (uint32_t x = 0; x < p.width; ++x) {
+                    const uint32_t i = y * p.width + x;
+                    const uint32_t at = tex::twiddle(x, y, p.width, p.height);
+                    const uint32_t rgb = (i * 733u) ^ (x << 9);
+                    raster[2 * i] = morton[2 * at] = uint8_t(rgb);
+                    raster[2 * i + 1] = morton[2 * at + 1] = uint8_t(rgb >> 8);
+                }
+            }
+            std::vector<uint32_t> tiled(p.width * p.height), reference(tiled.size());
+            tex::decode(p, morton.data(), tiled.data());
+            p.tcw = tcw(tex::kRgb565, false);
+            tex::decode(p, raster.data(), reference.data());
+            expect(tiled == reference, "RGB565: rectangular Morton tiles match the raster image");
+        }
+
+        tex::Params p;
+        p.width = 64;
+        p.tcw = tcw(tex::kRgb565, false) | 1u << 25;
+        p.stride = 1;  // 32 source texels per row
+        std::vector<uint8_t> data(tex::bytes(p));
+        data[2 * 31 + 1] = 0xF8;
+        data[2 * 32] = 0x1F;
+        std::vector<uint32_t> out(p.width * p.height);
+        tex::decode(p, data.data(), out.data());
+        expect(out[31] == 0xFF0000FFu && out[32] == 0 && out[63] == 0 && out[64] == 0xFFFF0000u,
+               "RGB565: a short raster stride pads the right edge and keeps the following row");
+    }
+    // YUV422: each pair of texels shares U and V, the hardware manual's conversion
+    // (here against it in floats), over every U and V and the extremes of Y.
+    {
+        tex::Params p;
+        p.width = 256, p.height = 256;
+        p.tcw = tcw(tex::kYuv422, false);
+        std::vector<uint8_t> d(tex::bytes(p));
+        expect(d.size() == 256u * 256u * 2u, "YUV422: two bytes a texel");
+        const auto reference = [](uint32_t y, int u, int v) {
+            const auto c = [](float x) { return uint32_t(std::clamp(x, 0.0f, 255.0f)); };
+            const float fy = float(y), fu = float(u - 128), fv = float(v - 128);
+            return c(fy + 1.375f * fv) | c(fy - 0.34375f * fu - 0.6875f * fv) << 8 | c(fy + 1.71875f * fu) << 16 | 0xFF000000u;
+        };
+        bool same = true;
+        for (const uint32_t ys : {0x00FFu, 0x8040u}) {
+            for (uint32_t pair = 0; pair < 256u * 128u; ++pair) {
+                const uint32_t u = pair & 255u, v = pair >> 8, y0 = ys & 255u, y1 = ys >> 8;
+                d[4 * pair] = uint8_t(u), d[4 * pair + 1] = uint8_t(y0);
+                d[4 * pair + 2] = uint8_t(v * 2 + (ys == 0x8040u)), d[4 * pair + 3] = uint8_t(y1);
+            }
+            std::vector<uint32_t> out(256u * 256u);
+            tex::decode(p, d.data(), out.data());
+            for (uint32_t pair = 0; pair < 256u * 128u && same; ++pair) {
+                const int u = int(pair & 255u), v = int(d[4 * pair + 2]);
+                same = out[2 * pair] == reference(ys & 255u, u, v) && out[2 * pair + 1] == reference(ys >> 8, u, v);
+            }
+        }
+        expect(same, "YUV422: every U and V converted as the hardware manual's floats");
     }
     // ARGB1555, twiddled: texel (1,0) is stored third; alpha from bit 15.
     {
@@ -125,17 +482,28 @@ void decoder() {
         tex::decode(p, d.data(), out.data());
         expect(out[9] == 0x80332211u, "8-bit palette: entry 261 at (1,1)");
     }
-    // Vector quantised RGB565: codebook entry 1's four texels, all white, fill the top-left 2x2.
+    // Vector quantised RGB565: each codebook entry is a 2x2 block, in Morton order.
     {
         tex::Params p;
         p.tcw = tcw(tex::kRgb565, true) | 1u << 30;
         std::vector<uint8_t> d(2048 + 16, 0);
-        for (int k = 0; k < 4; ++k) d[(4 + k) * 2] = 0xFF, d[(4 + k) * 2 + 1] = 0xFF;
+        constexpr uint16_t colours[] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
+        for (uint32_t k = 0; k < 4; ++k) {
+            d[(4 + k) * 2] = uint8_t(colours[k]);
+            d[(4 + k) * 2 + 1] = uint8_t(colours[k] >> 8);
+        }
         d[2048] = 1;
         expect(tex::bytes(p) == 2048 + 16, "VQ: codebook and indices");
         std::vector<uint32_t> out(64);
         tex::decode(p, d.data(), out.data());
-        expect(out[0] == 0xFFFFFFFFu && out[9] == 0xFFFFFFFFu && out[2] == 0xFF000000u, "VQ: one 2x2 block");
+        expect(out[0] == 0xFF0000FFu && out[1] == 0xFFFF0000u && out[8] == 0xFF00FF00u &&
+                   out[9] == 0xFFFFFFFFu && out[2] == 0xFF000000u,
+               "VQ: four distinct colours in the top-left block map to the right texels");
+
+        p.tcw |= 1u << 31;
+        d.resize(tex::bytes(p));
+        tex::decode_level(p, d.data(), 3, out.data());
+        expect(out[0] == 0xFF0000FFu, "VQ: the smallest mip reads only the first texel of its indexed block");
     }
 }
 
@@ -163,7 +531,8 @@ bool vulkan_13_device() {
 }
 
 // Video memory for the scene: an 8x8 RGB565 raster texture, all blue, at 0.
-uint8_t g_vram[128];
+uint8_t g_vram[384];
+dreamcast::vram_layout::WriteGenerations g_texture_generations;
 void read_vram(uint32_t offset, uint8_t* out, uint32_t n) { std::memcpy(out, g_vram + offset, n); }
 uint64_t generation(uint32_t, uint32_t) { return 1; }
 
@@ -203,7 +572,7 @@ int renderer() {
         scene.vertices.push_back(vertex(x1, y0, z, r_, g_, b_, 1, 0));
         scene.vertices.push_back(vertex(x0, y1, z, r_, g_, b_, 0, 1));
         scene.vertices.push_back(vertex(x1, y1, z, r_, g_, b_, 1, 1));
-        scene.strips.push_back(s);
+        scene.strips(s.list).push_back(s);
     };
     quad(0, 0, 64, 48, 0.1f, 1, 0, 0, false);
     quad(0, 0, 32, 48, 0.5f, 0, 1, 0, false);
@@ -235,6 +604,108 @@ int renderer() {
     expect(again == px, "renderer: the same picture with anisotropic filtering on");
     r.set_anisotropy(1);
 
+    // Two adjacent textures share both physical pages but use separate
+    // regions. A write to just one must upload only that one on the next draw.
+    {
+        constexpr uint32_t first = 128, second = 256;
+        const auto write_texture = [](uint32_t offset, uint16_t rgb, uint64_t stamp) {
+            for (uint32_t i = offset; i < offset + 128; i += 2) {
+                g_vram[i] = static_cast<uint8_t>(rgb);
+                g_vram[i + 1] = static_cast<uint8_t>(rgb >> 8);
+            }
+            g_texture_generations.mark(offset / 2, 64, stamp);
+            g_texture_generations.mark(dreamcast::vram_layout::bank_bytes + offset / 2, 64, stamp);
+        };
+        write_texture(first, 0x001F, 1);
+        write_texture(second, 0x07E0, 2);
+        ta::Scene pair = scene;
+        auto& strips = pair.strips(ta::kOpaque);
+        strips.back().tcw[0] = tcw(tex::kRgb565, false, first);
+        ta::Strip adjacent = strips.back();
+        adjacent.first = static_cast<uint32_t>(pair.vertices.size());
+        adjacent.tcw[0] = tcw(tex::kRgb565, false, second);
+        for (uint32_t i = strips.back().first; i < strips.back().first + 4; ++i) {
+            ta::Vertex v = pair.vertices[i];
+            v.x -= 16.0f;
+            pair.vertices.push_back(v);
+        }
+        strips.push_back(adjacent);
+        // Repeat the same binding within the render.
+        strips.push_back(adjacent);
+        auto source = src;
+        source.scene = &pair;
+        source.frame_buffer = 0x190000;
+        source.generation = [](uint32_t offset, uint32_t bytes) { return g_texture_generations.interleaved(offset, bytes); };
+        r.draw(source);
+        expect(r.stats().uploads == 2, "renderer: each adjacent texture uploads once on first use");
+
+        write_texture(second, 0xFFFF, 3);
+        r.draw(source);
+        const auto pixels = r.read_back();
+        expect(r.stats().uploads == 1, "renderer: only the modified adjacent texture uploads");
+        const auto* blue = &pixels[(8 * 64 + 56) * 4];
+        const auto* white = &pixels[(8 * 64 + 40) * 4];
+        expect(blue[0] == 0 && blue[1] == 0 && blue[2] == 255 &&
+                   white[0] == 255 && white[1] == 255 && white[2] == 255,
+               "renderer: adjacent textures still bind separately and show the modified pixels");
+    }
+
+    // Change the texture data and the geometry in each render. Submit all
+    // three before reading any target, so the previous frame can be in flight.
+    {
+        constexpr uint32_t kRawSize = 512 * 512 * 2, kTarget = 0x1A0000;
+        static uint64_t upload_generation = 0;
+        ta::Scene large;
+        for (uint32_t i = 0; i < 3; ++i) {
+            ta::Strip s{};
+            s.list = ta::kOpaque;
+            s.pcw = gouraud | 0x08u;
+            s.isp = isp_ge;
+            s.textured = true;
+            s.tsp[0] = 1u << 6 | 6u << 3 | 6u;  // modulate; 512x512
+            s.tcw[0] = tcw(tex::kRgb565, false, (i + 1) * kRawSize);
+            s.first = static_cast<uint32_t>(large.vertices.size()), s.count = 4;
+            const float x = float(i * 16);
+            large.vertices.push_back(vertex(x, 0, 0.25f, 1, 1, 1, 0, 0));
+            large.vertices.push_back(vertex(x + 16, 0, 0.25f, 1, 1, 1, 1, 0));
+            large.vertices.push_back(vertex(x, 16, 0.25f, 1, 1, 1, 0, 1));
+            large.vertices.push_back(vertex(x + 16, 16, 0.25f, 1, 1, 1, 1, 1));
+            large.strips(s.list).push_back(s);
+        }
+        auto source = src;
+        source.scene = &large;
+        source.generation = [](uint32_t, uint32_t) { return upload_generation; };
+        source.read = [](uint32_t offset, uint8_t* out, uint32_t bytes) {
+            constexpr uint16_t colours[3] = {0xF800, 0x07E0, 0x001F};
+            const uint16_t colour = colours[(offset / kRawSize - 1 + upload_generation) % 3];
+            for (uint32_t k = 0; k < bytes; k += 2) {
+                out[k] = static_cast<uint8_t>(colour);
+                out[k + 1] = static_cast<uint8_t>(colour >> 8);
+            }
+        };
+        for (uint32_t i = 0; i < 3; ++i) {
+            source.frame_buffer = kTarget + i * 0x10000;
+            upload_generation = i + 1;
+            r.draw(source);
+            expect(r.stats().uploads == 3, "texture staging: all three changed textures upload");
+            for (ta::Vertex& v : large.vertices) v.y += 4.0f;
+        }
+        for (uint32_t i = 0; i < 3; ++i) {
+            const auto pixels = r.read_back(kTarget + i * 0x10000);
+            expect(pixels.size() == 64 * 48 * 4, "texture staging: each target is available");
+            if (pixels.size() != 64 * 48 * 4) continue;
+            for (uint32_t t = 0; t < 3; ++t) {
+                const uint32_t x = 8 + t * 16;
+                const uint8_t* colour = &pixels[((1 + 4 * i) * 64 + x) * 4];
+                const uint8_t* outside = &pixels[((16 + 4 * i) * 64 + x) * 4];
+                const uint32_t channel = (t + i + 1) % 3;
+                expect(colour[channel] == 255 && colour[(channel + 1) % 3] == 0 && colour[(channel + 2) % 3] == 0 &&
+                           outside[0] == 0 && outside[1] == 0 && outside[2] == 0,
+                       "mapped buffers: consecutive renders keep their own textures and geometry");
+            }
+        }
+    }
+
     // Multisampling: the quads' edges lie on pixels' edges, so 4x gives the
     // same picture (drawn twice: the first render makes it whole, the second
     // loads the samples and resolves its clip). A triangle's diagonal edge
@@ -252,7 +723,7 @@ int renderer() {
             s.list = ta::kOpaque, s.pcw = gouraud, s.isp = isp_ge;
             s.first = uint32_t(diag.vertices.size()), s.count = uint32_t(vs.size());
             diag.vertices.insert(diag.vertices.end(), vs);
-            diag.strips.push_back(s);
+            diag.strips(s.list).push_back(s);
         };
         strip({vertex(0, 0, 0.1f, 1, 0, 0), vertex(64, 0, 0.1f, 1, 0, 0), vertex(0, 48, 0.1f, 1, 0, 0), vertex(64, 48, 0.1f, 1, 0, 0)});
         strip({vertex(0, 0, 0.5f, 0, 1, 0), vertex(64, 0, 0.5f, 0, 1, 0), vertex(0, 48, 0.5f, 0, 1, 0)});
@@ -277,6 +748,44 @@ int renderer() {
         expect(r.read_back() == px, "renderer: the first picture again, multisampling off");
     }
 
+    {
+        auto picture_settings = display.picture();
+        picture_settings.smaa = true;
+        display.set_picture(picture_settings);
+        const auto present = [&](const dreamcast::renderer::Picture& p, bool new_picture) {
+            return display.present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f, p.height, new_picture, p.revision);
+        };
+        const auto original = r.picture(src.frame_buffer);
+        expect(present(original, true) && display.take_present_stats().smaa_passes == 3,
+               "renderer: first presentation of a revision runs SMAA");
+        expect(present(original, false) && display.take_present_stats().smaa_passes == 0,
+               "renderer: paused presentation reuses SMAA for the same revision");
+        const auto redrawn = r.draw(src);
+        expect(redrawn.view == original.view && redrawn.revision != original.revision &&
+                   present(redrawn, true) && display.take_present_stats().smaa_passes == 3,
+               "renderer: redrawing a target refreshes the effects even when the view is unchanged");
+        picture_settings.smaa = false;
+        display.set_picture(picture_settings);
+    }
+
+    // The next draw may replace a target just submitted for presentation.
+    // The old image must remain alive until the queue has finished using it.
+    {
+        auto separate = src;
+        separate.frame_buffer = 0x1A0000;
+        separate.width = 80;
+        const auto before = r.draw(separate);
+        expect(display.present_image(before.image, before.view, before.width, before.height, 4.0f / 3.0f, before.height),
+               "renderer: the old target can be submitted for presentation");
+        separate.width = 96;
+        const auto after = r.draw(separate);
+        expect(after.image != before.image && after.width == 96, "renderer: an in-use target can be replaced");
+        r.draw(src);  // allow the renderer to collect the retired target
+        expect(r.read_back(src.frame_buffer) == px, "renderer: the main framebuffer retains its pixels");
+        expect(r.read_back(separate.frame_buffer).size() == size_t{96} * separate.height * 4,
+               "renderer: addressed readback returns the resized framebuffer, not the last draw");
+    }
+
     // A frame in two renders (Toy Racer's races): the second's clip is the
     // bottom half, where it draws a white quad over everything. Only its clip
     // changes; the top half is the first render's, with and without
@@ -293,7 +802,7 @@ int renderer() {
             ta::Strip s{};
             s.list = ta::kOpaque, s.pcw = gouraud, s.isp = isp_ge, s.count = 4;
             white.vertices = {vertex(0, 0, 0.9f, 1, 1, 1), vertex(64, 0, 0.9f, 1, 1, 1), vertex(0, 48, 0.9f, 1, 1, 1), vertex(64, 48, 0.9f, 1, 1, 1)};
-            white.strips.push_back(s);
+            white.strips(s.list).push_back(s);
         }
         dreamcast::renderer::Source second = first;
         second.scene = &white;
@@ -324,7 +833,7 @@ int renderer() {
             ui.vertices.push_back(vertex(x + w, y, 0.9f, red, green, blue));
             ui.vertices.push_back(vertex(x, y + h, 0.9f, red, green, blue));
             ui.vertices.push_back(vertex(x + w, y + h, 0.9f, red, green, blue));
-            ui.strips.push_back(s);
+            ui.strips(s.list).push_back(s);
         };
         panel(4, 4, 10, 6, 1, 0, 0);
         panel(50, 36, 10, 8, 0, 1, 0);
@@ -368,7 +877,7 @@ int renderer() {
             ui.vertices.push_back(vertex(x + w, y, z, red, green, blue));
             ui.vertices.push_back(vertex(x, y + h, z, red, green, blue));
             ui.vertices.push_back(vertex(x + w, y + h, z, red, green, blue));
-            ui.strips.push_back(strip);
+            ui.strips(strip.list).push_back(strip);
         };
         panel(0, 0, 32, 48, 0.1f, 0.1f, 0.1f, true);
         panel(32, 0, 32, 48, 0.1f, 0.1f, 0.1f, true);
@@ -408,7 +917,7 @@ int renderer() {
             ammo.vertices.push_back(vertex(x + w, y, z, red, green, blue));
             ammo.vertices.push_back(vertex(x, y + h, z, red, green, blue));
             ammo.vertices.push_back(vertex(x + w, y + h, z, red, green, blue));
-            ammo.strips.push_back(strip);
+            ammo.strips(strip.list).push_back(strip);
         };
         piece(4, 34, 8, 8, 0.8998f, 1, 0, 0);
         piece(4, 44, 4, 4, 0.8898f, 0, 0, 1);
@@ -441,7 +950,7 @@ int renderer() {
             for (unsigned k = 0; k < 4; ++k)
                 menu.vertices.push_back(vertex(x + (k & 1 ? w : 0), y + (k & 2 ? h : 0),
                                                model ? 0.1f + float(k) * 0.01f : 0.05f, red, green, blue));
-            menu.strips.push_back(strip);
+            menu.strips(strip.list).push_back(strip);
         };
         panel(0, 0, 63, 48, 0, 0, 1, false); // full-width background stays full-frame
         panel(4, 4, 8, 8, 1, 0, 0, true); // 3D selector, varying depth
@@ -468,7 +977,7 @@ int renderer() {
             frame.vertices.push_back(vertex(x + w, y, 0.9f, 1, 0, 1));
             frame.vertices.push_back(vertex(x, y + h, 0.9f, 1, 0, 1));
             frame.vertices.push_back(vertex(x + w, y + h, 0.9f, 1, 0, 1));
-            frame.strips.push_back(strip);
+            frame.strips(strip.list).push_back(strip);
         };
         line(-1, 1, 2, 46), line(62, 1, 2, 46), line(0, 0, 63, 2), line(0, 46, 63, 2);
         dreamcast::renderer::Source f = src;
@@ -499,7 +1008,7 @@ int renderer() {
             panel.vertices.push_back(vertex(xs[i + 1], ys[j], 0.00101f, 1, 1, 1, 1, 0));
             panel.vertices.push_back(vertex(xs[i], ys[j + 1], 0.00101f, 1, 1, 1, 0, 1));
             panel.vertices.push_back(vertex(xs[i + 1], ys[j + 1], 0.00101f, 1, 1, 1, 1, 1));
-            panel.strips.push_back(strip);
+            panel.strips(strip.list).push_back(strip);
         }
         dreamcast::renderer::Source f = src;
         f.scene = &panel, f.frame_buffer = 0x1FF000, f.ui_scene = true;
@@ -533,7 +1042,7 @@ int renderer() {
         shadow.vertices.push_back(vertex(x1, 0, z, r_, g_, b_));
         shadow.vertices.push_back(vertex(x0, 48, z, r_, g_, b_));
         shadow.vertices.push_back(vertex(x1, 48, z, r_, g_, b_));
-        shadow.strips.push_back(s);
+        shadow.strips(s.list).push_back(s);
     };
     shadow_quad(ta::kOpaque, 0, 64, 0.1f, 1, 0, 0);
     shadow_quad(ta::kTranslucent, 0, 16, 0.4f, 0, 1, 0);
@@ -544,8 +1053,8 @@ int renderer() {
     for (const ta::List list : {ta::kOpaqueModifier, ta::kTranslucentModifier}) {
         const uint32_t first = uint32_t(shadow.modifier_triangles.size() / 9);
         for (const auto& f : faces) shadow.modifier_triangles.insert(shadow.modifier_triangles.end(), std::begin(f), std::end(f));
-        shadow.modifiers.push_back({list, 0x80000000u | uint32_t(list) << 24, 0, first, 3});
-        shadow.modifiers.push_back({list, 0x80000000u | uint32_t(list) << 24, 1u << 29, first + 3, 1});  // the last: "inside"
+        shadow.modifiers(list).push_back({list, 0x80000000u | uint32_t(list) << 24, 0, first, 3});
+        shadow.modifiers(list).push_back({list, 0x80000000u | uint32_t(list) << 24, 1u << 29, first + 3, 1});  // the last: "inside"
     }
     dreamcast::renderer::Source ssrc;
     ssrc.scene = &shadow, ssrc.width = 64, ssrc.height = 48, ssrc.frame_buffer = 0x200000;
@@ -602,7 +1111,7 @@ int renderer() {
         const float x0 = float(8 * k), x1 = x0 + 8, z = depths[k];
         fog.vertices.push_back(vertex(x0, 0, z, 0, 0, 0)), fog.vertices.push_back(vertex(x1, 0, z, 0, 0, 0));
         fog.vertices.push_back(vertex(x0, 48, z, 0, 0, 0)), fog.vertices.push_back(vertex(x1, 48, z, 0, 0, 0));
-        fog.strips.push_back(s);
+        fog.strips(s.list).push_back(s);
     }
     dreamcast::renderer::Source fsrc;
     fsrc.scene = &fog, fsrc.width = 64, fsrc.height = 48, fsrc.frame_buffer = 0x300000;
@@ -650,17 +1159,97 @@ int renderer() {
             v.base[0][3] = rgba[3];
             sc.vertices.push_back(v);
         }
-        sc.strips.push_back(s);
-        return sc.strips.size() - 1;
+        sc.strips(s.list).push_back(s);
+        return sc.strips(list).size() - 1;
     };
     const uint32_t always = 7u << 29, one_zero = 1u << 29, no_fog = 2u << 22;
+
+    {
+        ta::Scene sc;
+        const uint32_t tsp = one_zero | no_fog | 1u << 6;
+        add_quad(sc, ta::kOpaque, 0x08u, always, tsp, 0, 0, 32, 48, 0.5f, {1, 1, 1, 1});
+        add_quad(sc, ta::kOpaque, 0x08u, always, tsp, 32, 0, 64, 48, 0.5f, {1, 1, 1, 1});
+        add_quad(sc, ta::kOpaque, 0x08u, always | 3u << 27, tsp, 0, 0, 64, 48, 1.0f, {1, 1, 1, 1});
+        sc.strips(ta::kOpaque)[0].tcw[0] |= 0x100u;
+        sc.strips(ta::kOpaque)[1].tcw[0] |= 0x200u;
+        sc.strips(ta::kOpaque)[2].tcw[0] |= 0x300u;
+        static uint64_t revision = 1;
+        const auto source = [](dreamcast::renderer::Source& s) {
+            s.generation = [](uint32_t, uint32_t) { return revision; };
+            s.read = [](uint32_t offset, uint8_t* out, uint32_t n) {
+                const uint16_t colour = (offset == 0x800u) == (revision == 1) ? 0xF800u : 0x07E0u;
+                for (uint32_t k = 0; k < n; k += 2) {
+                    out[k] = uint8_t(colour);
+                    out[k + 1] = uint8_t(colour >> 8);
+                }
+            };
+        };
+        revision = 1;
+        const auto first = draw(sc, source);
+        expect(r.stats().uploads == 2 && pixel_is(first, 16, 24, 255, 0, 0) && pixel_is(first, 48, 24, 0, 255, 0),
+               "renderer: two new textures upload with distinct colours in one frame");
+        expect(r.stats().culled == 2, "renderer: a fully culled strip does not upload its texture");
+        ++revision;
+        const auto updated = draw(sc, source);
+        expect(r.stats().uploads == 2 && pixel_is(updated, 16, 24, 0, 255, 0) && pixel_is(updated, 48, 24, 255, 0, 0),
+               "renderer: two existing textures update in place in one frame");
+    }
+
+    {
+        ta::Scene sc;
+        const uint32_t tsp = one_zero | no_fog | 1u << 6;
+        add_quad(sc, ta::kOpaque, 0x08u, always, tsp, 0, 0, 32, 48, 0.5f, {1, 1, 1, 1});
+        add_quad(sc, ta::kOpaque, 0x08u, always, tsp, 32, 0, 64, 48, 0.5f, {1, 1, 1, 1});
+        sc.strips(ta::kOpaque)[0].tcw[0] = tcw(tex::kPalette8, true, 0x1800);
+        sc.strips(ta::kOpaque)[1].tcw[0] = tcw(tex::kPalette8, true, 0x2800);
+        uint32_t palette[1024]{};
+        palette[1] = 0xFFFF0000u;
+        const auto source = [&](dreamcast::renderer::Source& s) {
+            s.palette = palette, s.palette_format = 3;
+            s.read = [](uint32_t, uint8_t* out, uint32_t n) { std::memset(out, 1, n); };
+        };
+        const auto initial = draw(sc, source);
+        expect(pixel_is(initial, 16, 24, 255, 0, 0) && pixel_is(initial, 48, 24, 255, 0, 0),
+               "renderer: two textures share an 8-bit palette bank");
+        palette[256] = 0xFFFFFFFFu;
+        draw(sc, source);
+        expect(r.stats().uploads == 0, "renderer: a write in a different palette bank does not reload the textures");
+        palette[1] = 0xFF00FF00u;
+        const auto changed = draw(sc, source);
+        expect(r.stats().uploads == 2 && pixel_is(changed, 16, 24, 0, 255, 0) && pixel_is(changed, 48, 24, 0, 255, 0),
+               "renderer: a palette-only change updates both textures sharing the bank");
+    }
+
+    {
+        ta::Scene sc;
+        add_quad(sc, ta::kTranslucent, 0, always, one_zero | no_fog, 40, 0, 64, 48, 0.5f, {0, 1, 0, 1});
+        add_quad(sc, ta::kPunchThrough, 0, always, one_zero | no_fog, 16, 0, 56, 48, 0.5f, {0, 0, 1, 1});
+        add_quad(sc, ta::kOpaque, 0, always, one_zero | no_fog, 0, 0, 64, 48, 0.5f, {1, 0, 0, 1});
+        const auto pic = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
+        expect(pixel_is(pic, 8, 24, 255, 0, 0) && pixel_is(pic, 28, 24, 0, 0, 255) && pixel_is(pic, 48, 24, 0, 255, 0),
+               "renderer: draws each hardware list in its render order regardless of arrival order");
+    }
+    {
+        ta::Scene sc;
+        sc.vertices = {vertex(0, 0, 0.5f, 1, 0, 0), vertex(32, 0, 0.5f, 1, 0, 0), vertex(0, 32, 0.5f, 1, 0, 0),
+                       vertex(std::numeric_limits<float>::quiet_NaN(), 0, 0.5f, 1, 1, 1),
+                       vertex(32, 0, 0.5f, 0, 1, 0), vertex(64, 0, 0.5f, 0, 1, 0), vertex(32, 32, 0.5f, 0, 1, 0)};
+        ta::Strip strip{};
+        strip.list = ta::kOpaque, strip.pcw = gouraud, strip.isp = always;
+        strip.tsp[0] = one_zero | no_fog, strip.count = uint32_t(sc.vertices.size());
+        sc.strips(strip.list).push_back(strip);
+        const auto pic = draw(sc, [](dreamcast::renderer::Source&) {});
+        expect(r.stats().triangles == 2 && r.stats().dropped == 3 &&
+                   pixel_is(pic, 8, 8, 255, 0, 0) && pixel_is(pic, 40, 8, 0, 255, 0),
+               "renderer: triangle strips resume with the correct indices after rejected vertices");
+    }
 
     // Vertex fog (fog mode 1): a black textured quad (blue texels modulated by
     // black) whose offset colour's alpha is a half; FOG_COL_VERT white.
     {
         ta::Scene sc;
         const size_t q = add_quad(sc, ta::kOpaque, 0x08u | 0x04u, always, one_zero | 1u << 22 | 1u << 6, 0, 0, 64, 48, 0.5f, {0, 0, 0, 1});
-        for (uint32_t k = 0; k < 4; ++k) sc.vertices[sc.strips[q].first + k].offset[0][3] = 0.5f;
+        for (uint32_t k = 0; k < 4; ++k) sc.vertices[sc.strips(ta::kOpaque)[q].first + k].offset[0][3] = 0.5f;
         const auto pic = draw(sc, [](dreamcast::renderer::Source& s) { s.fog_vertex_colour = 0x00FFFFFFu, s.fog_colour = 0x00FF0000u; });
         expect(pixel_is(pic, 20, 20, 128, 128, 128), "vertex fog: half way to FOG_COL_VERT by the offset colour's alpha");
     }
@@ -695,7 +1284,7 @@ int renderer() {
         const size_t g_ = add_quad(sc, ta::kOpaque, 2u << 16, ge, one_zero | no_fog, 0, 0, 64, 48, 0.5f, {0, 1, 0, 1});
         const size_t b_ = add_quad(sc, ta::kOpaque, 3u << 16, ge, one_zero | no_fog, 0, 0, 64, 48, 0.3f, {0, 0, 1, 1});
         const uint8_t inside[4] = {1, 0, 1, 0}, outside[4] = {0, 1, 0, 1};
-        std::memcpy(sc.strips[g_].clip, inside, 4), std::memcpy(sc.strips[b_].clip, outside, 4);
+        std::memcpy(sc.strips(ta::kOpaque)[g_].clip, inside, 4), std::memcpy(sc.strips(ta::kOpaque)[b_].clip, outside, 4);
         const auto pic = draw(sc, [](dreamcast::renderer::Source&) {});
         expect(pixel_is(pic, 40, 10, 0, 255, 0), "user tile clip: drawn inside its tile");
         expect(pixel_is(pic, 10, 10, 0, 0, 255), "user tile clip: not drawn outside its tile; the other drawn outside its own");
@@ -714,12 +1303,13 @@ int renderer() {
         const size_t t = add_quad(sc, ta::kTranslucent, two, always, one_zero | no_fog, 0, 0, 16, 48, 0.5f, {0, 1, 0, 1});
         const float second[2][4] = {{0, 0, 1, 1}, {1, 1, 1, 1}};
         for (int k = 0; k < 2; ++k) {
-            ta::Strip& s = sc.strips[k == 0 ? oq : t];
+            ta::Strip& s = k == 0 ? sc.strips(ta::kOpaque)[oq] : sc.strips(ta::kTranslucent)[t];
             s.two_volumes = true, s.tsp[1] = s.tsp[0];
             for (uint32_t i = 0; i < 4; ++i) std::memcpy(sc.vertices[s.first + i].base[1], second[k], sizeof second[k]);
         }
         sc.modifier_triangles = shadow.modifier_triangles;
-        sc.modifiers = shadow.modifiers;
+        for (const ta::List list : {ta::kOpaqueModifier, ta::kTranslucentModifier})
+            sc.modifiers(list) = shadow.modifiers(list);
         const auto pic = draw(sc, [](dreamcast::renderer::Source&) {});
         expect(pixel_is(pic, 40, 20, 255, 0, 0), "two volumes: the opaque polygon's first volume outside");
         expect(pixel_is(pic, 20, 20, 0, 0, 255), "two volumes: the opaque polygon's second volume inside");
@@ -743,7 +1333,7 @@ int renderer() {
         add_quad(sc, ta::kTranslucent, 0, ge | no_write, alpha_blend, 0, 0, 64, 48, 0.5f, {1, 0, 0, 0.5f});
         const size_t g_ = add_quad(sc, ta::kTranslucent, 0, ge | no_write, alpha_blend, 0, 0, 64, 48, 0.5f, {0, 1, 0, 0.5f});
         for (uint32_t k = 0; k < 4; ++k) {  // the strip's corners: left, right, left, right
-            ta::Vertex& v = sc.vertices[sc.strips[g_].first + k];
+            ta::Vertex& v = sc.vertices[sc.strips(ta::kTranslucent)[g_].first + k];
             v.z = k % 2 == 0 ? 0.25f : 0.75f;
         }
         // Drawn twice: the first frame sizes the lists (one node a pixel at first, two wanted here).
@@ -767,31 +1357,21 @@ int renderer() {
         expect(pixel_is(by_triangle, 6, 44, 64, 127, 0), "triangle sort: the lower-right triangle, nearer, blended last");
         expect(pixel_is(by_triangle, 44, 4, 127, 64, 0), "triangle sort: the upper-left triangle, farther, blended first");
         expect(pixel_is(by_triangle, 60, 24, 0, 0, 255), "triangle sort: nothing behind an opaque surface");
-    }
-    // A translucent quad that writes depth, sent first and nearest (Metropolis
-    // Street Racer's tail-light glare, its issue 6: additive, black where it
-    // doesn't glow, at z 0.5 over the left half), then a farther one sent after
-    // it (half-transparent red at z 0.25 over everything), over black. Sorted,
-    // the farther is blended first and still shows through the near one's
-    // rectangle; in the order sent the near one's depth keeps it out.
-    {
-        ta::Scene sc;
-        const uint32_t ge = 6u << 29, no_write = 1u << 26;
-        const uint32_t additive = 1u << 29 | 1u << 26 | no_fog, alpha_blend = 4u << 29 | 5u << 26 | 1u << 20 | no_fog;
-        add_quad(sc, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
-        add_quad(sc, ta::kTranslucent, 0, ge, additive, 0, 0, 32, 48, 0.5f, {0, 0, 0, 1});  // depth written
-        add_quad(sc, ta::kTranslucent, 0, ge | no_write, alpha_blend, 0, 0, 64, 48, 0.25f, {1, 0, 0, 0.5f});
-        const uint32_t same = next_buffer;
-        draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
-        const auto pic = draw(sc, [same](dreamcast::renderer::Source& s) { s.presort = false, s.frame_buffer = same; });
-        expect(pixel_is(pic, 16, 24, 127, 0, 0) && pixel_is(pic, 48, 24, 127, 0, 0),
-               "auto-sort: a near translucent quad's depth write hides nothing farther");
-        r.set_per_pixel_sort(false);
-        const auto by_triangle = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
-        r.set_per_pixel_sort(true);
-        expect(pixel_is(by_triangle, 16, 24, 127, 0, 0), "triangle sort: a near translucent quad's depth write hides nothing farther");
-        const auto sent = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
-        expect(pixel_is(sent, 16, 24, 0, 0, 0) && pixel_is(sent, 48, 24, 127, 0, 0), "presort: the near quad's depth write kept");
+
+        const auto cropped = [&](dreamcast::renderer::Source& s) {
+            s.presort = false;
+            s.clip_x0 = 9, s.clip_x1 = 28;
+            s.clip_y0 = 9, s.clip_y1 = 26;
+        };
+        const uint32_t cropped_buffer = next_buffer;
+        draw(sc, cropped);
+        const auto clipped = draw(sc, [&](dreamcast::renderer::Source& s) {
+            cropped(s);
+            s.frame_buffer = cropped_buffer;
+        });
+        expect(r.stats().sorted_pixels == 20 * 18, "auto-sort: head storage covers only the active clip");
+        expect(pixel_is(clipped, 14, 20, 127, 64, 0) && pixel_is(clipped, 8, 20, 0, 0, 0),
+               "auto-sort: a nonzero clip origin resolves the right pixels");
     }
     std::printf("render_test: post-depth coverage %s\n", display.gpu().post_depth_coverage ? "available" : "unavailable (MSAA fallback)");
     // A uniformly translucent ribbon must not reveal its internal triangle
@@ -821,7 +1401,7 @@ int renderer() {
         // An opaque diagonal hides only some samples of boundary pixels.
         // The transparent pass must preserve their individual background colours.
         const size_t occluder = add_quad(ribbon, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.9f, {1, 0, 0, 1});
-        ribbon.strips[occluder].count = 3;
+        ribbon.strips(ta::kOpaque)[occluder].count = 3;
         const auto occluded = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = false; });
         const auto expected = draw(ribbon, [](dreamcast::renderer::Source& s) { s.presort = true; });
         worst = 0;
@@ -853,6 +1433,31 @@ int renderer() {
         fallback.draw(s);
         expect(fallback.read_back() == sorted, "auto-sort MSAA: a GPU without post-depth coverage uses the seam-free fallback");
     }
+    // A translucent quad that writes depth, sent first and nearest (Metropolis
+    // Street Racer's tail-light glare, its issue 6: additive, black where it
+    // doesn't glow, at z 0.5 over the left half), then a farther one sent after
+    // it (half-transparent red at z 0.25 over everything), over black. Sorted,
+    // the farther is blended first and still shows through the near one's
+    // rectangle; in the order sent the near one's depth keeps it out.
+    {
+        ta::Scene sc;
+        const uint32_t ge = 6u << 29, no_write = 1u << 26;
+        const uint32_t additive = 1u << 29 | 1u << 26 | no_fog, alpha_blend = 4u << 29 | 5u << 26 | 1u << 20 | no_fog;
+        add_quad(sc, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
+        add_quad(sc, ta::kTranslucent, 0, ge, additive, 0, 0, 32, 48, 0.5f, {0, 0, 0, 1});  // depth written
+        add_quad(sc, ta::kTranslucent, 0, ge | no_write, alpha_blend, 0, 0, 64, 48, 0.25f, {1, 0, 0, 0.5f});
+        const uint32_t same = next_buffer;
+        draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        const auto pic = draw(sc, [same](dreamcast::renderer::Source& s) { s.presort = false, s.frame_buffer = same; });
+        expect(pixel_is(pic, 16, 24, 127, 0, 0) && pixel_is(pic, 48, 24, 127, 0, 0),
+               "auto-sort: a near translucent quad's depth write hides nothing farther");
+        r.set_per_pixel_sort(false);
+        const auto by_triangle = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        r.set_per_pixel_sort(true);
+        expect(pixel_is(by_triangle, 16, 24, 127, 0, 0), "triangle sort: a near translucent quad's depth write hides nothing farther");
+        const auto sent = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
+        expect(pixel_is(sent, 16, 24, 0, 0, 0) && pixel_is(sent, 48, 24, 127, 0, 0), "presort: the near quad's depth write kept");
+    }
 
     // More fragments a pixel than the lists hold (one a pixel at first):
     // five additive layers of a tenth of red. The renderer reads the count
@@ -862,22 +1467,84 @@ int renderer() {
         ta::Scene sc;
         const uint32_t additive = 1u << 29 | 1u << 26 | 1u << 20 | no_fog;
         add_quad(sc, ta::kOpaque, 0, 6u << 29, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
-        for (int k = 0; k < 5; ++k) add_quad(sc, ta::kTranslucent, 0, 6u << 29 | 1u << 26, additive, 0, 0, 64, 48, 0.2f + 0.1f * float(k), {0.1f, 0, 0, 1});
+        for (int k = 0; k < 5; ++k) add_quad(sc, ta::kTranslucent, 0, 6u << 29 | 1u << 26, additive, 0, 0, 32, 48, 0.2f + 0.1f * float(k), {0.1f, 0, 0, 1});
+        add_quad(sc, ta::kTranslucent, 0, 6u << 29 | 1u << 26, one_zero | no_fog, 32, 0, 64, 48, 0.3f, {0, 1, 0, 1});
         const uint32_t again_at = next_buffer;
         draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
         const auto regrown = draw(sc, [again_at](dreamcast::renderer::Source& s) { s.presort = false, s.frame_buffer = again_at; });
         expect(pixel_is(regrown, 30, 24, 128, 0, 0), "auto-sort: lists made longer when a frame wanted more");
+
+        const uint32_t range = display.gpu().properties.limits.maxStorageBufferRange;
+        display.gpu().properties.limits.maxStorageBufferRange = 64u << 10;
+        dreamcast::renderer::Renderer limited(display.gpu(), 1);
+        display.gpu().properties.limits.maxStorageBufferRange = range;
+        dreamcast::renderer::Source source = src;
+        source.scene = &sc;
+        source.presort = false;
+        limited.draw(source);
+        expect(limited.stats().sorted_pixels == 64 * 48, "auto-sort: a small list fits the simulated limit");
+        expect(pixel_is(limited.read_back(), 48, 24, 0, 255, 0), "auto-sort: heavy overlap cannot starve a different pixel's first fragment");
+        limited.draw(source);
+        expect(limited.stats().sorted_pixels == 0, "auto-sort: measured overflow switches to triangle sorting");
+        const auto fallback = limited.read_back();
+        source.presort = true;
+        limited.draw(source);
+        expect(fallback == limited.read_back(), "auto-sort: fallback matches fixed-function blending of all five layers");
     }
+    {
+        ta::Scene sc;
+        add_quad(sc, ta::kOpaque, 0, always, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
+        // Far-to-near order matters even when all strips share one Vulkan draw.
+        for (int k = 0; k < 24; ++k) {
+            const int depth = (k * 7) % 24;
+            add_quad(sc, ta::kTranslucent, 0, always | 1u << 26, one_zero | no_fog, 24, 16, 40, 32,
+                     0.1f + 0.02f * float(depth), {depth == 23 ? 1.0f : 0.0f, 0, depth == 23 ? 0.0f : 1.0f, 1});
+        }
+        const auto deep = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+        expect(pixel_is(deep, 30, 24, 255, 0, 0), "auto-sort: the nearest of 24 unsorted layers is blended last");
+    }
+
+    {
+        r.set_per_pixel_sort(false);
+        // The large list grows both mapped geometry buffers and exercises
+        // the CPU sort across the geometry retained during each growth.
+        for (const uint32_t count : {8u, 4096u}) {
+            ta::Scene sc;
+            add_quad(sc, ta::kOpaque, 0, always, one_zero | no_fog, 0, 0, 64, 48, 0.01f, {0, 0, 0, 1});
+            add_quad(sc, ta::kTranslucent, 0, always | 1u << 26, one_zero | no_fog, 0, 0, 64, 48, 0.9f, {0, 1, 0, 1});
+            for (uint32_t k = 0; k < count; ++k) {
+                const float z = 0.1f + float(k * 13u % count) / float(count * 2);
+                add_quad(sc, ta::kTranslucent, 0, always | 1u << 26, one_zero | no_fog,
+                         68, 0, 72, 48, z, {1, 0, 0, 1});
+            }
+            add_quad(sc, ta::kTranslucent, 0, always | 1u << 26, one_zero | no_fog, 0, 0, 64, 48, 0.4f, {1, 0, 0, 1});
+            add_quad(sc, ta::kTranslucent, 0, always | 1u << 26, one_zero | no_fog, 32, 0, 64, 48, 0.9f, {0, 0, 1, 1});
+            const auto fallback = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+            auto& translucent = sc.strips(ta::kTranslucent);
+            std::stable_sort(translucent.begin(), translucent.end(), [&](const ta::Strip& a, const ta::Strip& b) {
+                return sc.vertices[a.first].z < sc.vertices[b.first].z;
+            });
+            const auto reference = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
+            const auto ordered = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = false; });
+            expect(fallback == reference && ordered == reference &&
+                       pixel_is(fallback, 16, 24, 0, 255, 0) && pixel_is(fallback, 48, 24, 0, 0, 255),
+                   "triangle sort: short, large and already ordered lists preserve equal-depth submission order");
+        }
+        r.set_per_pixel_sort(true);
+    }
+
     // A modifier volume's user tile clip: the shadows' scene again, its
     // volumes drawn only inside tile (0, 0) (x and y below 32): the box's
     // part below y 32 darkens nothing, the opaque surface's nor the
     // translucent one's.
     {
         ta::Scene sc = shadow;
-        for (ta::Modifier& m : sc.modifiers) {
-            m.pcw |= 2u << 16;
-            const uint8_t tile[4] = {0, 0, 0, 0};
-            std::memcpy(m.clip, tile, 4);
+        for (const ta::List list : {ta::kOpaqueModifier, ta::kTranslucentModifier}) {
+            for (ta::Modifier& m : sc.modifiers(list)) {
+                m.pcw |= 2u << 16;
+                const uint8_t tile[4] = {0, 0, 0, 0};
+                std::memcpy(m.clip, tile, 4);
+            }
         }
         const auto pic = draw(sc, [](dreamcast::renderer::Source& s) { s.shadow_scale = 0x180; });
         expect(pixel_is(pic, 20, 20, 128, 0, 0), "volume clip: the opaque surface inside the volume and the clip, halved");
@@ -946,6 +1613,17 @@ int renderer() {
         };
         expect(packed_is(56, 8, 255, 255, 0), "texture packs: the replacement drawn in the texture's place");
         expect(packed_is(10, 10, 0, 255, 0) && r.stats().replaced >= 1, "texture packs: the rest as before");
+        // A malformed replacement stays optional, even when rediscovered on reload.
+        {
+            std::ofstream corrupt(root / "load" / "folder" / name, std::ios::binary | std::ios::trunc);
+            corrupt << "invalid PNG";
+        }
+        r.reload_texture_packs();
+        r.draw(src);
+        r.wait_texture_packs();
+        r.draw(src);
+        expect(r.read_back() == px, "texture packs: a corrupt replacement leaves the original visible");
+
         // Reloaded after the file is gone: the original again.
         fs::remove(root / "load" / "folder" / name, ec);
         r.reload_texture_packs();
@@ -1007,6 +1685,10 @@ int renderer() {
 }  // namespace
 
 int main() {
+    graphics_dma();
+    tile_accelerator();
+    tile_accelerator_sprites_and_volumes();
+    vram_generations();
     decoder();
     const int r = renderer();
     std::printf("render_test: %s\n", g_failures ? "FAILED" : r == 77 ? "decoder passed (renderer skipped)" : "passed");

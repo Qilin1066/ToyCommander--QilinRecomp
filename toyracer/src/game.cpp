@@ -31,7 +31,8 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
         // held adjustment never alternates between edge and menu placement.
         const float depth = flt(ld32(0x8C0463F8u));
         float left = 640, top = 480, right = 0, bottom = 0;
-        for (const auto& strip : scene.strips) {
+        for (unsigned list = ta::kOpaque; list <= ta::kPunchThrough; ++list)
+        for (const auto& strip : scene.strips(ta::List(list))) {
             if (strip.count < 3 || size_t(strip.first) + strip.count > scene.vertices.size()) continue;
             bool frame_layer = true;
             for (unsigned k = 0; frame_layer && k < strip.count; ++k) {
@@ -69,7 +70,10 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
             out.safe[out.count++] = {left, top, right - left, bottom - top};
         }
     }
-    static const bool trace = std::getenv("QILIN_TRACE_HUD") != nullptr;
+    static const bool trace = [] {  // set and not 0 (QILIN_TRACE_HUD=0 turned it on)
+        const char* t = std::getenv("QILIN_TRACE_HUD");
+        return t && *t && *t != '0';
+    }();
     static hud::Viewports last;
     static float last_shape = 0;
     static uint32_t last_flags = ~0u, last_page = ~0u;

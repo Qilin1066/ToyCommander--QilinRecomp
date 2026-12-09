@@ -20,6 +20,9 @@ namespace qilin::host {
 [[noreturn]] void die(const char* format, ...);
 void check(VkResult r, const char* what);  // dies with the call's name and the error, by name
 const char* result_name(VkResult r);       // "VK_ERROR_DEVICE_LOST", or "an unknown result"
+// Where die's message goes instead of only stderr: the program's own fatal
+// path, which doesn't return. Unset, die writes to stderr and exits.
+void set_fatal_handler(void (*handler)(const char* message));
 
 struct Gpu {
     VkInstance instance = VK_NULL_HANDLE;
@@ -75,7 +78,8 @@ struct Buffer {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void* mapped = nullptr;
     VkDeviceSize size = 0;
-    static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
+    static Buffer host_visible(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage,
+                               VkMemoryPropertyFlags preferred = 0);
     // In the GPU's own memory, not mapped (written by the GPU, or by copies).
     static Buffer device_local(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags usage);
     void destroy(const Gpu& gpu);
