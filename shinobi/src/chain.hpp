@@ -22,6 +22,11 @@ namespace shinobi {
 // level-4 dispatcher would run them, if any are registered. The registers
 // are as they were afterwards, as after an interrupt.
 void raise_bus_event(qilin::rt::Context& c, uint32_t event);
+// The system bus's level-4 interrupt (INTEVT 0x360), as Shinobi's level-4
+// handler takes it: the first pending event enabled in IML4 is acknowledged
+// and its chain run (raise_bus_event). The shared service calls it again
+// while any is left. An enabled event it has no chain bit for stops.
+void system_bus_interrupt(qilin::rt::Context& c);
 // Registers the chain's natives.
 void provide_chain();
 

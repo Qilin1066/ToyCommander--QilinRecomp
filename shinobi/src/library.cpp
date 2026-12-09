@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 
+#include "bus.hpp"
 #include "guest.hpp"
 #include "heap.hpp"
 #include "pvr.hpp"
@@ -375,10 +376,37 @@ constexpr rt::Provided kNatives[] = {
 
 void provide_library() { rt::provide(kNatives); }
 
-uint32_t interrupt_handler(uint32_t offset) {
-    const auto it = g_vector.find(offset);
-    return it == g_vector.end() ? 0 : it->second;
+// The graphics chip's level-6 interrupt: Kamui 2's handler, from the table
+// entry at VBR + 0x224 its set-up filled (kamui_install_interrupt_handler),
+// run at IMASK 6 with every register put back after, as the interrupt's
+// return would. Kamui 2 enables the events (IML6) only as it installs the
+// handler, so an event enabled with none installed is unknown ground: stop.
+void graphics_interrupt(rt::Context& c) {
+    const auto it = g_vector.find(0x224u);
+    const uint32_t handler = it == g_vector.end() ? 0 : it->second;
+    if (handler == 0) throw rt::Stop{rt::Stop::Unsupported, c.pr, 0x320u};
+    const rt::Context saved = c;
+    c.sr = (c.sr & ~0xF0u) | 0x60u;
+    rt::call_guest(c, handler);
+    c = saved;
 }
+
+// The timer unit's underflow interrupts: neither game's code programs them
+// (the port's Shinobi keeps no handler for them, and IPRA reads 0 below, so
+// the shared service never takes one). Should one come, stop.
+void timer_interrupt(rt::Context& c, uint32_t intevt) { throw rt::Stop{rt::Stop::Unsupported, c.pr, intevt}; }
+
+// The interrupt controller's priority registers (ICR, IPRA to IPRC), which
+// the shared timer service reads for the timers' levels (IPRA). Shinobi's
+// natives set none of them and the games' code never touches hardware, so
+// they read as at reset, 0: every on-chip source masked. A write, or any
+// other register, is new and stops.
+uint32_t interrupt_controller_read(uint32_t a, unsigned size) {
+    if (size != 2 || a > 0xFFD0000Cu || (a & 3u)) throw rt::Stop{rt::Stop::Unsupported, 0, a};
+    return 0;
+}
+
+void map_interrupt_controller() { rt::map({0xFFD00000u, 0xFFD80000u, "SH-4 interrupt controller", interrupt_controller_read, nullptr}); }
 
 void set_console(unsigned language, bool stereo) {
     // Shinobi's numbers are 0 to 5; the settings file allows 1 to 4. Anything else is a caller's

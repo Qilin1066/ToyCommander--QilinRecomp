@@ -55,9 +55,13 @@ bool contains_hud(const Rect& r, const Box& b, unsigned width, unsigned height) 
 
 bool overlay(unsigned width, const ta::Strip& s, const ta::Vertex* v) {
     if (s.count < 3) return false;
-    const float z = v[0].z;
-    for (unsigned k = 0; k < s.count; ++k)
-        if (v[k].z != z || !std::isfinite(v[k].x) || !std::isfinite(v[k].y)) return false;
+    // Flat (every vertex at one depth, or a sprite: a rectangle facing the
+    // screen, whose corners some games give unrelated depths) and in front.
+    float z = v[0].z;
+    for (unsigned k = 0; k < s.count; ++k) {
+        if ((!s.sprite && v[k].z != v[0].z) || !std::isfinite(v[k].x) || !std::isfinite(v[k].y)) return false;
+        z = std::min(z, v[k].z);
+    }
     if ((s.isp >> 29) != 7 && !(z >= 0.5f)) return false;
     const Box b = bounds(s, v);
     return s.textured || b.x0 > 0 || b.x1 < float(width);

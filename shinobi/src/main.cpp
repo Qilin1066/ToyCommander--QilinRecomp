@@ -234,8 +234,9 @@ int run(int argc, char** argv) {
     shinobi::insert_disc(*disc);
     dreamcast::map_pvr();
     dreamcast::ta::map();
-    dreamcast::map_aica(*disc);
+    dreamcast::map_aica(&*disc);
     dreamcast::map_sh4_peripherals();
+    shinobi::map_interrupt_controller();
     dreamcast::video::start();
     dreamcast::sound::start();
     dreamcast::start_interrupts();

@@ -85,19 +85,12 @@ uint32_t ram_dma_run(uint32_t address, uint32_t remaining) {
     return std::min(remaining, ram_size - (address & (ram_size - 1)));
 }
 
-// Main RAM's bytes at [address, address + bytes), through any of its views
-// (0x0C000000-0x0FFFFFFF in every area), as host memory: the runtime keeps
-// one copy, at rt::kRamLo. Null where the range leaves one 16 MB view; the
-// DMA then goes a word at a time, through the bus.
-uint8_t* ram_range(uint32_t address, uint32_t bytes) {
-    if (bytes == 0 || (address & 0x1C000000u) != 0x0C000000u || (address & 0x00FFFFFFu) + uint64_t{bytes} > rt::kRamBytes)
-        return nullptr;
-    const uint32_t at = rt::kRamLo | (address & 0x00FFFFFFu);
-    rt::check(at, bytes);  // a checked build stops outside the memory the runtime mapped
-    return rt::g_mem + at;
+uint8_t* dma_ram_destination(uint32_t address, uint32_t bytes) {
+#if defined(QILIN_WATCH) && !defined(QILIN_CHECKED_MEMORY)
+    if (rt::g_watch_hi) return nullptr;  // keep watch_store on the word path
+#endif
+    return rt::ram_range(address, bytes);
 }
-
-uint8_t* dma_ram_destination(uint32_t address, uint32_t bytes) { return ram_range(address, bytes); }
 
 // The tile accelerator's texture path, 0x11000000-0x11FFFFFF (and through
 // channel 2's DMA): the lower half goes to video memory by the path LMMODE0
@@ -156,7 +149,7 @@ void dma_to_chip() {
     for (uint32_t done = 0; done < bytes;) {
         const uint32_t address = source + done;
         uint32_t run = ram_dma_run(address, bytes - done) & ~31u;
-        const uint8_t* from = ram_range(address, run);
+        const uint8_t* from = rt::ram_range(address, run);
         uint8_t burst[32];
         if (!from) {
             // A burst straddles two RAM mirrors, or checked memory needs
@@ -197,7 +190,7 @@ void pvr_dma() {
     for (uint32_t done = 0; done < bytes;) {
         const uint32_t ram_at = address + done, vram_at = vram + done;
         const uint32_t run = ram_dma_run(ram_at, bytes - done);
-        uint8_t* mem = from_vram ? dma_ram_destination(ram_at, run) : ram_range(ram_at, run);
+        uint8_t* mem = from_vram ? dma_ram_destination(ram_at, run) : rt::ram_range(ram_at, run);
         if (mem) {
             if (from_vram) vram_read_block(vram_at, mem, run);
             else vram_block(vram_at, mem, run);
@@ -228,7 +221,7 @@ bool g2_sound_ram(uint32_t chip, uint32_t address, uint32_t bytes, bool to_ram) 
     const uint32_t first_size = ram_dma_run(address, bytes);
     const uint32_t second_size = bytes - first_size;
     const auto span_at = [to_ram](uint32_t at, uint32_t size) {
-        uint8_t* data = to_ram ? dma_ram_destination(at, size) : ram_range(at, size);
+        uint8_t* data = to_ram ? dma_ram_destination(at, size) : rt::ram_range(at, size);
         return data ? std::span<uint8_t>{data, size} : std::span<uint8_t>{};
     };
     const auto first = span_at(address, first_size), second = span_at(address + first_size, second_size);
@@ -385,7 +378,7 @@ void map_pvr() {
     rt::map({kLo, kHi, "PowerVR2 and system bus registers", read, write});
     // Nothing in the modem slot (the modem is a removable part) or on the G2 expansion port:
     // a probe reads the undriven bus, all ones, and a write goes nowhere (18 Wheeler's).
-    const auto absent = [](uint32_t, unsigned size) { return size >= 4 ? ~0u : (1u << (8 * size)) - 1; };
+    const auto absent = [](uint32_t, unsigned size) { return rt::low_bytes(~0u, size); };
     const auto ignore = [](uint32_t, uint32_t, unsigned) {};
     rt::map({0x00600000u, 0x00600800u, "empty G2 modem slot", absent, ignore});
     rt::map({0x01000000u, 0x02000000u, "empty G2 expansion slot", absent, ignore});

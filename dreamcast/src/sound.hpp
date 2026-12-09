@@ -17,9 +17,9 @@
 // chip to guest time and retains only the most recent 150 ms of pending PCM.
 #pragma once
 
+#include <string>
 #include <cstdint>
 #include <mutex>
-#include <string>
 #include <vector>
 
 namespace qilin::gdrom {
@@ -33,7 +33,7 @@ constexpr unsigned kRate = 44100;  // the chip's output rate
 // The lock, and the chip's state under it. `registers` is the sound chip's
 // register file (64 KB, aica.cpp), `ram` its 2 MB of sound RAM.
 std::unique_lock<std::mutex> lock();
-void attach(const uint8_t* registers, const uint8_t* ram, const qilin::gdrom::Disc& disc);
+void attach(const uint8_t* registers, const uint8_t* ram, const qilin::gdrom::Disc* disc);
 
 // With the lock held:
 void sync();          // render up to the present guest time
@@ -63,6 +63,8 @@ CdState cd_state();
 // driver stand-in's per-frame work (aica.cpp).
 void set_tick(void (*tick)());
 
+// The playback device by name (the settings; empty: the system's default), before start.
+void set_device(std::string name);
 // The mixer thread and the host's output; after attach.
 void start();
 // Close a development WAV after the last complete block.
@@ -71,7 +73,5 @@ void finish_capture();
 void set_volume(unsigned percent, bool muted);
 // The output stopped (the app in the background, iPadOS) or playing again.
 void set_paused(bool paused);
-// The playback device by name (the settings; empty: the system's default), before start.
-void set_device(std::string name);
 
 }  // namespace dreamcast::sound

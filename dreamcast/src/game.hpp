@@ -11,12 +11,12 @@
 
 namespace dreamcast::game {
 
-// The handler code in the system software's exception table at VBR +
-// `offset` (0x224: the graphics chip's level-6 interrupts), or 0.
-uint32_t interrupt_handler(uint32_t offset);
-// Runs the handlers the system software chained on a system bus event
-// (0xA00 + 0x20 n, 0xB00 + 0x20 n), if any, as its level-4 handler would.
-void raise_bus_event(qilin::rt::Context& c, uint32_t event);
+// Deliver the graphics chip's level-6 interrupt (INTEVT 0x320).
+void graphics_interrupt(qilin::rt::Context& c);
+// Deliver the system bus's level-4 interrupt (INTEVT 0x360).
+void system_bus_interrupt(qilin::rt::Context& c);
+// A timer unit underflow interrupt (INTEVT 0x400, 0x420 or 0x440): the game's handler for it.
+void timer_interrupt(qilin::rt::Context& c, uint32_t intevt);
 // The console's own settings the game reads: its language (1 English,
 // 2 German, 3 French, 4 Spanish) and stereo or mono sound.
 void set_console(unsigned language, bool stereo);

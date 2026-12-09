@@ -91,8 +91,10 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     return out;
 }
 
-uint32_t interrupt_handler(uint32_t offset) { return shinobi::interrupt_handler(offset); }
-void raise_bus_event(qilin::rt::Context& c, uint32_t event) { shinobi::raise_bus_event(c, event); }
+// The interrupts, as Shinobi's handlers (shinobi/src/library.cpp, chain.cpp) take them.
+void graphics_interrupt(qilin::rt::Context& c) { shinobi::graphics_interrupt(c); }
+void system_bus_interrupt(qilin::rt::Context& c) { shinobi::system_bus_interrupt(c); }
+void timer_interrupt(qilin::rt::Context& c, uint32_t intevt) { shinobi::timer_interrupt(c, intevt); }
 void set_console(unsigned language, bool stereo) { shinobi::set_console(language, stereo); }
 void on_sound_mode(void (*save)(bool stereo)) { shinobi::on_sound_mode(save); }
 // The factor the projection reads (1, or what the screen mode switch, a native, widened it by).

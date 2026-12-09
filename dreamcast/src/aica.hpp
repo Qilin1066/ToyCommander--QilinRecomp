@@ -16,8 +16,9 @@ class Disc;
 
 namespace dreamcast {
 
-// The disc: CD audio's samples (sound.cpp).
-void map_aica(const qilin::gdrom::Disc& disc);
+// The disc: CD audio's samples (sound.cpp); null where there is no image (a folder in
+// development: CD audio then stops).
+void map_aica(const qilin::gdrom::Disc* disc);
 // Sound RAM, 2 MB.
 uint8_t* sound_ram();
 // DMA uses two spans when the SH-4's main RAM wraps at a mirror boundary.
@@ -25,5 +26,15 @@ uint8_t* sound_ram();
 // status returns false so that the bus can preserve per-word side effects.
 void write_sound_ram_dma(uint32_t address, std::span<const uint8_t> first, std::span<const uint8_t> second);
 bool read_sound_ram_dma(uint32_t address, std::span<uint8_t> first, std::span<uint8_t> second);
+// The registers' file (64 KB, at 0x00700000 on the SH-4's side).
+uint8_t* sound_registers();
+
+// The lifted sound CPU handles its reset, timers and interrupt controller.
+// Return true for a register handled by the CPU. Other registers fall
+// through to the common sound-chip implementation.
+struct SoundCpu {
+    bool (*access)(uint32_t offset, bool write, uint32_t& value, unsigned size);
+};
+void set_sound_cpu(const SoundCpu& cpu);
 
 }  // namespace dreamcast

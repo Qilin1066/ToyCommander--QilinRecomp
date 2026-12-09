@@ -744,6 +744,9 @@ int renderer() {
         const int hard = mixed();
         expect(hard == 0, "renderer: without multisampling every pixel is one colour or the other");
         if (display.gpu().max_samples > 1) expect(smooth > 0, "renderer: multisampled, the diagonal edge's pixels are mixed");
+        expect(r.read_back() != px, "renderer: the other framebuffer has a different image");
+        expect(r.read_back(r.picture(src.frame_buffer)) == px, "renderer: read back the selected framebuffer after drawing to another");
+        expect(r.read_back(r.picture(0x123456)).empty(), "renderer: no readback for an unknown framebuffer");
         r.draw(src);
         expect(r.read_back() == px, "renderer: the first picture again, multisampling off");
     }

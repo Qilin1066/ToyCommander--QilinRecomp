@@ -476,6 +476,7 @@ struct Renderer::Impl {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
+    Buffer readback_buffer{};  // reused by every read_back
     // The translucent modifier volumes, for the fragment shader's test
     // (pvr.frag): a header, the volumes, their triangles.
     Buffer volume_buffer{};
@@ -1399,6 +1400,31 @@ struct Renderer::Impl {
     static bool overlay(const Source& src, const ta::Strip& s, const ta::Vertex* v) {
         return hud::overlay(src.width, s, v) && !hud::player_fill(src.hud_viewports, s, v);
     }
+    // Flat: every vertex at one depth, or a sprite (a rectangle facing the
+    // screen; the games' 2D sprites can give their corners unrelated depths).
+    static bool flat(const ta::Strip& s, const ta::Vertex* v) {
+        if (s.sprite) return true;
+        for (uint32_t k = 1; k < s.count; ++k)
+            if (v[k].z != v[0].z) return false;
+        return true;
+    }
+    // A picture with nothing of a world in it, every polygon flat (the menus
+    // and their backdrops, the logos, a loading screen; a world always has
+    // polygons at more than one depth): it is the game's 4:3 picture, shown
+    // so, never widened. Widened, its parts that the game puts at or past its
+    // screen's edges (a menu's buttons running off it) would end in the middle
+    // of the wider screen.
+    static bool flat_picture(const ta::Scene& scene) {
+        if (!scene.modifiers(ta::kOpaqueModifier).empty() || !scene.modifiers(ta::kTranslucentModifier).empty()) return false;
+        bool any = false;
+        for (const ta::List list : {ta::kOpaque, ta::kPunchThrough, ta::kTranslucent})
+            for (const ta::Strip& s : scene.strips(list)) {
+                if (s.count < 3) continue;
+                if (!flat(s, scene.vertices.data() + s.first)) return false;
+                any = true;
+            }
+        return any;
+    }
 
     void add_strip(const Source& src, const ta::Strip& s, const ta::Vertex* v, bool background, int vol = 0, hud::Placement placement = {}) {
         if (s.count < 3) return;
@@ -1442,6 +1468,20 @@ struct Renderer::Impl {
             if (clip == 1) throw rt::Stop{rt::Stop::Unsupported, 0, s.pcw};
             d.flags |= clip << kClipShift;
             d.clip = uint32_t{s.clip[0]} | uint32_t{s.clip[1]} << 8 | uint32_t{s.clip[2]} << 16 | uint32_t{s.clip[3]} << 24;
+        }
+        if (d.overlay && src.widen > 1.0f && !placement.frame && placement.player < 0) {
+            // Kept to the game's own screen, the centred 4:3 part (in the game's pixels, pvr.frag): what
+            // it puts past its edges (text waiting to slide in, a backdrop drawn a tile too wide) stays
+            // out of sight, as on the console. An inside clip of its own is cut to the screen too; an
+            // outside one is kept as it is.
+            const uint32_t x1 = std::clamp((src.width + 31) / 32, 1u, 64u) - 1, y1 = std::clamp((src.height + 31) / 32, 1u, 16u) - 1;
+            const uint32_t own = (s.pcw >> 16) & 3u;
+            if (own == 0) {
+                d.flags |= 2u << kClipShift;
+                d.clip = x1 << 16 | y1 << 24;
+            } else if (own == 2) {
+                d.clip = (d.clip & 0xFFFFu) | std::min(d.clip >> 16 & 0xFFu, x1) << 16 | std::min(d.clip >> 24, y1) << 24;
+            }
         }
         d.first = uint32_t(indices.size());
         const bool gouraud = s.pcw & 0x02u;
@@ -1826,7 +1866,10 @@ struct Renderer::Impl {
     // the wait below, nothing that work uses is written or freed (new images,
     // samplers and descriptor sets only; target() waits itself before it
     // replaces an attachment).
-    Picture draw(const Source& src) {
+    Picture draw(const Source& given) {
+        Source src = given;
+        // (Not a scene whose HUD the game places, or one it calls a menu: those are its own to shape.)
+        if (src.widen > 1.0f && !src.ui_scene && src.hud_viewports.count == 0 && flat_picture(*src.scene)) src.widen = 1.0f;
         ++frame;
         collect_pack_images();
         stats.draws = stats.triangles = stats.culled = stats.uploads = stats.dropped = 0;
@@ -1878,6 +1921,13 @@ struct Renderer::Impl {
             }
         }
         const bool auto_sort = !src.presort && draws.size() > translucent_draws;
+        // Sorted, the translucent list is blended from the farthest to the
+        // nearest at each pixel, so no translucent polygon's depth write hides
+        // another: drawn in the order sent with their own writes, a near one
+        // sent first (MSR's tail-light glare, an additive quad in front of the
+        // car) kept every farther one sent later out of its rectangle (issue 6).
+        if (auto_sort)
+            for (size_t i = translucent_draws; i < draws.size(); ++i) draws[i].depth_write = false;
         const bool gpu_sort = auto_sort && can_gpu_sort && draws.size() - translucent_draws <= kSortOrderMask + 1u;
         // If the device or settings already require triangle sorting, do
         // that CPU work while the previous render is still on the GPU.
@@ -1889,14 +1939,6 @@ struct Renderer::Impl {
         submitted_target.destroy(gpu);
         if (frame % kEvictEvery == 0) evict_textures();  // keeps what this scene uses (used == frame)
         free_retired();
-        // Sorted, the translucent list is blended from the farthest to the
-        // nearest at each pixel, so no translucent polygon's depth write hides
-        // another: drawn in the order sent with their own writes, a near one
-        // sent first (Metropolis Street Racer's tail-light glare, an additive
-        // quad in front of the car; its issue 6) kept every farther one sent
-        // later out of its rectangle. A presorted list keeps its writes.
-        if (!src.presort)
-            for (size_t i = translucent_draws; i < draws.size(); ++i) draws[i].depth_write = false;
         // The translucent list in auto-sort mode: sorted for each pixel where
         // the device can (each draw onto the per-pixel lists, with its blend
         // factors and its place in the order sent), else triangle by triangle.
@@ -2142,19 +2184,30 @@ struct Renderer::Impl {
         return {c.image, c.view, c.width, c.height, it->second.widen, it->second.revision};
     }
 
-    std::vector<uint8_t> read_back(const Target* target) {
-        if (!target || !target->revision) return {};
+    std::vector<uint8_t> read_back() {
+        if (!current) return {};
+        const Image& colour = current->colour;
+        return read_back({colour.image, colour.view, colour.width, colour.height, current->widen});
+    }
+
+    std::vector<uint8_t> read_back(uint32_t frame_buffer) { return read_back(picture(frame_buffer)); }
+
+    std::vector<uint8_t> read_back(const Picture& picture) {
+        if (!picture.image) return {};
         wait();
-        const Image& colour = target->colour;
-        Buffer out = Buffer::host_visible(gpu, VkDeviceSize{colour.width} * colour.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        const VkDeviceSize bytes = VkDeviceSize{picture.width} * picture.height * 4;
+        if (readback_buffer.size < bytes) {
+            readback_buffer.destroy(gpu);
+            readback_buffer = Buffer::host_visible(gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        }
         check(vkResetFences(gpu.device, 1, &fence), "vkResetFences");
         check(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {colour.width, colour.height, 1};
-        vkCmdCopyImageToBuffer(cmd, colour.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out.buffer, 1, &region);
+        region.imageExtent = {picture.width, picture.height, 1};
+        vkCmdCopyImageToBuffer(cmd, picture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_buffer.buffer, 1, &region);
         check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = cmd;
@@ -2163,10 +2216,8 @@ struct Renderer::Impl {
         si.pCommandBufferInfos = &cbi;
         check(vkQueueSubmit2(gpu.queue, 1, &si, fence), "vkQueueSubmit2");
         wait();
-        const auto* p = static_cast<const uint8_t*>(out.mapped);
-        std::vector<uint8_t> px(p, p + out.size);
-        out.destroy(gpu);
-        return px;
+        const auto* p = static_cast<const uint8_t*>(readback_buffer.mapped);
+        return {p, p + bytes};
     }
 
     void destroy() {
@@ -2206,6 +2257,7 @@ struct Renderer::Impl {
         vertices.destroy(), indices.destroy(), volume_buffer.destroy(gpu);
         for (UploadStaging& slot : staging)
             for (Buffer& chunk : slot.chunks) chunk.destroy(gpu);
+        readback_buffer.destroy(gpu);
         vkDestroyDescriptorPool(gpu.device, volume_pool, nullptr);
         vkDestroyDescriptorSetLayout(gpu.device, volume_layout, nullptr);
         // The display may have submitted work after our last render.
@@ -2234,11 +2286,9 @@ unsigned Renderer::msaa() const { return impl_->samples; }
 size_t Renderer::keep_pipelines(const std::filesystem::path& file) { return impl_->keep_pipelines(file); }
 void Renderer::save_pipelines() { impl_->save_pipelines(); }
 void Renderer::set_per_pixel_sort(bool on) { impl_->per_pixel_sort = on; }
-std::vector<uint8_t> Renderer::read_back() { return impl_->read_back(impl_->current); }
-std::vector<uint8_t> Renderer::read_back(uint32_t frame_buffer) {
-    const auto target = impl_->targets.find(frame_buffer);
-    return target == impl_->targets.end() ? std::vector<uint8_t>{} : impl_->read_back(&target->second);
-}
+std::vector<uint8_t> Renderer::read_back() { return impl_->read_back(); }
+std::vector<uint8_t> Renderer::read_back(const Picture& picture) { return impl_->read_back(picture); }
+std::vector<uint8_t> Renderer::read_back(uint32_t frame_buffer) { return impl_->read_back(frame_buffer); }
 Picture Renderer::picture(uint32_t frame_buffer) const { return impl_->picture(frame_buffer); }
 const Renderer::Stats& Renderer::stats() const { return impl_->stats; }
 

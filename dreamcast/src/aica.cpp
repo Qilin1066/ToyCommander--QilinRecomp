@@ -366,7 +366,7 @@ bool passed(int32_t event, int32_t before, int32_t now) {
 // playing; then the pending position events, ports 31 down to 0, then 63
 // down to 32. The channels are rendered up to now once, and every port read
 // at that moment (a read of the clock and a render a port was a cost on
-// every read of the driver's records).
+// every read of the driver's records). (Toy Commander's.)
 void driver_frame() {
     if (!g_driver_started) return;
     sound::sync();
@@ -418,8 +418,14 @@ void ram_block(uint32_t a, const uint8_t* data, unsigned n) {
 }
 
 // The registers are 32-bit words on the G2 bus, of which the chip uses the
-// low 16 bits. Bytes and halfwords are read and written within their word.
+// low 16 bits. The sound CPU can read individual bytes and halfwords too.
+SoundCpu g_cpu{};
+
 uint32_t reg_read(uint32_t a, unsigned n) {
+    if (g_cpu.access) {
+        uint32_t v = 0;
+        if (g_cpu.access(a - kRegLo, false, v, n)) return v;
+    }
     if ((n != 1 && n != 2 && n != 4) || (a & (n - 1u))) throw rt::Stop{rt::Stop::Unsupported, 0, a};
     auto held = sound::lock();
     const uint32_t off = a - kRegLo;
@@ -460,6 +466,7 @@ void start_driver() {
 }
 
 void reg_write(uint32_t a, uint32_t v, unsigned n) {
+    if (g_cpu.access && g_cpu.access(a - kRegLo, true, v, n)) return;
     if ((n != 1 && n != 2 && n != 4) || (a & (n - 1u))) throw rt::Stop{rt::Stop::Unsupported, 0, a};
     auto held = sound::lock();
     const uint32_t off = (a - kRegLo) & ~3u;
@@ -473,7 +480,7 @@ void reg_write(uint32_t a, uint32_t v, unsigned n) {
 
 }  // namespace
 
-void map_aica(const qilin::gdrom::Disc& disc) {
+void map_aica(const qilin::gdrom::Disc* disc) {
     sound::attach(g_regs, g_ram, disc);
     sound::set_tick(driver_frame);
     rt::map({kRamLo, kRamLo + kRamBytes, "sound RAM", ram_read, ram_write, ram_block});
@@ -505,5 +512,7 @@ bool read_sound_ram_dma(uint32_t address, std::span<uint8_t> first, std::span<ui
 }
 
 uint8_t* sound_ram() { return g_ram; }
+uint8_t* sound_registers() { return g_regs; }
+void set_sound_cpu(const SoundCpu& cpu) { g_cpu = cpu; }
 
 }  // namespace dreamcast

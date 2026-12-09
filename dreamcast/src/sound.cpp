@@ -453,8 +453,8 @@ void write_wav(const std::vector<int16_t>& block) {
 
 std::unique_lock<std::mutex> lock() { return std::unique_lock<std::mutex>(g_mutex); }
 
-void attach(const uint8_t* registers, const uint8_t* ram, const qilin::gdrom::Disc& disc) {
-    g_regs = registers, g_ram = ram, g_disc = &disc;
+void attach(const uint8_t* registers, const uint8_t* ram, const qilin::gdrom::Disc* disc) {
+    g_regs = registers, g_ram = ram, g_disc = disc;
 }
 
 void set_tick(void (*tick)()) { g_tick = tick; }
@@ -493,8 +493,8 @@ bool finished(unsigned channel) {
     return g_ch[channel & 63u].on && g_ch[channel & 63u].ended;
 }
 
-// A driver streaming through a looping channel (Metropolis Street Racer's
-// music: CRI ADX into a ring in sound RAM) reads how far the channel has played here to know when
+// A driver streaming through a looping channel (MSR's music: CRI ADX into a
+// ring in sound RAM) reads how far the channel has played here to know when
 // to refill; without it the ring's first part plays over and over.
 uint32_t monitor(uint32_t offset, unsigned size) {
     sync();
@@ -515,6 +515,7 @@ void cd_play(unsigned first, unsigned last, uint32_t repeats) {
     sync();
     const qilin::gdrom::Track* from = nullptr;
     const qilin::gdrom::Track* to = nullptr;
+    if (!g_disc) rt::fatal("sound: CD audio needs the disc image (this run reads a folder)");
     for (const auto& t : g_disc->tracks()) {
         if (t.number == first) from = &t;
         if (t.number == last) to = &t;
@@ -561,9 +562,9 @@ void finish_capture() {
 }
 
 void start() {
-    // The sound starts now, not at guest time 0: the time before (a game's
-    // intro movie, played first) had no sound of the chip's, and rendering it
-    // all at once held the mixer for a moment, only to cut it as too far ahead.
+    // The sound starts now, not at guest time 0: the time before (MSR's intro
+    // movie, played first) had no sound of the chip's, and rendering it all
+    // at once held the mixer for a moment, only to cut it as too far ahead.
     {
         auto held = lock();
         g_rendered = samples_at(guest_ns(), kRate);

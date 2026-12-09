@@ -124,7 +124,7 @@ void report(std::FILE* out, const Stop& s, const Context* c) {
         for (int i = 0; i < 16; ++i) std::fprintf(out, "  r%-2d %08X%s", i, c->r[i], i % 4 == 3 ? "\n" : "");
         if (c->pr == kHostReturn) std::fprintf(out, "  pr  %08X (the runtime)", c->pr);
         else std::fprintf(out, "  pr  %08X (in fn_%08X)", c->pr, function_containing(c->pr));
-        std::fprintf(out, "  gbr %08X  t %u  fpscr %08X  fpul %08X\n", c->gbr, c->t, c->fpscr, c->fpul);
+        std::fprintf(out, "  gbr %08X  sr %08X  t %u  fpscr %08X  fpul %08X\n", c->gbr, c->sr, c->t, c->fpscr, c->fpul);
     }
 }
 
@@ -148,6 +148,7 @@ void backtrace(std::FILE* out, const Context& c, uint32_t stack_top, unsigned mo
     std::fprintf(out, "  called from (return addresses on the stack, innermost first):\n");
     unsigned shown = 0;
     for (uint32_t a = c.r[15] & ~3u; a + 4 <= stack_top && shown < most; a += 4) {
+        if (!in_ram(a, 4)) break;  // the stack pointer outside RAM: nothing more to read
         uint32_t v;
         std::memcpy(&v, g_mem + a, 4);
         if (!return_address(v)) continue;

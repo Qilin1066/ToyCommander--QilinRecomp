@@ -435,7 +435,7 @@ if(QILIN_HOST)
     # Guest time: pauses racing readers, and the sound's sample count after days
     # of play (from Metropolis Street Racer's).
     find_package(Threads REQUIRED)
-    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp)
+    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp dreamcast/src/interrupt_clock.cpp)
     target_include_directories(dreamcast_clock_test PRIVATE dreamcast/src)
     target_link_libraries(dreamcast_clock_test PRIVATE qilin_warnings Threads::Threads)
     add_test(NAME dreamcast_clock_test COMMAND dreamcast_clock_test)
@@ -502,7 +502,7 @@ option(QILIN_PLAYER_KIT "Build the player kits (tools/player-kit): each game's l
 set(QILIN_RT_SOURCES recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp)
 set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp dreamcast/src/frame_tools.cpp dreamcast/src/hud.cpp
                             dreamcast/src/maple.cpp dreamcast/src/sh4.cpp dreamcast/src/clock.cpp dreamcast/src/ta.cpp
-                            dreamcast/src/interrupts.cpp dreamcast/src/aica.cpp dreamcast/src/sound.cpp dreamcast/src/flash.cpp)
+                            dreamcast/src/interrupts.cpp dreamcast/src/interrupt_clock.cpp dreamcast/src/aica.cpp dreamcast/src/sound.cpp dreamcast/src/flash.cpp)
 # Each game's own files (<game>/src: its build.hpp, the addresses), and the
 # Shinobi replacements both games share (shinobi/src), compiled into each
 # game's library with that game's build.hpp.

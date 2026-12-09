@@ -2,7 +2,10 @@
 
 #include "build.hpp"
 
+#include <bit>
+
 #include "guest.hpp"
+#include "pvr.hpp"
 #include "system.hpp"
 
 namespace shinobi {
@@ -140,6 +143,31 @@ void raise_bus_event(rt::Context& c, uint32_t event) {
     const uint32_t keep_ret = c.ret;
     c = saved;
     c.ret = keep_ret;
+}
+
+// Shinobi's level-4 handler: the system bus's normal events 12-20 enabled in
+// IML4 (0x005F6920) and its external events 0-3 enabled in 0x005F6924 (the
+// chains set the bits, shinobi_chain_add). Each is acknowledged and the
+// handlers chained on its event run (0xA00 + 0x20 * (bit - 12); 0xB00 +
+// 0x20 * bit): the Maple driver's DMA-end handlers (event 0xA00) run here,
+// bu's scheduler pass among them, and the audio manager's handler of the
+// sound chip's interrupt (0xB20). One event a call, lowest bit first.
+void system_bus_interrupt(rt::Context& c) {
+    const uint32_t normal = dreamcast::pvr_register(0x005F6900u) & dreamcast::pvr_register(0x005F6920u);
+    const uint32_t external = dreamcast::pvr_register(0x005F6904u) & dreamcast::pvr_register(0x005F6924u);
+    const uint32_t errors = dreamcast::pvr_register(0x005F6908u) & dreamcast::pvr_register(0x005F6928u);
+    if (const uint32_t chained = normal & 0x001FF000u) {
+        const unsigned bit = static_cast<unsigned>(std::countr_zero(chained));
+        dreamcast::set_pvr_register(0x005F6900u, 1u << bit);
+        raise_bus_event(c, 0xA00u + 0x20u * (bit - 12));
+    } else if (const uint32_t chained_external = external & 0xFu) {
+        const unsigned bit = static_cast<unsigned>(std::countr_zero(chained_external));
+        dreamcast::set_pvr_register(0x005F6904u, 1u << bit);
+        raise_bus_event(c, 0xB00u + 0x20u * bit);
+    } else if (normal | external | errors) {
+        // Enabled in IML4 with no chain to take it: nothing here sets such a bit.
+        throw rt::Stop{rt::Stop::Unsupported, c.pr, normal ? 0x005F6900u : external ? 0x005F6904u : 0x005F6908u};
+    }
 }
 
 namespace {

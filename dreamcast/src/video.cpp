@@ -397,8 +397,8 @@ void render() {
     src.read = vram64_read;
     src.generation = vram64_generation;
     background(src);
-    // (Per game, the one part of this file that isn't shared: Toy Commander's HUD placement.)
-    // Game worlds follow the viewport. Main-menu models and widgets retain
+    // Game worlds follow the viewport (a game without a menu scene of its own
+    // answers menu_scene false, and one without HUD placement no viewports). Main-menu models and widgets retain
     // their original projection and fit together with text; the preview HUD
     // and its border are then placed against the actual viewport's edges.
     const bool movie = game::movie_playing(), menu = !movie && game::menu_scene();

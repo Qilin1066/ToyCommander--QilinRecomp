@@ -251,12 +251,12 @@ void test_idle_wait() {
     eq("idle_wait without an interrupt: none pending", rt::g_irq_pending.load() ? 1u : 0u, 0u);
     std::thread raiser([] {
         std::this_thread::sleep_for(std::chrono::microseconds(500));
-        rt::raise_irq();
+        rt::request_irq_poll();
     });
     // Long enough waits that the raise lands in one of them.
     for (int k = 0; k < 100 && !rt::g_irq_pending.load(); ++k) rt::idle_wait();
     raiser.join();
-    eq("raise_irq: pending, the sleeper woken", rt::g_irq_pending.load() ? 1u : 0u, 1u);
+    eq("request_irq_poll: pending, the sleeper woken", rt::g_irq_pending.load() ? 1u : 0u, 1u);
     t0 = clock::now();
     rt::idle_wait();  // pending: no sleep
     eq("idle_wait with one pending returns at once", clock::now() - t0 < std::chrono::milliseconds(50) ? 1u : 0u, 1u);

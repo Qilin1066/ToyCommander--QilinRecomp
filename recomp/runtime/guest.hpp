@@ -28,6 +28,8 @@ static_assert(std::endian::native == std::endian::little, "the guest and the hos
 
 // SR's bits the port holds fixed: MD = 1, RB = 0, BL = 0, FD = 0.
 inline constexpr uint32_t kSrSystem = 0x70008000u, kSrFixed = 0x40000000u, kSrTSQM = 0x00000303u;
+// SR's bits by name, as the shared interrupt service tests them (BL is always 0 here).
+inline constexpr uint32_t kSrMd = 1u << 30, kSrRb = 1u << 29, kSrBl = 1u << 28, kSrFd = 1u << 15;
 
 struct Context {
     uint32_t r[16] = {};
@@ -173,6 +175,19 @@ inline void fill(uint32_t a, uint8_t v, uint32_t n) {
     }
     for (uint32_t k = 0; k < n; ++k) st8(a + k, v);
 }
+// Main RAM's bytes at [a, a + n) as host memory, through any of its views
+// (0x0C000000-0x0FFFFFFF in every area below P4; the runtime keeps one copy,
+// at kRamLo), when the range stays in one 16 MB view: for block copies (DMA,
+// the drive), which would otherwise go a word at a time through the bus.
+// Null otherwise. A checked build stops outside the memory the runtime mapped.
+inline uint8_t* ram_range(uint32_t a, uint32_t n) {
+    if (n == 0 || a >= 0xE0000000u || (a & 0x1C000000u) != 0x0C000000u || (a & 0x00FFFFFFu) + uint64_t{n} > kRamBytes) return nullptr;
+    const uint32_t at = kRamLo | (a & 0x00FFFFFFu);
+    check(at, n);
+    return g_mem + at;
+}
+// The low n bytes of a value (n of 1, 2 or 4).
+inline uint32_t low_bytes(uint32_t v, unsigned n) { return n >= 4 ? v : v & ((1u << (8 * n)) - 1); }
 
 // ---- arithmetic with T ----
 
@@ -422,10 +437,10 @@ inline void poll_irq(Context& c, uint32_t r15) {
         if (::qilin::rt::g_irq_pending.load(std::memory_order_relaxed)) [[unlikely]] ::qilin::rt::poll_irq(c, (r15)); \
     } while (0)
 
-// An interrupt raised from any thread: pending, and a thread asleep in
-// idle_wait woken.
-void raise_irq();
-// Sleeps until an interrupt is raised, or 2 ms at most (a bound, should
+// Ask the guest thread to service interrupts at its next poll, from any
+// thread, and wake it if it is asleep in idle_wait.
+void request_irq_poll();
+// Sleeps until an interrupt is requested, or 2 ms at most (a bound, should
 // anything a waiting loop tests change some other way).
 void idle_wait();
 // The backward branch of a loop that only waits for an interrupt (the
