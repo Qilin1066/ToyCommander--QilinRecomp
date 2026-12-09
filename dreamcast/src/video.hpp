@@ -4,6 +4,11 @@
 // shows the frame buffer the display reads.
 #pragma once
 
+#include <cstdint>
+#include <string>
+
+namespace qilin::host { class AudioOut; }
+
 #include "maple.hpp"
 
 namespace dreamcast::video {
@@ -11,8 +16,11 @@ namespace dreamcast::video {
 // Reads the settings (<game>.ini in the data folder), opens the window
 // and creates the renderer and the settings menu. QILIN_HEADLESS=1: no window
 // and no menu (for machines without a display, and tests). QILIN_SCALE=<n>:
-// host pixels per game pixel (the settings' internal_scale otherwise). QILIN_SHOT=<folder>[,<every>]: writes every n-th
-// picture (default 60) there as frame_<number>.ppm.
+// host pixels per game pixel (the settings' internal_scale otherwise).
+// QILIN_SHOT writes selected pictures as frame_<number>.ppm in its folder
+// (with QILIN_SHOT_SCREEN=1, headless, also as the screen shows them,
+// screen_<number>.ppm); QILIN_RESIZE resizes the headless screen on the way.
+// QILIN_PICTURES ends the run after presenting the requested picture.
 void start();
 
 // STARTRENDER: draws the scene into its frame buffer.
@@ -31,11 +39,23 @@ void vblank();
 // pad buttons). As of the last poll; nothing while the settings menu is open.
 maple::Controls controls(unsigned port);
 
+// Called at each vertical blank, before anything else (the port's progress
+// report); and the pictures shown so far.
+void on_blank(void (*hook)());
+uint64_t pictures_shown();
+
+// Shows a picture the port made itself, `rgba` width x height,
+// after polling the window.
+void show(uint32_t width, uint32_t height, const uint8_t* rgba);
+
 // The window's events, from the thread that opened it (a call from any other
 // does nothing). Ends the program when the player closes the window.
 void poll();
+// Extra audio streams (the intro) use the same device, volume and focus mute.
+std::string audio_device();
+void apply_audio_settings(qilin::host::AudioOut& output);
 // How much wider than 4:3 the screen is (its width over height, times 3/4),
-// positive for every screen shape (below 1 for portrait): the camera factor
+// positive for every screen shape (below 1 for portrait): what the game's camera is widened by
 // (game.hpp). Safe from any thread.
 float screen_widening();
 

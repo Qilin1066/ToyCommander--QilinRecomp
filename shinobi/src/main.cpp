@@ -303,8 +303,9 @@ int run(int argc, char** argv) {
                 const bool written = f && std::fwrite(rt::g_mem + qilin::kRamBase, 1, qilin::kRamSize, f) == qilin::kRamSize;
                 if ((f && std::fclose(f) != 0) || !written) std::fprintf(stderr, "QILIN_RAM_DUMP: %s couldn't be written\n", path.c_str());
             }
-            // QILIN_DUMP=<hex address>,<bytes>: guest memory at the stop.
-            if (const char* d = std::getenv("QILIN_DUMP")) {
+            // QILIN_STOP_DUMP=<hex address>,<bytes>: guest memory at the stop. (QILIN_DUMP until the
+            // Dreamcast ports shared QILIN_DUMP, RAM at given pictures: dreamcast/src/video.cpp.)
+            if (const char* d = std::getenv("QILIN_STOP_DUMP")) {
                 char* end = nullptr;
                 const unsigned long long from_value = std::strtoull(d, &end, 16);
                 unsigned long long count_value = 64;
@@ -318,7 +319,7 @@ int run(int argc, char** argv) {
                 // run it round the top of the address space).
                 const uint32_t from = static_cast<uint32_t>(from_value), count = static_cast<uint32_t>(count_value);
                 if (!valid || from_value > 0xFFFFFFFFull || count_value > qilin::kRamSize || !rt::in_ram(from & ~3u, (count + (from & 3u) + 15u) & ~15u)) {
-                    std::fprintf(stderr, "QILIN_DUMP=%s: give <hex address>[,<bytes>] inside RAM (8C000000 to 8CFFFFFF)\n", d);
+                    std::fprintf(stderr, "QILIN_STOP_DUMP=%s: give <hex address>[,<bytes>] inside RAM (8C000000 to 8CFFFFFF)\n", d);
                     d = nullptr;
                 }
                 for (uint32_t a = from & ~3u; d && a < from + count; a += 16) {

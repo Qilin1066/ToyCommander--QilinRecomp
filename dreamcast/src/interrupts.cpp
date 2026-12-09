@@ -39,6 +39,7 @@ void raise_blanks() {
         g_frames = due;
         raise_event(3);
         raise_event(4);
+        video::poll();  // Maple samples the current host input, before presentation can wait.
         maple::vblank();
         video::vblank();
     }

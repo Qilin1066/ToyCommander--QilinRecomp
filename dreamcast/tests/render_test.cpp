@@ -712,7 +712,7 @@ int renderer() {
     // gets pixels of both colours mixed; without multisampling, none.
     {
         r.set_msaa(4);
-        expect(r.msaa() == std::min(4u, display.gpu().max_samples), "renderer: 4x multisampling, or the device's most");
+        expect(r.msaa() == display.gpu().samples_up_to(4), "renderer: 4x multisampling, or the device's most");
         r.draw(src);
         expect(r.read_back() == px, "renderer: the same picture multisampled (the edges on pixels' edges)");
         r.draw(src);
@@ -1377,7 +1377,7 @@ int renderer() {
     // A uniformly translucent ribbon must not reveal its internal triangle
     // edges with MSAA. Issue #4's wing trails exposed this as a spider web.
     for (unsigned samples : {1u, 2u, 4u, 8u}) {
-        if (samples > display.gpu().max_samples) continue;
+        if (!display.gpu().takes_samples(samples)) continue;  // lavapipe: 1 and 4, not 2
         r.set_msaa(samples);
         ta::Scene ribbon;
         const uint32_t ge = 6u << 29, no_write = 1u << 26;

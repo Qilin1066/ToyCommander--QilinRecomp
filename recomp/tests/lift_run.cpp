@@ -517,6 +517,13 @@ void test_approximate(std::mt19937& rng) {
     if (run_with("fsrra", {4.0f}, {}).first) eq("fsrra 4", word_at(out), fbits(0.5f));
     if (run_with("fsrra", {ffrom(0x80000001u)}, {}).first) eq("fsrra negative denormal", word_at(out), 0xFF800000u);
     if (run_with("fipr", {1, 2, 3, 4, 5, 6, 7, 8}, {}).first) eq("fipr", word_at(out), fbits(70.0f));
+    // The four products summed in double and rounded once, not rounded to single after each
+    // multiply and add: 1 + 2^-24 + 2^-24 is the next single after 1 (in single steps each addend
+    // is a tie, rounded back to 1), and 2^30 + 1 - 2^30 is 1 (not 0). A denormal operand is zero.
+    // The same cases as the other Dreamcast ports' runtime test (their recomp/tests/tests.cpp).
+    if (run_with("fipr", {1, 0x1p-24f, 0x1p-24f, 0, 1, 1, 1, 0}, {}).first) eq("fipr one rounding", word_at(out), 0x3F800001u);
+    if (run_with("fipr", {0x1p30f, 1, -0x1p30f, 0, 1, 1, 1, 0}, {}).first) eq("fipr in double", word_at(out), fbits(1.0f));
+    if (run_with("fipr", {ffrom(0x00000001u), 0, 0, 0, 1, 1, 1, 0}, {}).first) eq("fipr denormal operand", word_at(out), 0);
     {
         // A matrix whose rows are distinct, so a transposed one gives other results:
         // row r is (r+1, 10(r+1), 100(r+1), 1000(r+1)), stored column-major.

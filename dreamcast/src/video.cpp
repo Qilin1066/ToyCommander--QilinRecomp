@@ -1,14 +1,12 @@
 // The port's screen (video.hpp).
 #include "video.hpp"
 #include "aspect.hpp"
-#include "frame_tools.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <iterator>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
@@ -23,12 +21,14 @@
 #include <SDL3/SDL.h>
 
 #include "clock.hpp"
+#include "frame_tools.hpp"
 #include "game.hpp"
-#include "path.hpp"
 #include "guest.hpp"
 #include "menu.hpp"
+#include "path.hpp"
 #include "pvr.hpp"
 #include "qilin/host/display.hpp"
+#include "qilin/host/audio.hpp"
 #include "qilin/host/paths.hpp"
 #include "renderer.hpp"
 #include "save_history.hpp"
@@ -49,51 +49,43 @@ Settings g_settings;
 std::filesystem::path g_data;
 std::unique_ptr<Menu> g_menu;
 std::thread::id g_thread;
-frame_tools::Captures g_shots;  // QILIN_SHOT
-uint64_t g_pictures = 0;
+frame_tools::Captures g_shots, g_dumps;
+uint64_t g_pictures = 0, g_picture_limit = 0;
+std::optional<uint64_t> g_scene_picture;
 uint32_t g_scale = 2, g_last_drawn = 0;
-std::optional<uint32_t> g_last_presented;  // the frame buffer last shown (F9's capture): a guest address, never a Vulkan handle
+std::optional<uint32_t> g_last_presented;  // renderer framebuffer address, never a Vulkan handle
 // QILIN_SHOT_SCREEN=1 (headless): each shot also as the screen shows it (screen_<n>.ppm: the
 // window's picture after scaling, SMAA, FSR and the look), at the headless target's size.
 bool g_shot_screen = false;
 uint32_t g_target_width = 0, g_target_height = 0;
-bool g_drawn = false;            // a render since the last vertical blank
-bool g_present_pending = false;  // the window still needs the latest picture
+bool g_drawn = false;  // new guest render since the last vertical blank
+bool g_present_pending = false;  // the compositor still needs the latest frame
 // The widening the screen asks for (screen_widening), kept by the window's
 // thread for the guest's.
 std::atomic<float> g_screen_widening{1.0f};
 
-// The program ends here (the window closed, Quit in the menu): the pipelines
-// made since the saver's last write kept first, as nothing runs after _Exit
-// (18 Wheeler's).
-[[noreturn]] void quit() {
-    if (g_renderer) g_renderer->save_pipelines();
-    std::fflush(nullptr);
-    std::_Exit(0);  // guest threads are parked on host threads: no static destructors
-}
+[[noreturn]] void quit();
 
 // Headless resize regression runs: QILIN_RESIZE=540x960@3000,720x720@3200,...
-// Uses real display extents and the normal camera/renderer resize path.
+// Uses real display extents and the normal camera/renderer resize path (Toy Commander's).
 void scripted_resize() {
     struct Resize { unsigned width, height; uint64_t from; };
     static const std::vector<Resize> sizes = [] {
         std::vector<Resize> out;
         const char* raw = std::getenv("QILIN_RESIZE");
         if (!raw) return out;
-        const std::string all = raw;
-        for (size_t at = 0; at < all.size();) {
-            size_t end = all.find(',', at);
-            if (end == std::string::npos) end = all.size();
-            const std::string item = all.substr(at, end - at);
-            unsigned width = 0, height = 0;
-            unsigned long long from = 0;
-            int consumed = 0;
-            if (std::sscanf(item.c_str(), "%ux%u@%llu%n", &width, &height, &from, &consumed) != 3 ||
-                size_t(consumed) != item.size() || width < 64 || height < 64 || width > 8192 || height > 8192 ||
-                (!out.empty() && from <= out.back().from))
+        std::string_view all = raw;
+        for (;;) {
+            const size_t comma = all.find(',');
+            const std::string_view item = all.substr(0, comma);
+            const size_t at = item.find('@');
+            const auto size = at == item.npos ? std::nullopt : frame_tools::screen_size(item.substr(0, at));
+            uint64_t from = 0;
+            if (!size || !frame_tools::number(item.substr(at + 1), from) || (!out.empty() && from <= out.back().from))
                 rt::fatal("QILIN_RESIZE: ordered <width>x<height>@<picture>, each side 64 to 8192");
-            out.push_back({width, height, from});
-            at = end + 1;
+            out.push_back({size->width, size->height, from});
+            if (comma == all.npos) break;
+            all.remove_prefix(comma + 1);
         }
         return out;
     }();
@@ -108,9 +100,10 @@ void scripted_resize() {
 void measure_screen() {
     scripted_resize();
     // The screen's shape, or the shape the settings ask for (aspect): the window letterboxes or
-    // pillarboxes a picture of another shape.
-    const float ratio = g_display->screen_aspect();
-    if (ratio > 0.0f) g_screen_widening.store(aspect::factor(aspect_ratio(g_settings, ratio)), std::memory_order_relaxed);
+    // pillarboxes a picture of another shape. Below 1 on a portrait screen: each game's
+    // widen_to takes what its camera can.
+    const float aspect = g_display->screen_aspect();
+    if (aspect > 0.0f) g_screen_widening.store(aspect::factor(aspect_ratio(g_settings, aspect)), std::memory_order_relaxed);
 }
 
 // iPadOS: the app in the background (the display saw it at its last poll):
@@ -218,6 +211,20 @@ void shot(const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h, const char* 
     if (std::fclose(f) != 0 || !written) rt::fatal("can't write %s", path.c_str());
 }
 
+void prepare_capture_folder(const frame_tools::Captures& captures, const char* option) {
+    if (captures.folder.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(qilin::native_path(captures.folder), error);
+    if (error) rt::fatal("%s: cannot create %s: %s", option, captures.folder.c_str(), error.message().c_str());
+}
+
+[[noreturn]] void quit() {
+    if (g_renderer) g_renderer->save_pipelines();
+    sound::finish_capture();
+    std::fflush(nullptr);
+    std::_Exit(0);  // guest threads are parked on host threads
+}
+
 // The texture packs' folders, as the settings say: in the data folder.
 // Called each vblank (the menu may have changed them): only a change, or a
 // renderer it hasn't told yet, makes the paths.
@@ -235,6 +242,20 @@ void set_texture_packs() {
 }  // namespace
 
 void start() {
+    if (const char* limit = std::getenv("QILIN_PICTURES");
+        limit && (!frame_tools::number(limit, g_picture_limit) || g_picture_limit == 0))
+        rt::fatal("QILIN_PICTURES must be a positive picture count");
+    if (const char* scene = std::getenv("QILIN_DUMP_SCENE")) {
+        uint64_t picture = 0;
+        if (!frame_tools::number(scene, picture)) rt::fatal("QILIN_DUMP_SCENE must be a non-negative picture number");
+        g_scene_picture = picture;
+    }
+    if (const auto shots = qilin::env_utf8("QILIN_SHOT"); !shots.empty() && !frame_tools::parse_captures(shots, g_shots))
+        rt::fatal("QILIN_SHOT: use folder[,every[,first-last]] or folder,@picture[,picture...]");
+    if (const auto dumps = qilin::env_utf8("QILIN_DUMP"); !dumps.empty() && !frame_tools::parse_dumps(dumps, g_dumps))
+        rt::fatal("QILIN_DUMP: use folder,picture[,picture...]");
+    prepare_capture_folder(g_shots, "QILIN_SHOT");
+    prepare_capture_folder(g_dumps, "QILIN_DUMP");
     g_data = qilin::host::user_folder();
     // A restore asked for from the menu: before anything reads the saves.
     if (std::string error; !apply_save_restore(g_data, error))
@@ -265,6 +286,9 @@ void start() {
     o.picture = picture_of(g_settings);
     qilin::host::Gpu::prefer(g_settings.gpu);
     g_display = std::make_unique<qilin::host::Display>(o);
+    g_target_width = o.width, g_target_height = o.height;
+    const char* screen_too = std::getenv("QILIN_SHOT_SCREEN");
+    g_shot_screen = o.headless && !g_shots.folder.empty() && screen_too && *screen_too && *screen_too != '0';
     g_thread = std::this_thread::get_id();
     g_scale = g_settings.scale;
     if (g_scale == 0) {  // auto: the smallest whole multiple whose 480 picture lines fill the screen's height
@@ -292,37 +316,42 @@ void start() {
             for (const std::string& line : settings_problems) text += (text.empty() ? "" : "\n") + line;
             g_menu->notify(text);
         }
-        g_menu->offer_aspect("(the HUD keeps to the game's Screen Borders)");
+        g_menu->offer_frame_rates(game::frame_rate_choice());
+#if defined(QILIN_ASPECT_NOTE)  // (CMake: a game that widens its world, game::widen_to)
+        g_menu->offer_aspect(QILIN_ASPECT_NOTE);
+#endif
         g_menu->set_running_scale(g_scale);
-        // F9's pictures: the frame buffer shown last, as QILIN_SHOT writes it,
-        // at its own size (on the window's thread, as the menu runs).
         g_menu->set_frame_source([](std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height) {
             if (!g_renderer || !g_last_presented) return false;
-            const renderer::Picture picture = g_renderer->picture(*g_last_presented);
+            const auto picture = g_renderer->picture(*g_last_presented);
             if (!picture.image) return false;
             rgba = g_renderer->read_back(*g_last_presented);
-            width = picture.width, height = picture.height;
+            width = picture.width;
+            height = picture.height;
             return !rgba.empty() && rgba.size() == size_t{width} * height * 4;
         });
-    }
-    if (const std::string shots = qilin::env_utf8("QILIN_SHOT"); !shots.empty()) {  // (a folder of any characters, on Windows too)
-        if (!frame_tools::parse_captures(shots, g_shots))
-            rt::fatal("QILIN_SHOT: <folder>[,<every>[,<first>-<last>]] or <folder>,@<picture>[,...], every at least 1");
-        std::error_code error;
-        std::filesystem::create_directories(qilin::native_path(g_shots.folder), error);
-        if (error) rt::fatal("QILIN_SHOT: cannot create %s: %s", g_shots.folder.c_str(), error.message().c_str());
-        const char* screen_too = std::getenv("QILIN_SHOT_SCREEN");
-        g_shot_screen = o.headless && screen_too && *screen_too && *screen_too != '0';
-        g_target_width = o.width, g_target_height = o.height;
     }
     measure_screen();
     std::fprintf(stderr, QILIN_APP ": drawing with %s\n", g_display->device_name().c_str());
 }
 
+// QILIN_DUMP=<folder>,<picture>[,...]: main RAM (16 MB from 0x8C000000) to
+// <folder>/ram_<picture>.bin when that picture is shown, for comparing a
+// running game's state between pictures.
+static void dump_ram_if_asked() {
+    if (!g_dumps.includes(g_pictures)) return;
+    // (Main RAM read as it is, in checked builds too: guest memory is indexed by address.)
+    if (!rt::g_mem) rt::fatal("QILIN_DUMP: main RAM isn't mapped");
+    const uint8_t* ram = rt::g_mem + 0x8C000000u;
+    const std::string path = g_dumps.folder + "/ram_" + std::to_string(g_pictures) + ".bin";
+    std::FILE* f = qilin::open_utf8(path, "wb");
+    const bool written = f && std::fwrite(ram, 1, 0x01000000u, f) == 0x01000000u;
+    if (!f || std::fclose(f) != 0 || !written) rt::fatal("QILIN_DUMP: cannot write %s", path.c_str());
+}
 float screen_widening() { return g_screen_widening.load(std::memory_order_relaxed); }
 
-// Diagnostics list the strips in the order they were sent, though the scene
-// keeps each hardware list apart for drawing: vertex offsets give the order.
+// Diagnostics show the original submission order even though drawing
+// consumes each hardware list separately. Vertex offsets order the strips.
 template <class Visitor>
 static void for_submitted_strip(const ta::Scene& scene, Visitor visit) {
     std::span<const ta::Strip> lists[] = {
@@ -368,6 +397,7 @@ void render() {
     src.read = vram64_read;
     src.generation = vram64_generation;
     background(src);
+    // (Per game, the one part of this file that isn't shared: Toy Commander's HUD placement.)
     // Game worlds follow the viewport. Main-menu models and widgets retain
     // their original projection and fit together with text; the preview HUD
     // and its border are then placed against the actual viewport's edges.
@@ -403,33 +433,31 @@ void render() {
     }
     // QILIN_DUMP_SCENE=<picture>: the first render at or after that picture,
     // strip by strip (list, words, vertex count, x/y extent, 1/w range), to stderr.
-    static const auto dump_at = []() -> std::optional<uint64_t> {
-        const char* text = std::getenv("QILIN_DUMP_SCENE");
-        if (!text) return std::nullopt;
-        uint64_t picture = 0;
-        if (!frame_tools::number(text, picture)) rt::fatal("QILIN_DUMP_SCENE: invalid picture number");
-        return picture;
-    }();
-    if (dump_at && g_pictures >= *dump_at) {
-        static bool dumped = false;
-        if (!dumped) {
-            dumped = true;
-            std::fprintf(stderr, "scene source %ux%u clip %u,%u..%u,%u hud players %u\n", src.width,src.height,src.clip_x0,src.clip_y0,src.clip_x1,src.clip_y1,src.hud_viewports.count);
-            for_submitted_strip(*src.scene, [&](const ta::Strip& s) {
-                float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
-                for (uint32_t k = s.first; k < s.first + s.count; ++k) {
-                    const ta::Vertex& v = src.scene->vertices[k];
-                    x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
-                    z0 = std::min(z0, v.z), z1 = std::max(z1, v.z);
-                }
-                std::fprintf(stderr, "strip list %d pcw %08X isp %08X tsp %08X tcw %08X n %u x %.1f..%.1f y %.1f..%.1f z %g..%g\n",
-                             int(s.list), s.pcw, s.isp, s.tsp[0], s.tcw[0], s.count, x0, x1, y0, y1, z0, z1);
-            });
-        }
+    if (g_scene_picture && g_pictures >= *g_scene_picture) {
+        g_scene_picture.reset();
+        for_submitted_strip(*src.scene, [&](const ta::Strip& s) {
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+            for (uint32_t k = s.first; k < s.first + s.count; ++k) {
+                const ta::Vertex& v = src.scene->vertices[k];
+                x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+                z0 = std::min(z0, v.z), z1 = std::max(z1, v.z);
+            }
+            std::fprintf(stderr, "strip list %d pcw %08X isp %08X tsp %08X tcw %08X n %u x %.1f..%.1f y %.1f..%.1f z %g..%g\n",
+                         int(s.list), s.pcw, s.isp, s.tsp[0], s.tcw[0], s.count, x0, x1, y0, y1, z0, z1);
+        });
     }
     g_renderer->draw(src);
     g_last_drawn = src.frame_buffer;
     g_drawn = true;
+}
+
+// Full screen as last left (F11, Alt+Enter, the window manager), kept for the
+// next start: saved when it changes, not only when the menu closes (Mario
+// Kart: Double Dash's).
+static void keep_fullscreen() {
+    if (!g_display->take_fullscreen_changed() || g_display->fullscreen() == g_settings.fullscreen) return;
+    g_settings.fullscreen = g_display->fullscreen();
+    if (!save_settings(g_data, g_settings)) rt::log("settings: couldn't save full screen");
 }
 
 // The settings menu: once per vertical blank on the window's thread. While
@@ -443,6 +471,7 @@ void run_menu() {
     g_menu->set_parked(true);
     while (g_menu->wants_pause()) {
         if (!g_display->poll()) quit();
+        keep_fullscreen();
         park_in_background(true);
         g_menu->tick();
         if (g_menu->quit_requested()) {
@@ -450,11 +479,10 @@ void run_menu() {
             quit();
         }
         if (!g_menu->wants_pause()) break;
-        // The picture shown last, again, without counting it as a new frame.
-        const renderer::Picture picture = g_renderer->picture(g_last_presented.value_or(g_last_drawn));
+        const auto picture = g_renderer->picture(g_last_presented.value_or(g_last_drawn));
         if (picture.image)
-            g_display->present_image(picture.image, picture.view, picture.width, picture.height, 4.0f / 3.0f * picture.widen,
-                                     picture.height / g_scale, false, picture.revision);
+            g_display->present_image(picture.image, picture.view, picture.width, picture.height,
+                                     4.0f / 3.0f * picture.widen, picture.height / g_scale, false, picture.revision);
         else
             g_display->present_again();
         if (!g_settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
@@ -463,9 +491,11 @@ void run_menu() {
     pause_guest_time(false);
 }
 
-// Every 10 s, in the log when presenting timed out (or always with
-// QILIN_PRESENT_STATS=1).
-void log_presentation() {
+void (*g_blank_hook)() = nullptr;
+void on_blank(void (*hook)()) { g_blank_hook = hook; }
+uint64_t pictures_shown() { return g_pictures; }
+
+static void log_presentation() {
     if (!g_display->sdl_window()) return;
     using clock = std::chrono::steady_clock;
     static auto next = clock::now() + std::chrono::seconds(10);
@@ -483,8 +513,8 @@ void log_presentation() {
 }
 
 void vblank() {
+    if (g_blank_hook) g_blank_hook();
     if (!g_renderer) return;
-    poll();
     measure_screen();
     run_menu();
     // The settings the menu may have changed: each is nothing to do while unchanged.
@@ -493,12 +523,11 @@ void vblank() {
     set_texture_packs();
     if (g_menu && g_menu->take_reload_textures()) g_renderer->reload_texture_packs();
     sound::set_volume(g_settings.volume, g_settings.mute_unfocused && g_display->sdl_window() && !g_display->focused());
+    game::set_frame_rate(g_settings.frame_rate, g_settings.frame_rate == kFrameRateDisplay ? g_display->refresh_rate() : 0.0);
     const float strength = g_settings.rumble ? float(g_settings.rumble_strength) / 100.0f : 0.0f;
     for (unsigned port = 0; port < 4; ++port) g_display->rumble(port, strength * maple::vibration(port));
     log_presentation();
     if (!g_drawn && !g_present_pending) return;
-    // The frame buffer the display reads, if the game has drawn it; else the
-    // one drawn last.
     uint32_t address = pvr_register(kFbRSof1) & 0x00FFFFFCu;
     renderer::Picture p = g_renderer->picture(address);
     if (!p.image) {
@@ -506,32 +535,42 @@ void vblank() {
         p = g_renderer->picture(address);
     }
     if (!p.image) return;
-    // Picture numbers, captures and scripted presses count the game's
-    // pictures, whether or not the window could take this one at once (a
-    // picture it refused is offered again at the next blank: Metropolis Street
-    // Racer's 9611f55).
     bool shoot = false;
     if (g_drawn) {
+        // Keep guest picture numbers, captures and replay timing independent
+        // of whether the host compositor can accept this frame immediately.
         g_drawn = false;
         g_present_pending = true;
         ++g_pictures;
+        dump_ram_if_asked();
         shoot = g_shots.includes(g_pictures);
         if (shoot) shot(g_renderer->read_back(address), p.width, p.height);
     }
     // 4:3, widened as it was drawn: never stretched (a movie is never widened).
-    if (!g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale, true, p.revision))
-        return;
-    if (shoot && g_shot_screen) shot(g_display->read_back(), g_target_width, g_target_height, "screen_");
-    g_last_presented = address;
-    g_present_pending = false;
-    if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
+    if (g_display->present_image(p.image, p.view, p.width, p.height, 4.0f / 3.0f * p.widen, p.height / g_scale, true, p.revision)) {
+        if (shoot && g_shot_screen) shot(g_display->read_back(), g_target_width, g_target_height, "screen_");
+        g_last_presented = address;
+        g_present_pending = false;
+        if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
+    }
+    // The limit counts pictures drawn (its shot and dump are taken above), so a present the
+    // window refused can't let the count step past it and the run go on for ever.
+    if (g_picture_limit && g_pictures >= g_picture_limit) {
+        rt::log("QILIN_PICTURES: reached %llu", static_cast<unsigned long long>(g_pictures));
+        quit();
+    }
+}
+
+void show(uint32_t width, uint32_t height, const uint8_t* rgba) {
+    if (!g_display) return;
+    g_display->present(width, height, rgba, 4.0f / 3.0f, height);
 }
 
 namespace {
 // QILIN_PRESS, and QILIN_PRESS_2 to _4 for ports B to D (frame_tools.hpp),
 // read at the first use: the Maple driver's first look for controllers can
-// come before the window. A scripted port is connected without a pad, so a
-// headless run takes the real Maple and multiplayer paths.
+// come before the window (Toy Commander's). A scripted port is connected
+// without a pad, so a headless run takes the real Maple and multiplayer paths.
 void apply_scripted(maple::Controls& c, unsigned port) {
     static const frame_tools::InputScript script = [] {
         const auto text = [](const char* name) {
@@ -547,9 +586,6 @@ void apply_scripted(maple::Controls& c, unsigned port) {
     script.apply(port, g_pictures, c);
 }
 
-}  // namespace
-
-namespace {
 // The bindings (settings.hpp) with each key's code looked up once, again
 // when the menu changes them.
 struct Input {
@@ -573,22 +609,19 @@ void look_up_controls() {
     if (!unknown.empty()) {
         const std::string text = "controls: no key is called " + unknown + " (bound in the settings file): those bindings do nothing";
         rt::log("%s", text.c_str());  // (into the log too, which F9's capture carries)
+        if (g_menu) g_menu->notify(text);
     }
     g_inputs_ready = true;
 }
 }  // namespace
 
-// A port's controller through the bindings (settings.hpp): any pad input
-// bound to a button or a digital stick direction; the stick with the dead
-// zone; each trigger's pressure, with an explicit trigger-to-trigger binding
-// routing that axis to the trigger chosen (an unmapped axis keeps its own
-// route). Port A also takes the keyboard's and the mouse's bindings and
-// always has a controller; the others are the host's other pads (Metropolis
-// Street Racer's 9611f55). While the menu is open it has the input: port A
-// stays connected with nothing pressed, the others are disconnected.
+// A port's controller through the bindings (settings.hpp). Port A always has a
+// controller, with keyboard and mouse fallbacks; the others are the host's other
+// pads. While the menu is open it has the input: port A stays connected with
+// nothing pressed, the others are disconnected.
 maple::Controls pad_controls(unsigned port) {
     maple::Controls c;
-    const qilin::host::Display::PadState p = g_display->pad_state(port);
+    const auto p = g_display->pad_state(port);
     c.connected = port == 0 || (p.connected && (!g_menu || !g_menu->is_open()));
     if (!c.connected || (g_menu && g_menu->is_open())) return c;
     if (!g_inputs_ready || (g_menu && g_menu->take_controls_changed())) look_up_controls();
@@ -623,9 +656,10 @@ maple::Controls pad_controls(unsigned port) {
                     {kCtlUp, maple::kUp}, {kCtlDown, maple::kDown}, {kCtlLeft, maple::kLeft}, {kCtlRight, maple::kRight}};
     for (const auto& b : kButtons)
         if (on[b.control]) c.buttons |= b.dc;
+    // An explicit trigger-to-trigger binding routes that physical axis to
+    // its chosen Dreamcast trigger. Unmapped axes retain their native route.
     for (unsigned i = 0; i < 2; ++i)
         if (!mapped[i]) pressure[i] = std::max(pressure[i], source_pressure[i]);
-    // The pad's stick and triggers in full; a bound input all the way.
     const auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     c.lt = on[kCtlL] ? 255 : byte(pressure[0]), c.rt = on[kCtlR] ? 255 : byte(pressure[1]);
     float lx = p.lx, ly = p.ly;
@@ -641,8 +675,8 @@ maple::Controls controls(unsigned port) {
     maple::Controls c;
     if (port > 3) return c;
     if (!g_display) {
-        // Explicit virtual pads must be present during the guest driver's
-        // initial discovery, which can precede graphics/window creation.
+        // Scripted pads are there for the driver's first look for controllers,
+        // which can come before the window.
         apply_scripted(c, port);
         return c;
     }
@@ -651,14 +685,17 @@ maple::Controls controls(unsigned port) {
     return c;
 }
 
+std::string audio_device() { return g_settings.sound_device; }
+
+void apply_audio_settings(qilin::host::AudioOut& output) {
+    output.set_volume(g_settings.volume, g_settings.mute_unfocused && g_display &&
+                      g_display->sdl_window() && !g_display->focused());
+}
+
 void poll() {
     if (!g_display || std::this_thread::get_id() != g_thread) return;
     if (!g_display->poll()) quit();
-    // Full screen as last left (F11, Alt+Enter), kept for the next start.
-    if (g_display->take_fullscreen_changed() && g_display->fullscreen() != g_settings.fullscreen) {
-        g_settings.fullscreen = g_display->fullscreen();
-        if (!save_settings(g_data, g_settings)) rt::log("settings: couldn't save the full-screen setting");
-    }
+    keep_fullscreen();
     park_in_background(false);
 }
 

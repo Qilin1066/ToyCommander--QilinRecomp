@@ -2110,8 +2110,7 @@ struct Renderer::Impl {
     // the depth buffer and the multisampled image are made again for it; the
     // pictures already drawn stay.
     void set_msaa(unsigned count) {
-        uint32_t n = 1;
-        while (n * 2 <= count && n * 2 <= gpu.max_samples) n *= 2;
+        const uint32_t n = gpu.samples_up_to(count);  // a count the device takes (not every one below its most)
         if (n == samples) return;
         wait();  // only this renderer's work uses them
         for (auto& [k, p] : pipelines) vkDestroyPipeline(gpu.device, p, nullptr);

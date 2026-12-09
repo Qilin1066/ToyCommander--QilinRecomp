@@ -45,6 +45,9 @@ void widen_to(float target) {
     st32(kFactor, bits(target));
 }
 bool movie_playing() { return toycommander::movie_playing(); }
+// The game's own frame rate only: its timing isn't separated from its pictures (frame_rate isn't offered).
+bool frame_rate_choice() { return false; }
+void set_frame_rate(unsigned, double) {}
 bool menu_scene() {
     const uint32_t flags = qilin::rt::ld32(0x8C0A4110u);
     return !(flags & 8u) || (flags & 0x10u) || (qilin::rt::ld32(0x8C0A5A6Cu) & 0x800u);

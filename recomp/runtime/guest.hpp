@@ -310,6 +310,9 @@ inline uint32_t ftrc(double v, uint32_t pc) {
 // table of its own; these are the exact values). With FPSCR.DN = 1 a denormal
 // operand is zero and a denormal result is flushed, as for every other FPU
 // instruction (docs/recompiler-core.md); the emulator flushes results only.
+// The other Dreamcast ports' runtimes compute fipr and ftrv the same way and
+// pin the same cases; theirs, whose registers are bits, give the default NaN
+// (0x7FBFFFFF) for a NaN where this one passes the operand's payload through.
 inline float daz(float x) { return (bits(x) & 0x7F800000u) ? x : flt(bits(x) & 0x80000000u); }
 inline double daz(double x) {
     const auto b = std::bit_cast<uint64_t>(x);

@@ -34,7 +34,7 @@ uint32_t g_regs[(kHi - kLo) / 4];
 constexpr uint32_t kId = 0x005F8000u;        // PVR: ID, the retail chip's
 constexpr uint32_t kRevision = 0x005F8004u;  // PVR: revision, the retail chip's (17)
 // SB_SBREV: HOLLY 2.42, matching the PVR revision below. Shinobi's Maple
-// initialization (0x8C0BF7A0) disables port D on the early <=1 revisions.
+// initialization (0x8C0BF7A0 in Toy Commander) disables port D on the early <=1 revisions.
 // Sega, Dreamcast/Dev.Box System Architecture, section 1.4 (page 15).
 constexpr uint32_t kBusRevision = 0x005F689Cu;
 
@@ -271,6 +271,7 @@ void write(uint32_t a, uint32_t v, unsigned n) {
         return;
     }
     switch (a) {
+    case kBusRevision: return;  // read-only
     case kPdst:
         reg(a) = v & 1u;
         if (v & 1u) pvr_dma();
@@ -382,6 +383,12 @@ void map_pvr() {
     // sets it (18 Wheeler) otherwise drew every texel, black rectangles round its trees.
     reg(kPtAlphaRef) = 0xFFu;
     rt::map({kLo, kHi, "PowerVR2 and system bus registers", read, write});
+    // Nothing in the modem slot (the modem is a removable part) or on the G2 expansion port:
+    // a probe reads the undriven bus, all ones, and a write goes nowhere (18 Wheeler's).
+    const auto absent = [](uint32_t, unsigned size) { return size >= 4 ? ~0u : (1u << (8 * size)) - 1; };
+    const auto ignore = [](uint32_t, uint32_t, unsigned) {};
+    rt::map({0x00600000u, 0x00600800u, "empty G2 modem slot", absent, ignore});
+    rt::map({0x01000000u, 0x02000000u, "empty G2 expansion slot", absent, ignore});
     rt::map({0x04000000u, 0x08000000u, "video memory", vram_read, vram_write, vram_block});
     rt::map({0x11000000u, 0x12000000u, "tile accelerator texture path", texture_read, texture_write, texture_block});
 }

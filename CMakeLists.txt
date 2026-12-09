@@ -356,6 +356,9 @@ if(QILIN_HOST)
             host/src/fsr/fsr_constants.cpp)
         target_include_directories(qilin_host_${game} PUBLIC host/include PRIVATE host/src ${QILIN_THIRD_PARTY}/fsr1 ${QILIN_THIRD_PARTY}/smaa)
         target_compile_definitions(qilin_host_${game} PUBLIC QILIN_APP="${game}" QILIN_APP_TITLE="${title}")
+        # A program outside a launcher's kit (a build of the game) keeps its data in data/ beside it
+        # on Windows, as Toy Commander's downloads do (paths.cpp).
+        target_compile_definitions(qilin_host_${game} PRIVATE QILIN_DATA_BESIDE)
         target_link_libraries(qilin_host_${game} PUBLIC qilin_volk PRIVATE SDL3::SDL3-static qilin_warnings)
         if(QILIN_IOS)
             target_sources(qilin_host_${game} PRIVATE host/src/ios.cpp host/src/moltenvk.cpp)
@@ -396,7 +399,7 @@ if(QILIN_HOST)
     add_test(NAME qilin_paths_test COMMAND qilin_paths_test)
     if(WIN32)
         add_test(NAME qilin_portable_paths_test COMMAND ${CMAKE_COMMAND}
-                 "-DPROGRAM=$<TARGET_FILE:qilin_paths_test>"
+                 "-DPROGRAM=$<TARGET_FILE:qilin_paths_test>" "-DGAME=toycommander" -DBESIDE=ON
                  "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/portable-paths-check/$<CONFIG>"
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/portable_paths_test.cmake")
     endif()
@@ -532,6 +535,8 @@ function(qilin_game game title boot version)
     target_link_libraries(${game}_game PUBLIC qilin_disc dreamcast_menu_${game} qilin_host_${game} qilin_imgui SDL3::SDL3-static Threads::Threads
                                        PRIVATE qilin_warnings)
     target_compile_definitions(${game}_game PUBLIC QILIN_VERSION="${version}")
+    # Both games widen their world (game::widen_to): the F1 menu offers the aspect ratio, with this under it.
+    target_compile_definitions(${game}_game PRIVATE QILIN_ASPECT_NOTE="The HUD keeps to the Screen Borders set in the game.")
     target_compile_options(${game}_game PUBLIC ${QILIN_LIFTED_OPTIONS})
     if(QILIN_RUN_CHECKED)
         target_compile_definitions(${game}_game PUBLIC QILIN_CHECKED_MEMORY)
