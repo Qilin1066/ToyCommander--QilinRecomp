@@ -6,6 +6,10 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-10
+
+0.18.3 (below) was never tagged or published; this is the first download with its changes.
+
 ### Added
 
 - **AMD FidelityFX FSR 1** (F1 → Display → Enhancements, or `fsr` and `sharpness` in the settings file): where the picture is shown larger than it is drawn and not at whole multiples, it is scaled up edge-adaptively (EASU) and sharpened (RCAS, sharpness 0 to 100). From Metropolis Street Racer's and 18 Wheeler's present pass; FSR 1 is MIT and fetched at a pinned commit.
