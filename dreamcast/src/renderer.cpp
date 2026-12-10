@@ -296,7 +296,10 @@ CacheHeader cache_header(const VkPhysicalDeviceProperties& p, const uint8_t* dat
 // background level). Best effort.
 void lower_this_thread() {
 #if defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // (Lowest: in the game's program, which raises itself to above normal
+    // (shinobi/src/main.cpp), that is other programs' normal, where below
+    // normal would still be above it.)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 #elif defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #else

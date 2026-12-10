@@ -183,6 +183,21 @@ void report_crashes() {
 }
 #endif
 
+// Windows: the process at above-normal priority (QILIN_PRIORITY=normal
+// leaves it normal), so a busy machine's other programs (a build, say) don't
+// take the processor from the game's threads (the guest's, the interrupt
+// clock's, the sound's) for frames at a time: Grabbed by the Ghoulies' worst
+// frame under a build went from 1.6 s to about 150 ms with it. Nothing
+// elsewhere: raising a priority there needs privileges.
+void run_above_background() {
+#if defined(_WIN32)
+    const char* e = std::getenv("QILIN_PRIORITY");
+    if (e && std::strcmp(e, "normal") == 0) return;
+    if (!SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
+        rt::log("the process's priority stays normal (error %lu)", static_cast<unsigned long>(GetLastError()));
+#endif
+}
+
 int run(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
@@ -194,6 +209,7 @@ int run(int argc, char** argv) {
     open_log();
     report_crashes();
 #endif
+    run_above_background();
     // The host layer's fatal errors (Vulkan, SDL, the sound device) end the game as its own do.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal("%s", message); });
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
