@@ -1306,7 +1306,7 @@ void test_gdrom() {
         CHECK(bad_gdi(changed("45000 4 2352", "45000 4 2048")));           // not whole 2048-byte sectors
         CHECK(bad_gdi(changed("4 45020 0", "4 45010 0")));                 // overlaps track 3
         CHECK(bad_gdi(changed("45020 0 2352", "45020 3 2352")));           // no such type
-        CHECK(bad_gdi(changed("t4.bin 0", "t4.bin 2352")));                // an offset
+        CHECK(bad_gdi(changed("t4.bin 0", "t4.bin 100")));                 // an offset leaving part of a sector
         CHECK(bad_gdi(changed("t4.bin", "missing.bin")));
         // Not a disc image, and not a CHD: messages, not guesses.
         std::ofstream(fake.dir / "bad.chd", std::ios::binary) << std::string(4096, 'x');
