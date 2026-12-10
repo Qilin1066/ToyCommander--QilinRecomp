@@ -43,14 +43,16 @@ void log(const char* format, ...) {
 }  // namespace qilin::rt
 
 // Use the production PVR and tile accelerator without linking the game.
-// The bus: RAM's other views only (bus.cpp's ram_view), where a DMA's word
-// path goes across a mirror's end; anything else stops the test.
+// The bus: RAM's other views only, where a DMA's word path goes across a
+// mirror's end and the runtime's lifted code reaches RAM only through its
+// cached view (Toy Commander's bus.cpp, ram_view); anything else stops the
+// test. (Where RAM's every view is reached directly, nothing comes here.)
 namespace qilin::rt {
 namespace {
 uint8_t* ram_view(uint32_t a, unsigned n) {
     const uint32_t physical = a & 0x1FFFFFFFu, offset = physical & 0x00FFFFFFu;
-    if (a >= 0xE0000000u || (physical & 0x1C000000u) != 0x0C000000u || offset + n > kRamBytes) std::abort();
-    return g_mem + kRamLo + offset;
+    if (a >= 0xE0000000u || (physical & 0x1C000000u) != 0x0C000000u || offset + n > GuestMemory::kRamSize) std::abort();
+    return g_mem + 0x8C000000u + offset;
 }
 }  // namespace
 void map(const Device&) {}
@@ -215,13 +217,12 @@ void graphics_dma() {
     namespace rt = qilin::rt;
     namespace dc = dreamcast;
     rt::GuestMemory memory;
-    const bool ok = memory.reserve() && memory.commit(rt::kRamLo, rt::kRamBytes);
-    expect(ok, "graphics DMA: guest RAM is available");
-    if (!ok) return;
+    expect(memory.ok(), "graphics DMA: guest RAM is available");
+    if (!memory.ok()) return;
     uint8_t* const previous = rt::g_mem;
     rt::g_mem = memory.base();
-    uint8_t* const main_ram = memory.base() + rt::kRamLo;
-    constexpr uint32_t kRamSize = rt::kRamBytes;
+    uint8_t* const main_ram = memory.ram();
+    constexpr uint32_t kRamSize = rt::GuestMemory::kRamSize;
 
     constexpr uint32_t ram = 0x8CFFFFF0u;
     constexpr uint32_t texture_boundary = 0x117FFFE0u;
@@ -1460,6 +1461,43 @@ int renderer() {
         expect(pixel_is(by_triangle, 16, 24, 127, 0, 0), "triangle sort: a near translucent quad's depth write hides nothing farther");
         const auto sent = draw(sc, [](dreamcast::renderer::Source& s) { s.presort = true; });
         expect(pixel_is(sent, 16, 24, 0, 0, 0) && pixel_is(sent, 48, 24, 127, 0, 0), "presort: the near quad's depth write kept");
+    }
+    // Widening (Source::widen): a picture of 2D polygons only (a menu) stays the game's 4:3; in one
+    // with a world, a 2D overlay is centred and kept to the game's own screen, so what it puts past
+    // the edge stays out of sight.
+    {
+        const uint32_t ge = 6u << 29;
+        ta::Scene flat;
+        add_quad(flat, ta::kOpaque, 0, always, one_zero | no_fog, 8, 8, 40, 40, 0.5f, {1, 0, 0, 1});
+        const auto menu = draw(flat, [](dreamcast::renderer::Source& s) { s.widen = 1.5f; });
+        expect(menu.size() == size_t{64} * 48 * 4, "widening: a picture of 2D polygons only stays 4:3");
+        ta::Scene world;
+        const size_t ground = add_quad(world, ta::kOpaque, 0, ge, one_zero | no_fog, 0, 0, 64, 48, 0.1f, {0, 1, 0, 1});
+        world.vertices[world.strips(ta::kOpaque)[ground].first + 1].z = 0.12f;  // not flat: a world
+        add_quad(world, ta::kOpaque, 0, always, one_zero | no_fog, 48, 8, 96, 40, 0.6f, {1, 0, 0, 1});
+        const auto wide = draw(world, [](dreamcast::renderer::Source& s) { s.widen = 1.5f; });
+        const auto wide_at = [&wide](int x, int y) { return &wide[size_t(y * 96 + x) * 4]; };
+        expect(wide.size() == size_t{96} * 48 * 4, "widening: a picture with a world is drawn wider");
+        expect(wide.size() == size_t{96} * 48 * 4 && wide_at(70, 24)[0] > 200 && wide_at(70, 24)[1] < 50,
+               "widening: the overlay is centred (the game's x 54 at 70)");
+        expect(wide.size() == size_t{96} * 48 * 4 && wide_at(88, 24)[0] < 50 && wide_at(88, 24)[1] > 200,
+               "widening: the overlay stops at the game's screen edge, the world showing past it");
+        // A textured 2D panel against the screen's left edge, its full height, over a world (18
+        // Wheeler's stage map): the picture was composed for 4:3, so it stays 4:3.
+        const uint32_t textured = one_zero | no_fog | 1u << 6;
+        ta::Scene panel = world;
+        add_quad(panel, ta::kOpaque, 0x08u, always, textured, 0, 0, 16, 48, 0.7f, {1, 1, 1, 1});
+        const auto panelled = draw(panel, [](dreamcast::renderer::Source& s) { s.widen = 1.5f; });
+        expect(panelled.size() == size_t{64} * 48 * 4, "widening: a full-height panel against the screen's edge keeps the picture 4:3");
+        // A textured sprite twice the screen's width over all of it (18 Wheeler's fade between
+        // scenes) is a fill: spread with the scene, it covers the wider picture to its edges.
+        ta::Scene faded = world;
+        add_quad(faded, ta::kOpaque, 0x08u, always, textured, 0, 0, 128, 48, 0.7f, {1, 1, 1, 1});
+        const auto fill = draw(faded, [](dreamcast::renderer::Source& s) { s.widen = 1.5f; });
+        const auto fill_at = [&fill](int x, int y) { return &fill[size_t(y * 96 + x) * 4]; };
+        expect(fill.size() == size_t{96} * 48 * 4 && fill_at(4, 24)[2] > 200 && fill_at(4, 24)[1] < 50 &&
+                   fill_at(92, 24)[2] > 200 && fill_at(92, 24)[1] < 50,
+               "widening: a fill wider than the screen covers the wider picture to both edges");
     }
 
     // More fragments a pixel than the lists hold (one a pixel at first):

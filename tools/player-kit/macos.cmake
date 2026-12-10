@@ -1,15 +1,16 @@
 # The macOS download's CMake side (tools/player-kit/package-macos.sh lays out
-# the app): included from CMakeLists.txt on Apple systems.
+# the app): included by player-kit.cmake on Apple systems.
 
 # (The launcher's macOS part, apple_tools.cpp and ios_install.cpp, is added
 # by tools/player-kit/launcher/launcher.cmake.)
 
-# A game's macOS player kit (called by qilin_player_kit): everything but the
+# A game's macOS player kit (called by qilin_player_kit, with its LIBRARIES
+# and CXXFLAGS): everything but the
 # lifted code in one universal archive (arm64 and x86_64), the recompiler,
 # the runtime's headers and build-flags.txt, which the launcher compiles and
 # links the player's lifted code with, using Apple's clang from the Command
 # Line Tools (/usr/bin/clang++, game.txt's compiler).
-function(qilin_player_kit_macos game)
+function(qilin_player_kit_macos game kit_libraries kit_cxxflags)
     if(NOT TARGET SDL3-static)
         message(FATAL_ERROR "the player kit needs SDL3 built statically (QILIN_HOST=ON)")
     endif()
@@ -18,7 +19,6 @@ function(qilin_player_kit_macos game)
     endif()
     # Apple's libtool merges archives, universal ones too (Apple's ar has no MRI scripts).
     find_program(QILIN_APPLE_LIBTOOL NAMES libtool PATHS /usr/bin NO_DEFAULT_PATH REQUIRED)
-    set(kit_libraries ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game} qilin_imgui qilin_volk SDL3-static)
     set(kit_archive "${CMAKE_BINARY_DIR}/kit/${game}/lib${game}_kit.a")
     set(inputs)
     foreach(library IN LISTS kit_libraries)
@@ -40,7 +40,7 @@ function(qilin_player_kit_macos game)
         -Wl,-framework,GameController -Wl,-framework,Metal -Wl,-framework,QuartzCore
         -Wl,-weak_framework,UniformTypeIdentifiers -Wl,-weak_framework,CoreHaptics -liconv)
     string(JOIN " " kit_system_text ${kit_system_libraries})
-    string(JOIN " " lifted_text ${QILIN_LIFTED_OPTIONS})
+    string(JOIN " " lifted_text ${kit_cxxflags})
     # Read by the launcher (tools/player-kit/launcher/build.cpp): `name = value`
     # lines, $kit the kit's folder; `<name>.<arch>` follows `<name>` for the
     # Mac's own processor (host_architecture()). The game is compiled for the
@@ -60,6 +60,7 @@ function(qilin_player_kit_macos game)
     # processors (CMAKE_OSX_ARCHITECTURES): it's complete.
     add_executable(${game}_kit_link_check ${CMAKE_SOURCE_DIR}/tools/player-kit/link_check.cpp)
     target_include_directories(${game}_kit_link_check PRIVATE ${CMAKE_SOURCE_DIR}/recomp/runtime)
+    target_compile_options(${game}_kit_link_check PRIVATE ${kit_cxxflags})
     target_link_libraries(${game}_kit_link_check PRIVATE "${kit_archive}" ${kit_system_libraries})
     add_dependencies(${game}_kit_link_check ${game}_kit)
     install(TARGETS qilin RUNTIME DESTINATION kit COMPONENT ${game})

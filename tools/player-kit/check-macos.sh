@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks a game's macOS download as a player's Mac would see it (CI's smoke
 # test, on Apple silicon and on Intel):
-#   tools/player-kit/check-macos.sh <toycommander|toyracer> <download.dmg>
+#   tools/player-kit/check-macos.sh <game> <download.dmg>
 # Mounts the disk image; checks the app's layout (the iOS kit's too), that
 # its programs and libraries are universal, its signature and files.txt
 # (which lists the iOS kit's files too); and builds a program
@@ -9,7 +9,7 @@
 # /usr/bin/clang++ (tools/player-kit/link_check.cpp, the lifted code's
 # stand-in, linked with the kit's library), then runs it.
 set -eu
-[ $# -eq 2 ] || { echo "usage: tools/player-kit/check-macos.sh <toycommander|toyracer> <download.dmg>" >&2; exit 2; }
+[ $# -eq 2 ] || { echo "usage: tools/player-kit/check-macos.sh <game> <download.dmg>" >&2; exit 2; }
 game=$1
 dmg=$2
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,19 +26,26 @@ app="$mnt/$TITLE.app"
 contents="$app/Contents"
 kit="$contents/Resources/kit"
 ios_kit="$contents/Resources/ios-kit"
+lic="$contents/Resources/LICENSES"
 
 # The layout.
 for f in "$mnt/README.txt" "$contents/Info.plist" "$contents/MacOS/Play $TITLE" "$contents/Frameworks/libMoltenVK.dylib" \
-         "$contents/Resources/AppIcon.icns" "$kit/qilin" "$kit/lib/lib${game}_kit.a" "$kit/include/guest.hpp" \
+         "$contents/Resources/AppIcon.icns" "$kit/qilin" "$kit/lib/lib${game}_kit.a" \
          "$kit/build-flags.txt" "$kit/game.txt" "$kit/files.txt" "$kit/VERSION" \
-         "$contents/Resources/LICENSES/$PACKAGE/LICENSE.txt" "$contents/Resources/LICENSES/SDL3/LICENSE.txt" \
-         "$contents/Resources/LICENSES/MoltenVK/LICENSE.txt" "$contents/Resources/LICENSES/MoltenVK/SPIRV-Cross-LICENSE.txt" \
-         "$contents/Resources/LICENSES/MoltenVK/cereal-LICENSE.txt" "$contents/Resources/LICENSES/libchdr/zstd-LICENSE.txt" \
-         "$ios_kit/lib/lib${game}_ios_kit.a" "$ios_kit/include/guest.hpp" "$ios_kit/build-flags.txt" "$ios_kit/README-ios.txt" \
-         "$ios_kit/VERSION" "$ios_kit/xcode/QilinGame.xcodeproj/project.pbxproj" "$ios_kit/xcode/Info.plist" \
+         "$lic/$PACKAGE/LICENSE.txt" "$lic/SDL3/LICENSE.txt" "$lic/MoltenVK/LICENSE.txt" "$lic/MoltenVK/SPIRV-Cross-LICENSE.txt" \
+         "$lic/MoltenVK/cereal-LICENSE.txt" "$lic/libchdr/zstd-LICENSE.txt" \
+         "$lic/AMD FidelityFX FSR 1/LICENSE.txt" "$lic/SMAA/LICENSE.txt" \
+         "$ios_kit/lib/lib${game}_ios_kit.a" "$ios_kit/build-flags.txt" \
+         "$ios_kit/README-ios.txt" "$ios_kit/VERSION" "$ios_kit/xcode/QilinGame.xcodeproj/project.pbxproj" "$ios_kit/xcode/Info.plist" \
          "$ios_kit/xcode/Game.xcconfig" "$ios_kit/xcode/Assets.xcassets/AppIcon.appiconset/AppIcon.png"; do
     [ -f "$f" ] || fail "missing: ${f#"$mnt/"}"
 done
+for h in $KIT_HEADERS; do
+    [ -f "$kit/include/$h" ] && [ -f "$ios_kit/include/$h" ] || fail "missing: the kits' include/$h"
+done
+printf '%s\n' "$EXTRA_LICENCES" | while IFS= read -r f; do
+    [ -z "$f" ] || [ -s "$lic/$f" ] || fail "missing: LICENSES/$f"
+done || exit 1
 # The iOS kit: arm64 devices (tools/player-kit/check-ios-kit.sh builds an app from it in CI).
 [ "$(lipo -archs "$ios_kit/lib/lib${game}_ios_kit.a")" = arm64 ] || fail "the iOS kit's archive isn't arm64 only"
 grep -qx 'sdk = iphoneos' "$ios_kit/build-flags.txt" || fail "the iOS kit isn't the device's"
@@ -72,14 +79,14 @@ grep -E '^Contents/Resources/(kit|ios-kit|LICENSES)/' "$kit/files.txt" > "$scrat
 diff "$scratch/listed.txt" "$scratch/found.txt" || fail "files.txt and the app disagree"
 
 "$kit/qilin" --version
-# The launcher's identify contract: JSON on standard output, exit 3 for a
-# boot file that isn't the supported build (a stand-in), as smoke-linux.sh.
+# The launcher's identify contract: JSON on standard output, and the exit
+# code for a stand-in that isn't the game (game.conf's IDENTIFY_STANDIN_EXIT).
 printf '\011\000' > "$scratch/standin.bin"
 set +e
 "$kit/qilin" identify "$scratch/standin.bin" --json > "$scratch/identify.json" 2> "$scratch/identify.log"
 code=$?
 set -e
-[ "$code" -eq 3 ] && grep -q '"ok": false' "$scratch/identify.json" || { cat "$scratch/identify.json" "$scratch/identify.log"; fail "qilin identify said $code"; }
+[ "$code" -eq "$IDENTIFY_STANDIN_EXIT" ] && grep -q '"ok": false' "$scratch/identify.json" || { cat "$scratch/identify.json" "$scratch/identify.log"; fail "qilin identify said $code"; }
 
 # The game's build, as the launcher does it (build.cpp): from work/, the
 # flags with $kit for the kit's folder, this Mac's own `<name>.<arch>`.
@@ -108,12 +115,12 @@ echo "> /usr/bin/clang++ $*"
 file "$scratch/$EXE"
 lipo -archs "$scratch/$EXE" | grep -qx "$arch" || fail "the game isn't built for $arch only"
 otool -L "$scratch/$EXE"
-# Started with no disc it stops at once with its usage (exit 2,
-# shinobi/src/main.cpp), having loaded every library it links.
+# Started with no disc it stops at once with its usage (game.conf's
+# USAGE_EXIT), having loaded every library it links.
 set +e
 (cd "$scratch" && "./$EXE") > "$scratch/run.txt" 2>&1
 code=$?
 set -e
 cat "$scratch/run.txt"
-[ "$code" = 2 ] && grep -q '^usage: ' "$scratch/run.txt" || fail "the stand-in game ended with $code, not its usage"
+[ "$code" = "$USAGE_EXIT" ] && grep -q '^usage: ' "$scratch/run.txt" || fail "the stand-in game ended with $code, not its usage"
 echo "check-macos: $dmg is good for $arch"

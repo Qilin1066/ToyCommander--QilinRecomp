@@ -652,13 +652,17 @@ void test_bus() {
     eq("nothing between two devices of a page", stopped ? 1u : 0u, 1u);
 }
 
-// Guest memory: 4 GB reserved, a range committed and usable.
+// Guest memory: 4 GB reserved, RAM usable at 0x8C000000 and seen at its other views.
 void test_guest_memory() {
     qilin::rt::GuestMemory m;
-    eq("reserve", m.reserve(), 1);
-    eq("commit", m.commit(0x8C000000u, 16u << 20), 1);
+    eq("reserve and map", m.ok(), 1);
+    if (!m.ok()) return;
     m.base()[0x8C000000u] = 1, m.base()[0x8CFFFFFFu] = 2;
-    eq("committed memory", m.base()[0x8C000000u] + m.base()[0x8CFFFFFFu], 3);
+    eq("mapped memory", m.base()[0x8C000000u] + m.base()[0x8CFFFFFFu], 3);
+    eq("the block at its cached address", m.ram() == m.base() + 0x8C000000u, 1);
+    unsigned seen = 0;
+    for (unsigned i = 0; i < qilin::rt::GuestMemory::kRamViews; ++i) seen += m.base()[qilin::rt::GuestMemory::ram_view(i) + 0x00FFFFFFu] == 2;
+    eq("RAM at its sixteen views", seen, qilin::rt::GuestMemory::kRamViews);
 }
 
 // The runtime helpers on their own, at the edges.

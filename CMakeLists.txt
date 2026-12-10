@@ -94,11 +94,6 @@ function(qilin_tool target)
     endif()
 endfunction()
 
-# Checked file storage, independent of SDL/Vulkan and shared by both games.
-add_library(qilin_file_store STATIC host/src/file_store.cpp)
-target_include_directories(qilin_file_store PUBLIC host/include)
-target_link_libraries(qilin_file_store PRIVATE qilin_warnings)
-
 # ---- libchdr (BSD-3-Clause): reading .chd disc images ----
 # v0.3.0, fetched and pinned, built statically with what it bundles: LZMA
 # (public domain), miniz (Unlicense), zstd's decompressor (taken under its BSD
@@ -160,11 +155,6 @@ target_compile_definitions(qilin PRIVATE QILIN_VERSION="${PROJECT_VERSION}")
 
 # ---- Tests (no game files needed) ----
 enable_testing()
-add_executable(dreamcast_hud_test dreamcast/tests/hud_test.cpp dreamcast/src/hud.cpp)
-target_include_directories(dreamcast_hud_test PRIVATE dreamcast/src)
-target_link_libraries(dreamcast_hud_test PRIVATE qilin_warnings)
-add_test(NAME dreamcast_hud_test COMMAND dreamcast_hud_test)
-
 add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_tests)
@@ -179,11 +169,6 @@ if(QILIN_REQUIRE_LAUNCHER_TESTS AND CMAKE_CROSSCOMPILING)
 endif()
 set(QILIN_LAUNCHER_QILIN qilin)
 include(tools/player-kit/launcher/launcher.cmake)
-
-add_executable(qilin_file_store_test host/tests/file_store_test.cpp)
-target_include_directories(qilin_file_store_test PRIVATE recomp/runtime)
-target_link_libraries(qilin_file_store_test PRIVATE qilin_file_store qilin_warnings)
-add_test(NAME qilin_file_store_test COMMAND qilin_file_store_test)
 
 # ---- End-to-end lifter tests (no game files needed) ----
 # qilin_liftgen lifts synthetic SH-4 programs with the real analysis and
@@ -244,221 +229,24 @@ target_link_libraries(qilin_difftest PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_difftest)
 add_test(NAME qilin_difftest COMMAND qilin_difftest)
 
-# ---- The host platform: window, input and audio (SDL3), Vulkan ----
-# The sister projects' host layer (PunchOutWii--QilinRecomp's host/). Fetched at
-# configure time, pinned, built statically: SDL3, the Vulkan headers and volk
-# (which loads Vulkan at run time, so no SDK is needed to build or run).
-option(QILIN_HOST "Build the host platform layer (window, Vulkan, input, audio)" ON)
+# ---- The shared layers' builds: the same files in every Dreamcast port ----
+# host/host.cmake: the file store, and (QILIN_HOST) SDL3, Vulkan, volk, Dear ImGui, FSR 1 and
+# SMAA, and the host layer per game; dreamcast/dreamcast.cmake: the Dreamcast layer's sources,
+# its menu per game and its tests; tools/shared/shared.cmake: the check that they are the
+# master's (docs/shared-code.md).
+include(host/host.cmake)
+include(dreamcast/dreamcast.cmake)
+include(tools/shared/shared.cmake)  # the shared files' check, a test
+# The tests use Toy Commander's host layer and names.
+qilin_dreamcast_tests(toycommander "Toy Commander")
 if(QILIN_HOST)
-    include(FetchContent)
-    set(FETCHCONTENT_QUIET ON)
-    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-    set(SDL_STATIC ON CACHE BOOL "" FORCE)
-    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
-    set(SDL_X11_XTEST OFF CACHE BOOL "" FORCE)  # synthetic input: not needed
-    if(QILIN_IOS)
-        # Not used on iPadOS: OpenGL ES (no OpenGL anywhere), the camera, and
-        # HIDAPI, whose Bluetooth controllers would need a Bluetooth
-        # permission; controllers come through Apple's GameController.
-        set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
-        set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
-        set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
-    endif()
-    FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL GIT_TAG release-3.4.20 GIT_SHALLOW ON)
-    FetchContent_Declare(VulkanHeaders GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers
-                         GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON)
-    # volk is one C file: fetched without its own CMake project (SOURCE_SUBDIR points nowhere).
-    FetchContent_Declare(volk GIT_REPOSITORY https://github.com/zeux/volk GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON
-                         SOURCE_SUBDIR no-cmake)
-    FetchContent_MakeAvailable(SDL3 VulkanHeaders volk)
-    # SDL's Wayland protocol headers, made from its own XML, before the
-    # system's: SDL adds them as a system folder, and zig's compiler (the
-    # Linux download's) searches the system's /usr/include first, whose
-    # older wayland-client-protocol.h lacks what SDL uses
-    # (WL_KEYBOARD_KEY_STATE_REPEATED). SDL includes them in quotes, and
-    # -iquote folders come before every -I and -isystem one. (An option, not
-    # an include folder: CMake would merge that into SDL's system one.)
-    if(TARGET SDL3-static AND EXISTS "${sdl3_BINARY_DIR}/wayland-generated-protocols" AND NOT MSVC)
-        target_compile_options(SDL3-static BEFORE PRIVATE "-iquote${sdl3_BINARY_DIR}/wayland-generated-protocols")
-    endif()
-    add_library(qilin_volk STATIC ${volk_SOURCE_DIR}/volk.c)
-    target_include_directories(qilin_volk PUBLIC ${volk_SOURCE_DIR})
-    target_link_libraries(qilin_volk PUBLIC Vulkan::Headers ${CMAKE_DL_LIBS})
-    target_compile_definitions(qilin_volk PUBLIC VK_NO_PROTOTYPES)
-    if(QILIN_IOS)
-        # MoltenVK is linked in statically (iOS has no dlopen for it), and
-        # its library defines every Vulkan function under its own name: volk's
-        # pointers of the same names go into namespace volk (VOLK_NAMESPACE,
-        # which compiles volk.c as C++), and volk is given MoltenVK's
-        # vkGetInstanceProcAddr (host/src/moltenvk.cpp). The window's
-        # surface is a Metal layer's (VK_EXT_metal_surface).
-        set_source_files_properties(${volk_SOURCE_DIR}/volk.c PROPERTIES LANGUAGE CXX)
-        target_compile_definitions(qilin_volk PUBLIC VOLK_NAMESPACE VK_USE_PLATFORM_METAL_EXT)
-    endif()
-
-    # Dear ImGui (MIT) for the settings menu, as the other Qilin recomps draw
-    # theirs: the same commit (v1.93.0), its core and its SDL3 and Vulkan
-    # backends, fetched and pinned. Its Vulkan backend loads its functions
-    # through volk (no prototypes).
-    FetchContent_Declare(imgui
-        URL https://github.com/ocornut/imgui/archive/c1aaac65e896a45f81f47a4d68f9959e0f86c859.tar.gz
-        URL_HASH SHA256=b3d8f99838bb3ff05e14185562345f85e00c032da4d8fc277608d7898d847114)
-    FetchContent_MakeAvailable(imgui)
-    add_library(qilin_imgui STATIC
-        ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
-        ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
-    target_include_directories(qilin_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-    target_compile_definitions(qilin_imgui PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES VK_NO_PROTOTYPES IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
-    target_link_libraries(qilin_imgui PUBLIC SDL3::SDL3-static Vulkan::Headers)
-    if(MSVC)
-        target_compile_options(qilin_imgui PRIVATE /W0)  # third-party code: its warnings aren't ours
-    else()
-        target_compile_options(qilin_imgui PRIVATE -w)
-    endif()
-
-    # SMAA 1x and AMD FidelityFX FSR 1 for the picture (host/src/smaa, host/src/fsr), as
-    # Metropolis Street Racer's and 18 Wheeler's: the upstream files the port builds with,
-    # downloaded once at their pinned commits and checked by hash (both MIT). Their shaders are
-    # compiled once to SPIR-V and committed (tools/fsr_spirv.sh, tools/smaa_spirv.sh).
-    set(QILIN_THIRD_PARTY ${CMAKE_BINARY_DIR}/third_party)
-    function(qilin_fetch_file url file sha256)
-        if(NOT EXISTS ${QILIN_THIRD_PARTY}/${file})
-            file(DOWNLOAD ${url} ${QILIN_THIRD_PARTY}/${file} EXPECTED_HASH SHA256=${sha256} TLS_VERIFY ON STATUS status)
-            list(GET status 0 code)
-            if(NOT code EQUAL 0)
-                message(FATAL_ERROR "can't download ${url}: ${status}")
-            endif()
-        endif()
-        file(SHA256 ${QILIN_THIRD_PARTY}/${file} got)
-        if(NOT got STREQUAL sha256)
-            message(FATAL_ERROR "${QILIN_THIRD_PARTY}/${file} isn't the pinned file (SHA-256 ${got}); delete it to download it again")
-        endif()
-    endfunction()
-    set(fsr https://raw.githubusercontent.com/GPUOpen-Effects/FidelityFX-FSR/a21ffb8f6c13233ba336352bdff293894c706575)
-    set(smaa https://raw.githubusercontent.com/iryoku/smaa/71c806a838bdd7d517df19192a20f0c61b3ca29d)
-    qilin_fetch_file(${fsr}/ffx-fsr/ffx_a.h fsr1/ffx_a.h f60e2722fcd13989523b9164d776ab382b3692791767f3bf8bb19967f763f3fb)
-    qilin_fetch_file(${fsr}/ffx-fsr/ffx_fsr1.h fsr1/ffx_fsr1.h 93c3922362ea7fc99cbcc698ca30c98de4f8c246d1fbb0b09e015ddef38ce3a5)
-    qilin_fetch_file(${fsr}/license.txt fsr1/LICENSE.txt db089274ce766da70f5b7d791029c3486f9f9e27c8c79c652689603d3192e802)
-    qilin_fetch_file(${smaa}/Textures/AreaTex.h smaa/AreaTex.h 1933bf43ce86ba71f7ed5f0fa94b148610c634dc3395b9bc67a817d51ee73af2)
-    qilin_fetch_file(${smaa}/Textures/SearchTex.h smaa/SearchTex.h 1fac315ab5f87b60083c9b8387af17f056204d3d1bf21500f2acc5b3e8c1a37a)
-    qilin_fetch_file(${smaa}/SMAA.hlsl smaa/SMAA.hlsl 4db53d92ef0b45661f8450303589ffabce93c352cae4282a6f32dd2b80efbeb9)
-    qilin_fetch_file(${smaa}/LICENSE.txt smaa/LICENSE.txt 2b848b67ba50ac40b53e11cf1ccdaee2a190ca83b4652cba695a5f1ce81f52ae)
-
     # The host layer and the settings menu, once per game: the game's name in
     # messages, the window's title, the data folder and the settings file.
-    # (The tests use Toy Commander's.)
-    function(qilin_game_host game title version)
-        add_library(qilin_host_${game} STATIC host/src/vulkan.cpp host/src/display.cpp host/src/audio.cpp host/src/paths.cpp host/src/image.cpp host/src/capture.cpp
-            host/src/fsr/fsr_constants.cpp)
-        target_include_directories(qilin_host_${game} PUBLIC host/include PRIVATE host/src ${QILIN_THIRD_PARTY}/fsr1 ${QILIN_THIRD_PARTY}/smaa)
-        target_compile_definitions(qilin_host_${game} PUBLIC QILIN_APP="${game}" QILIN_APP_TITLE="${title}")
-        # A program outside a launcher's kit (a build of the game) keeps its data in data/ beside it
-        # on Windows, as Toy Commander's downloads do (paths.cpp).
-        target_compile_definitions(qilin_host_${game} PRIVATE QILIN_DATA_BESIDE)
-        target_link_libraries(qilin_host_${game} PUBLIC qilin_volk PRIVATE SDL3::SDL3-static qilin_warnings)
-        if(QILIN_IOS)
-            target_sources(qilin_host_${game} PRIVATE host/src/ios.cpp host/src/moltenvk.cpp)
-        endif()
-        add_library(dreamcast_menu_${game} STATIC dreamcast/src/settings.cpp dreamcast/src/menu.cpp dreamcast/src/save_history.cpp)
-        target_include_directories(dreamcast_menu_${game} PUBLIC dreamcast/src recomp/runtime)
-        target_link_libraries(dreamcast_menu_${game} PUBLIC qilin_host_${game} qilin_imgui PRIVATE SDL3::SDL3-static qilin_warnings qilin_file_store)
-        target_compile_definitions(dreamcast_menu_${game} PRIVATE QILIN_VERSION="${version}")
-    endfunction()
-    qilin_game_host(toycommander "Toy Commander" ${QILIN_TOYCOMMANDER_VERSION})
-    qilin_game_host(toyracer "Toy Racer" ${QILIN_TOYRACER_VERSION})
-    # Vulkan structures are written {sType} with the rest zeroed: that's the idiom, not a mistake.
-    # (On the sources, so it comes after -Wextra on the command line.)
-    if(NOT MSVC)
-        set_source_files_properties(host/src/vulkan.cpp host/src/display.cpp host/src/audio.cpp host/src/paths.cpp host/src/ios.cpp host/tests/vktest.cpp
-                                    dreamcast/src/renderer.cpp dreamcast/src/menu.cpp dreamcast/tests/render_test.cpp
-                                    PROPERTIES COMPILE_OPTIONS -Wno-missing-field-initializers)
-    endif()
-
-    # The Vulkan layer's own test: a device, an offscreen frame, read back. Skips
-    # (exit 77) where there's no Vulkan 1.3 device; Linux CI runs it under Xvfb and
-    # Mesa with QILIN_REQUIRE_GRAPHICS=1, which makes a skip a failure.
-    add_executable(qilin_vktest host/tests/vktest.cpp)
-    target_link_libraries(qilin_vktest PRIVATE qilin_host_toycommander qilin_warnings)
-    add_test(NAME qilin_vktest COMMAND qilin_vktest)
-    set_tests_properties(qilin_vktest PROPERTIES SKIP_RETURN_CODE 77)
-    # Controllers reach the game (SDL's virtual joysticks): opened at start-up
-    # and later, each taking its port by its first press.
-    add_executable(qilin_padtest host/tests/padtest.cpp)
-    target_link_libraries(qilin_padtest PRIVATE qilin_host_toycommander SDL3::SDL3-static qilin_warnings)
-    add_test(NAME qilin_padtest COMMAND qilin_padtest)
-    set_tests_properties(qilin_padtest PROPERTIES SKIP_RETURN_CODE 77)
-    # The data folder under a name outside the ANSI code page (QILIN_SAVE_DIR
-    # read as Unicode on Windows), with a save and a settings file in it.
-    add_executable(qilin_paths_test host/tests/paths_test.cpp)
-    target_include_directories(qilin_paths_test PRIVATE recomp/runtime)
-    target_link_libraries(qilin_paths_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
-    add_test(NAME qilin_paths_test COMMAND qilin_paths_test)
-    if(WIN32)
-        add_test(NAME qilin_portable_paths_test COMMAND ${CMAKE_COMMAND}
-                 "-DPROGRAM=$<TARGET_FILE:qilin_paths_test>" "-DGAME=toycommander" -DBESIDE=ON
-                 "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/portable-paths-check/$<CONFIG>"
-                 -P "${CMAKE_CURRENT_SOURCE_DIR}/host/tests/portable_paths_test.cmake")
-    endif()
-
-    # The tile accelerator, the PowerVR2's DMA, the texture decoder and the
-    # renderer, without the game (the renderer's part skips where there's no
-    # Vulkan 1.3 device; the test then exits 77).
-    add_executable(dreamcast_render_test dreamcast/tests/render_test.cpp dreamcast/src/ta.cpp dreamcast/src/pvr.cpp dreamcast/src/texture.cpp
-                   dreamcast/src/renderer.cpp dreamcast/src/hud.cpp recomp/runtime/memory.cpp)
-    target_include_directories(dreamcast_render_test PRIVATE dreamcast/src recomp/runtime)
-    target_link_libraries(dreamcast_render_test PRIVATE qilin_host_toycommander qilin_file_store qilin_warnings)
-    add_test(NAME dreamcast_render_test COMMAND dreamcast_render_test)
-    set_tests_properties(dreamcast_render_test PROPERTIES SKIP_RETURN_CODE 77)
-
-
-    # The settings file's reader and writer (from Punch-Out's).
-    add_executable(dreamcast_settings_test dreamcast/tests/settings_test.cpp dreamcast/src/settings.cpp)
-    target_include_directories(dreamcast_settings_test PRIVATE dreamcast/src recomp/runtime host/include)
-    target_link_libraries(dreamcast_settings_test PRIVATE qilin_warnings qilin_file_store)
-    target_compile_definitions(dreamcast_settings_test PRIVATE QILIN_APP="toycommander" QILIN_APP_TITLE="Toy Commander")
-    add_test(NAME dreamcast_settings_test COMMAND dreamcast_settings_test)
-
-    # The saves' history (from Punch-Out's).
-    add_executable(dreamcast_frame_tools_test dreamcast/tests/frame_tools_test.cpp dreamcast/src/frame_tools.cpp)
-    target_include_directories(dreamcast_frame_tools_test PRIVATE dreamcast/src)
-    target_link_libraries(dreamcast_frame_tools_test PRIVATE qilin_warnings)
-    add_test(NAME dreamcast_frame_tools_test COMMAND dreamcast_frame_tools_test)
-    add_executable(dreamcast_save_history_test dreamcast/tests/save_history_test.cpp dreamcast/src/save_history.cpp)
-    target_include_directories(dreamcast_save_history_test PRIVATE dreamcast/src recomp/runtime)
-    target_link_libraries(dreamcast_save_history_test PRIVATE qilin_warnings qilin_file_store)
-    add_test(NAME dreamcast_save_history_test COMMAND dreamcast_save_history_test)
-
-    # Guest time: pauses racing readers, and the sound's sample count after days
-    # of play (from Metropolis Street Racer's).
-    find_package(Threads REQUIRED)
-    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp dreamcast/src/interrupt_clock.cpp)
-    target_include_directories(dreamcast_clock_test PRIVATE dreamcast/src)
-    target_link_libraries(dreamcast_clock_test PRIVATE qilin_warnings Threads::Threads)
-    add_test(NAME dreamcast_clock_test COMMAND dreamcast_clock_test)
-    set_tests_properties(dreamcast_clock_test PROPERTIES TIMEOUT 20)
-
-    # A capture's files, the PNG and tar writers (capture.cpp), read back by an
-    # independent reading of each format (from Ridge Racer 7's and Mario Kart: Double Dash!!'s).
-    add_executable(qilin_capture_test host/tests/capture_test.cpp host/src/capture.cpp)
-    target_include_directories(qilin_capture_test PRIVATE host/include)
-    target_link_libraries(qilin_capture_test PRIVATE qilin_warnings)
-    add_test(NAME qilin_capture_test COMMAND qilin_capture_test)
-
-    add_executable(qilin_frame_times_test host/tests/frame_times_test.cpp)
-    target_include_directories(qilin_frame_times_test PRIVATE host/include)
-    target_link_libraries(qilin_frame_times_test PRIVATE qilin_warnings)
-    add_test(NAME qilin_frame_times_test COMMAND qilin_frame_times_test)
-
-    # The sound queue under SDL's real callbacks (its dummy device), with
-    # pushes, rate changes and volume from other threads (from Punch-Out's).
-    add_executable(qilin_audio_callback_test host/tests/audio_callback_test.cpp)
-    target_link_libraries(qilin_audio_callback_test PRIVATE qilin_host_toycommander SDL3::SDL3-static qilin_warnings)
-    add_test(NAME qilin_audio_callback_test COMMAND qilin_audio_callback_test)
-    set_tests_properties(qilin_audio_callback_test PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy;SDL_AUDIO_DEVICE_SAMPLE_FRAMES=128" TIMEOUT 40)
+    qilin_host_library(toycommander "Toy Commander" DATA_BESIDE)
+    qilin_dreamcast_menu(toycommander ${QILIN_TOYCOMMANDER_VERSION})
+    qilin_host_library(toyracer "Toy Racer" DATA_BESIDE)
+    qilin_dreamcast_menu(toyracer ${QILIN_TOYRACER_VERSION})
+    qilin_host_tests(toycommander DATA_BESIDE)
 
     # The downloads' launcher, `Play <Title>` (Windows: .exe; macOS: the app's
     # program): one program for both games, which reads kit/game.txt
@@ -475,14 +263,10 @@ if(QILIN_HOST)
     endif()
 endif()
 
-# The macOS download's parts: the launcher's Apple side, the universal kit.
-# The iOS kit (iPadOS and iOS, a device or the Simulator) is the Mac
-# download's too, but built for iOS: tools/player-kit/ios.cmake.
-if(QILIN_IOS)
-    include(tools/player-kit/ios.cmake)
-elseif(APPLE)
-    include(tools/player-kit/macos.cmake)
-endif()
+# The player kits' CMake side, the same in every project: qilin_player_kit
+# (Windows and Linux there, macOS in macos.cmake; the iOS kit, iPadOS and
+# iOS, a device or the Simulator, the Mac download's too, in ios.cmake).
+include(tools/player-kit/player-kit.cmake)
 
 # ---- The games: each built only from the player's own boot file ----
 # cmake -DQILIN_TOYCOMMANDER_BOOT=<extracted disc>/files/1GUTH.BIN and/or
@@ -500,9 +284,7 @@ set(QILIN_TOYRACER_BOOT "" CACHE FILEPATH "Toy Racer (Europe, MK-5114950, V1.050
 option(QILIN_RUN_CHECKED "the games check every guest memory access (bring-up; off for the player kit)" ON)
 option(QILIN_PLAYER_KIT "Build the player kits (tools/player-kit): each game's library as one archive, for the Windows and Linux downloads" OFF)
 set(QILIN_RT_SOURCES recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp)
-set(QILIN_DREAMCAST_SOURCES dreamcast/src/pvr.cpp dreamcast/src/texture.cpp dreamcast/src/renderer.cpp dreamcast/src/video.cpp dreamcast/src/frame_tools.cpp dreamcast/src/hud.cpp
-                            dreamcast/src/maple.cpp dreamcast/src/sh4.cpp dreamcast/src/clock.cpp dreamcast/src/ta.cpp
-                            dreamcast/src/interrupts.cpp dreamcast/src/interrupt_clock.cpp dreamcast/src/aica.cpp dreamcast/src/sound.cpp dreamcast/src/flash.cpp)
+# (QILIN_DREAMCAST_SOURCES: dreamcast/dreamcast.cmake.)
 # Each game's own files (<game>/src: its build.hpp, the addresses), and the
 # Shinobi replacements both games share (shinobi/src), compiled into each
 # game's library with that game's build.hpp.
@@ -559,7 +341,14 @@ function(qilin_game game title boot version)
     endif()
 
     if(QILIN_PLAYER_KIT)
-        qilin_player_kit(${game})
+        # The downloads (tools/player-kit/player-kit.cmake, as Punch-Out's):
+        # the game's library and all it links, the lifted code's flags, and
+        # the stack lifted calls need (they nest as deeply as the guest's).
+        qilin_player_kit(${game}
+            LIBRARIES ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game}
+                      qilin_imgui qilin_volk SDL3-static
+            CXXFLAGS ${QILIN_LIFTED_OPTIONS}
+            STACK 16777216)
     endif()
     if(NOT boot)
         return()
@@ -589,88 +378,6 @@ function(qilin_game game title boot version)
     add_executable(${game} ${gen_sources})
     target_include_directories(${game} PRIVATE ${gen})
     target_link_libraries(${game} PRIVATE ${game}_game)
-endfunction()
-
-# ---- The player kits: the downloads (tools/player-kit, as Punch-Out's) ----
-# Per game, everything but the lifted code in one archive (lib<game>_kit.a),
-# the runtime's headers, the recompiler, and build-flags.txt (how the player's PC
-# compiles and links the code it lifts from its own disc). Windows:
-# cross-compiled on Linux with llvm-mingw (tools/player-kit/package.sh).
-# Linux: built with the zig the download bundles, so the library's libc++ is
-# the one the player's compiles link with (tools/player-kit/package-linux.sh).
-function(qilin_player_kit game)
-    if(QILIN_IOS)
-        qilin_player_kit_ios(${game})  # tools/player-kit/ios.cmake
-        return()
-    endif()
-    if(APPLE)
-        qilin_player_kit_macos(${game})  # tools/player-kit/macos.cmake
-        return()
-    endif()
-    if(NOT TARGET SDL3-static)
-        message(FATAL_ERROR "the player kit needs SDL3 built statically (QILIN_HOST=ON)")
-    endif()
-    set(kit_libraries ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game} qilin_imgui qilin_volk SDL3-static)
-    set(kit_archive "${CMAKE_BINARY_DIR}/kit/${game}/lib${game}_kit.a")
-    set(mri "CREATE ${kit_archive}\n")
-    foreach(library IN LISTS kit_libraries)
-        string(APPEND mri "ADDLIB $<TARGET_FILE:${library}>\n")
-    endforeach()
-    string(APPEND mri "SAVE\nEND\n")
-    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/kit/${game}/kit.mri" CONTENT "${mri}")
-    add_custom_command(OUTPUT "${kit_archive}"
-        COMMAND "${CMAKE_COMMAND}" "-DAR=${CMAKE_AR}" "-DMRI=${CMAKE_BINARY_DIR}/kit/${game}/kit.mri" "-DOUT=${kit_archive}"
-                -P "${CMAKE_SOURCE_DIR}/tools/player-kit/merge.cmake"
-        DEPENDS ${kit_libraries} "${CMAKE_BINARY_DIR}/kit/${game}/kit.mri"
-        COMMENT "Merging ${game}'s player kit" VERBATIM)
-    add_custom_target(${game}_kit ALL DEPENDS "${kit_archive}")
-    string(JOIN " " lifted_text ${QILIN_LIFTED_OPTIONS})
-    if(WIN32)
-        # The system libraries SDL3 and the runtime need (MinGW names).
-        set(kit_system_libraries -lm -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32
-            -lsetupapi -lshell32 -ldinput8 -lwinspool -lcomdlg32)
-        set(kit_ldflags "-static -O2 -Wl,--stack,16777216")
-        set(kit_icon " $kit/lib/icon.o")
-        set(kit_native "")  # the launcher's default, -march=native
-    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        # SDL3 loads X11, Wayland, the sound servers and Vulkan at run time:
-        # the game links only glibc's own libraries (and zig's libc++).
-        set(kit_system_libraries -lm -ldl -lpthread -lrt)
-        set(kit_ldflags "-O2")
-        set(kit_icon "")
-        # For the player's processor: x86-64's -march, ARM's -mcpu.
-        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-            set(kit_native "native = -mcpu=native\n")
-        else()
-            set(kit_native "native = -march=native\n")
-        endif()
-    else()
-        message(FATAL_ERROR "no player kit for ${CMAKE_SYSTEM_NAME} yet")
-    endif()
-    string(JOIN " " kit_system_text ${kit_system_libraries})
-    # Read by the launcher (tools/player-kit/launcher/build.cpp): `name = value`
-    # lines, $kit the kit's folder.
-    file(WRITE "${CMAKE_BINARY_DIR}/kit/${game}/build-flags.txt"
-        "# Written by CMake for the player kit (QILIN_PLAYER_KIT).\n"
-        "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
-        "${kit_native}"
-        "ldflags = ${kit_ldflags}\n"
-        "libs = $kit/lib/lib${game}_kit.a${kit_icon} ${kit_system_text}\n")
-    # The kit's archive linked with stand-ins for the lifted code: it's complete.
-    add_executable(${game}_kit_link_check tools/player-kit/link_check.cpp)
-    target_include_directories(${game}_kit_link_check PRIVATE recomp/runtime)
-    target_link_libraries(${game}_kit_link_check PRIVATE "${kit_archive}" ${kit_system_libraries})
-    add_dependencies(${game}_kit_link_check ${game}_kit)
-    install(TARGETS qilin RUNTIME DESTINATION kit COMPONENT ${game})
-    install(FILES "${kit_archive}" DESTINATION kit/lib COMPONENT ${game})
-    if(WIN32)
-        # The game's icon (the launcher's), linked into it on the player's PC.
-        add_dependencies(${game}_kit qilin_game_icon)
-        install(FILES $<TARGET_OBJECTS:qilin_game_icon> DESTINATION kit/lib RENAME icon.o COMPONENT ${game})
-    endif()
-    install(FILES "${CMAKE_BINARY_DIR}/kit/${game}/build-flags.txt" DESTINATION kit COMPONENT ${game})
-    file(GLOB kit_headers recomp/runtime/*.hpp)
-    install(FILES ${kit_headers} DESTINATION kit/include COMPONENT ${game})
 endfunction()
 
 if(QILIN_PLAYER_KIT AND QILIN_RUN_CHECKED)

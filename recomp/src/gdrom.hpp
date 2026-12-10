@@ -40,6 +40,7 @@ struct Track {
     bool audio = false;
     bool high_density = false;
     std::filesystem::path file;
+    uint64_t file_offset = 0; // .gdi: where the track's first sector is in its file (two tracks may share one)
     uint32_t file_start = 0;  // disc sector of the file's first sector (its pregap, if it has one)
     uint32_t start = 0;       // disc sector of the track's index 1
     uint32_t sectors = 0;     // in the file, pregap included

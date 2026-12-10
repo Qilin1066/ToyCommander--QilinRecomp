@@ -17,6 +17,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -24,6 +25,7 @@
 
 #include "aica.hpp"
 #include "boot.hpp"
+#include "cd_audio.hpp"
 #include "bootfile.hpp"
 #include "chain.hpp"
 #include "gdrom.hpp"
@@ -35,6 +37,7 @@
 #include "path.hpp"
 #include "qilin/host/paths.hpp"
 #include "qilin/host/vulkan.hpp"
+#include "program.hpp"
 #include "pvr.hpp"
 #include "rtc.hpp"
 #include "sh4.hpp"
@@ -45,11 +48,6 @@
 #include "save_history.hpp"
 #include "command_line.hpp"
 #include "video.hpp"
-
-#if !defined(_WIN32) && !defined(QILIN_IOS)
-#include <signal.h>
-#include <unistd.h>
-#endif
 
 #if defined(QILIN_IOS)
 // iPadOS and iOS: SDL's own main starts UIKit and calls this file's main
@@ -66,137 +64,28 @@ namespace rt = qilin::rt;
 
 namespace {
 
-#if !defined(QILIN_IOS)
-// A crash in native code has no stop report: say what it was and where (and,
-// in a checked build, the game's last noted instruction) before the system
-// ends the program, so the launcher's run log has a line to send. The Windows
-// filter is Metropolis Street Racer's; the signals are the same for Linux
-// and macOS. (iPadOS has its own report, host/src/ios.cpp.)
-#if defined(_WIN32)
-// The C runtime's own filter, which this one takes the place of: it is what turns an exception
-// nobody caught into std::terminate (and so into `terminated`'s line), so it is called on
-// (APB's crash.cpp found the filter without it ended the program before std::terminate ran).
-LPTOP_LEVEL_EXCEPTION_FILTER g_runtime_filter = nullptr;
-
-LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
-    for (std::FILE* out : {stderr, rt::log_file()}) {  // (and into the log file)
-        if (!out) continue;
-#ifdef QILIN_CHECKED_MEMORY
-        std::fprintf(out, QILIN_APP ": crashed: exception %08lX at host %p; the game was at %08X\n",
-                     static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode), e->ExceptionRecord->ExceptionAddress, rt::g_pc);
-#else
-        std::fprintf(out, QILIN_APP ": crashed: exception %08lX at host %p\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
-                     e->ExceptionRecord->ExceptionAddress);
-#endif
-        std::fflush(out);
+// The disc's CD audio for the sound chip (dreamcast/src/cd_audio.hpp): its
+// tracks as this disc reader has them, and its AudioReader.
+class DiscAudio final : public dreamcast::CdAudio {
+public:
+    explicit DiscAudio(const qilin::gdrom::Disc& disc) : disc_(disc) {}
+    std::vector<dreamcast::CdTrack> tracks() const override {
+        std::vector<dreamcast::CdTrack> out;
+        for (const auto& t : disc_.tracks()) out.push_back({t.number, t.audio, t.start, t.end()});
+        return out;
     }
-    return g_runtime_filter ? g_runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
-}
-#else
-// The log file's descriptor, for the signal handler (open_log).
-int g_log_fd = -1;
+    std::unique_ptr<dreamcast::CdAudioReader> reader() const override { return std::make_unique<Reader>(disc_); }
 
-// Only what a signal handler may call: the line is put together by hand and
-// written with write(). The handler is taken off as it's entered
-// (SA_RESETHAND), so returning runs the instruction again and the system
-// ends the program as it would have (with its core dump or crash report).
-void crashed(int sig, siginfo_t* info, void*) {
-    char line[160];
-    size_t n = 0;
-    const auto text = [&](const char* t) {
-        while (*t && n < sizeof line - 1) line[n++] = *t++;
-    };
-    const auto hex = [&](unsigned long long v, int digits) {
-        for (int k = digits - 1; k >= 0 && n < sizeof line - 1; --k) line[n++] = "0123456789ABCDEF"[(v >> (4 * k)) & 15u];
-    };
-    text(QILIN_APP ": crashed: signal ");
-    hex(static_cast<unsigned>(sig), 2);
-    text(" (hex) at host address ");
-    hex(reinterpret_cast<unsigned long long>(info ? info->si_addr : nullptr), 16);
-#ifdef QILIN_CHECKED_MEMORY
-    text("; the game was at ");
-    hex(rt::g_pc, 8);
-#endif
-    text("\n");
-    (void)!write(2, line, n);
-    if (g_log_fd >= 0) (void)!write(g_log_fd, line, n);  // (the log file is unbuffered: nothing of it is waiting)
-}
-#endif
-
-// An exception nobody caught (a std::filesystem error, no memory, a stop
-// thrown on a thread that has no report of its own): what it says, before
-// the program ends as it would have.
-[[noreturn]] void terminated() {
-    if (const std::exception_ptr e = std::current_exception()) {
-        try {
-            std::rethrow_exception(e);
-        } catch (const rt::Stop& s) {
-            rt::log(QILIN_APP ": stopped outside the game's own thread: stop %u at %08X (value %08X)", static_cast<unsigned>(s.kind), s.pc, s.value);
-        } catch (const std::exception& x) {
-            rt::log(QILIN_APP ": stopped by an exception nobody caught: %s", x.what());
-        } catch (...) {
-            rt::log(QILIN_APP ": stopped by an exception nobody caught");
+private:
+    struct Reader final : dreamcast::CdAudioReader {
+        explicit Reader(const qilin::gdrom::Disc& disc) : audio(disc) {}
+        std::expected<void, std::string> read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) override {
+            return audio.read(sector, count, out);
         }
-    } else {
-        rt::log(QILIN_APP ": std::terminate was called");
-    }
-    std::fflush(nullptr);
-    std::abort();
-}
-
-// The log, beside the settings in the data folder: <game>.log for this run
-// (stderr's lines from rt::log, fatal errors, stop reports and crashes, which
-// F9's capture takes), and <game>.old.log the run before, so that starting the
-// game again after a crash doesn't lose what the crash said (from Punch-Out's
-// and Ridge Racer 7's). Unbuffered: a crash loses none of it.
-void open_log() {
-    const std::filesystem::path dir = qilin::host::user_folder(), log = dir / QILIN_APP ".log";
-    std::error_code ec;
-    std::filesystem::rename(log, dir / QILIN_APP ".old.log", ec);
-#if defined(_WIN32)
-    std::FILE* f = _wfopen(log.c_str(), L"w");  // (by its wide name: a user's folder may be outside the code page)
-#else
-    std::FILE* f = std::fopen(log.c_str(), "w");
-#endif
-    if (!f) {
-        std::fprintf(stderr, QILIN_APP ": the log %s can't be written: only here\n", qilin::utf8_path(log).c_str());
-        return;
-    }
-    std::setvbuf(f, nullptr, _IONBF, 0);
-#if !defined(_WIN32)
-    g_log_fd = fileno(f);
-#endif
-    rt::set_log_file(f);  // open until the process ends
-}
-
-void report_crashes() {
-    std::set_terminate(terminated);
-#if defined(_WIN32)
-    if (const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed); before != crashed) g_runtime_filter = before;
-#else
-    struct sigaction action {};
-    action.sa_sigaction = crashed;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
-    sigemptyset(&action.sa_mask);
-    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
-#endif
-}
-#endif
-
-// Windows: the process at above-normal priority (QILIN_PRIORITY=normal
-// leaves it normal), so a busy machine's other programs (a build, say) don't
-// take the processor from the game's threads (the guest's, the interrupt
-// clock's, the sound's) for frames at a time: Grabbed by the Ghoulies' worst
-// frame under a build went from 1.6 s to about 150 ms with it. Nothing
-// elsewhere: raising a priority there needs privileges.
-void run_above_background() {
-#if defined(_WIN32)
-    const char* e = std::getenv("QILIN_PRIORITY");
-    if (e && std::strcmp(e, "normal") == 0) return;
-    if (!SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
-        rt::log("the process's priority stays normal (error %lu)", static_cast<unsigned long>(GetLastError()));
-#endif
-}
+        qilin::gdrom::AudioReader audio;
+    };
+    const qilin::gdrom::Disc& disc_;
+};
 
 int run(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
@@ -205,11 +94,9 @@ int run(int argc, char** argv) {
         std::fprintf(stderr, "usage: " QILIN_APP " <the game's disc image: .cue, .gdi or .chd>\n");
         return 2;
     }
-#if !defined(QILIN_IOS)
-    open_log();
-    report_crashes();
-#endif
-    run_above_background();
+    dreamcast::program::open_log();
+    dreamcast::program::report_crashes();
+    dreamcast::program::run_above_background();
     // The host layer's fatal errors (Vulkan, SDL, the sound device) end the game as its own do.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal("%s", message); });
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
@@ -231,10 +118,10 @@ int run(int argc, char** argv) {
         rt::fatal("%s isn't the boot file this program was built from (SHA-256 %s, built from %s)", ip->boot_file.c_str(), boot_file->sha256.c_str(),
                   rt::g_lifted_sha256);
 
+    // 4 GB of address space, RAM (16 MB) at its sixteen addresses; the game is linked to use the
+    // cached view, 0x8C000000, and reaches the others through the bus (bus.cpp).
     rt::GuestMemory memory;
-    if (!memory.reserve()) rt::fatal("cannot reserve 4 GB of address space for the guest");
-    // RAM, 16 MB, where the game is linked to use it (the cached view, 0x8C000000).
-    if (!memory.commit(qilin::kRamBase, qilin::kRamSize)) rt::fatal("cannot commit the guest's RAM");
+    if (!memory.ok()) rt::fatal("can't map the guest's memory: %s", memory.error());
     rt::g_mem = memory.base();
 #ifdef QILIN_CHECKED_MEMORY
     rt::g_regions[0] = {qilin::kRamBase, qilin::kRamBase + qilin::kRamSize};
@@ -250,7 +137,8 @@ int run(int argc, char** argv) {
     shinobi::insert_disc(*disc);
     dreamcast::map_pvr();
     dreamcast::ta::map();
-    dreamcast::map_aica(&*disc);
+    const DiscAudio disc_audio(*disc);
+    dreamcast::map_aica(&disc_audio);
     dreamcast::map_sh4_peripherals();
     shinobi::map_interrupt_controller();
     dreamcast::video::start();
@@ -409,6 +297,22 @@ std::string disc_in_documents() {
     }
 }
 
+// The self test's look at the guest's address space, which the game makes
+// first thing: 4 GB reserved, main RAM at its sixteen addresses (the Mach
+// remaps memory.cpp makes on iOS), a byte written at one seen at the others
+// (Metropolis Street Racer's).
+void self_test_memory() {
+    rt::GuestMemory memory;
+    if (!memory.ok()) rt::fatal("QILIN_IOS_SELFTEST: guest memory: %s", memory.error());
+    uint8_t* const base = memory.base();
+    base[rt::GuestMemory::ram_view(4) + 0x1234u] = 0x5Au;
+    for (unsigned i = 0; i < rt::GuestMemory::kRamViews; ++i)
+        if (base[rt::GuestMemory::ram_view(i) + 0x1234u] != 0x5Au)
+            rt::fatal("QILIN_IOS_SELFTEST: guest memory: RAM's view at %08X doesn't show a write at %08X", rt::GuestMemory::ram_view(i),
+                      rt::GuestMemory::ram_view(4));
+    std::fprintf(stderr, "QILIN_IOS_SELFTEST: guest memory: 4 GB reserved, RAM at %u addresses\n", rt::GuestMemory::kRamViews);
+}
+
 std::string g_program, g_disc;
 char* g_args[3];
 
@@ -418,7 +322,10 @@ int main(int argc, char** argv) {
     qilin::host::ios::start();
     rt::on_fatal(qilin::host::ios::show_fatal);
     g_disc = disc_in_documents();
-    if (qilin::host::ios::self_test()) return qilin::host::ios::self_test_display();
+    if (qilin::host::ios::self_test()) {
+        self_test_memory();
+        return qilin::host::ios::self_test_display();
+    }
     g_program = argc > 0 && argv[0] ? argv[0] : QILIN_APP;
     g_args[0] = g_program.data(), g_args[1] = g_disc.data(), g_args[2] = nullptr;
     // On a stack as large as Windows gives the desktop game (iOS gives the

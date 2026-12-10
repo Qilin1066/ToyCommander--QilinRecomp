@@ -1,5 +1,5 @@
 # The iOS kit's CMake side (iPadOS and iOS; tools/player-kit/package-ios-kit.sh
-# lays the kit out): included from CMakeLists.txt when CMAKE_SYSTEM_NAME is
+# lays the kit out): included by player-kit.cmake when CMAKE_SYSTEM_NAME is
 # iOS, for a device (CMAKE_OSX_SYSROOT=iphoneos) or the Simulator
 # (iphonesimulator), arm64 only.
 
@@ -8,13 +8,14 @@
 # merged into the kit's archive, so the app needs no framework of its own.
 set(QILIN_MOLTENVK_STATIC "" CACHE FILEPATH "MoltenVK's libMoltenVK.a for this SDK (its release's static MoltenVK.xcframework)")
 
-# A game's iOS kit (called by qilin_player_kit): everything but the lifted
-# code in one static archive, lib<game>_ios_kit.a (the game's library, the
-# runtime, SDL3, Dear ImGui, volk, libchdr and what it bundles, MoltenVK), and
+# A game's iOS kit (called by qilin_player_kit, with its LIBRARIES and
+# CXXFLAGS): everything but the lifted code in one static archive,
+# lib<game>_ios_kit.a (the game's library, the runtime, SDL3, Dear ImGui,
+# volk, libchdr and what it bundles, as the desktop kits'; and MoltenVK), and
 # build-flags.txt, which the Mac launcher compiles the player's lifted code
 # with (xcrun --sdk iphoneos clang++). The app around them is the kit's Xcode
 # project (tools/player-kit/ios).
-function(qilin_player_kit_ios game)
+function(qilin_player_kit_ios game kit_libraries kit_cxxflags)
     if(NOT TARGET SDL3-static)
         message(FATAL_ERROR "the iOS kit needs SDL3 built statically (QILIN_HOST=ON)")
     endif()
@@ -34,7 +35,6 @@ function(qilin_player_kit_ios game)
     endif()
     # Apple's libtool merges archives (Apple's ar has no MRI scripts), as for macOS.
     find_program(QILIN_APPLE_LIBTOOL NAMES libtool PATHS /usr/bin NO_DEFAULT_PATH REQUIRED)
-    set(kit_libraries ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game} qilin_imgui qilin_volk SDL3-static)
     set(kit_dir "${CMAKE_BINARY_DIR}/ios-kit/${game}")
     set(kit_archive "${kit_dir}/lib/lib${game}_ios_kit.a")
     set(inputs)
@@ -48,7 +48,7 @@ function(qilin_player_kit_ios game)
         DEPENDS ${kit_libraries} "${QILIN_MOLTENVK_STATIC}"
         COMMENT "Merging ${game}'s iOS kit (${sdk})" VERBATIM)
     add_custom_target(${game}_ios_kit ALL DEPENDS "${kit_archive}")
-    string(JOIN " " lifted_text ${QILIN_LIFTED_OPTIONS})
+    string(JOIN " " lifted_text ${kit_cxxflags})
     # Read by the Mac launcher: `name = value` lines, $kit the ios-kit folder.
     # The player's lifted code is compiled with these (xcrun --sdk <sdk>
     # clang++) and archived into one static library, which the Xcode project

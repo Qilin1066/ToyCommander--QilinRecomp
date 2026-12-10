@@ -342,26 +342,34 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         if (*type != 0 && *type != 4) return fail(where + "track type " + v[2] + " is not supported (0 is audio, 4 data)");
         if (*size != kRawSector && !(*type == 4 && *size == kSectorData))
             return fail(where + "sectors of " + v[3] + " bytes are not supported (2352, or 2048 for data)");
-        if (*offset != 0) return fail(where + "a nonzero offset is not supported");
         Track t;
         t.number = *n;
         t.audio = *type == 0;
         t.high_density = *n >= 3;
         t.file = gdi.parent_path() / native_path(v[4]);
         t.sector_bytes = *size;
+        t.file_offset = *offset;
         t.file_start = t.start = *lba;
-        std::error_code ec;
-        const uintmax_t bytes = std::filesystem::file_size(t.file, ec);
-        if (ec) return fail("cannot open " + qilin::utf8_path(t.file));
-        if (bytes == 0 || bytes % t.sector_bytes)
-            return fail(qilin::utf8_path(t.file.filename()) + ": its size is not a whole number of " + std::to_string(t.sector_bytes) + "-byte sectors");
-        if (bytes / t.sector_bytes > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
-        t.sectors = static_cast<uint32_t>(bytes / t.sector_bytes);
         disc.tracks_.push_back(t);
     }
     if (!count) return fail(name + ": empty");
     if (disc.tracks_.size() != *count)
         return fail(name + ": says " + std::to_string(*count) + " tracks but lists " + std::to_string(disc.tracks_.size()));
+    // Each track's sectors: from its offset to the next track's in the same file, or the file's
+    // end (Metropolis Street Racer's reader's rule: tracks may share a file).
+    for (Track& t : disc.tracks_) {
+        std::error_code ec;
+        uintmax_t end = std::filesystem::file_size(t.file, ec);
+        if (ec) return fail("cannot open " + qilin::utf8_path(t.file));
+        for (const Track& o : disc.tracks_)
+            if (&o != &t && o.file == t.file && o.file_offset > t.file_offset) end = std::min<uintmax_t>(end, o.file_offset);
+        const std::string file = qilin::utf8_path(t.file.filename());
+        if (end <= t.file_offset || (end - t.file_offset) % t.sector_bytes)
+            return fail(file + ": track " + std::to_string(t.number) + "'s part of it is not a whole number of " + std::to_string(t.sector_bytes) +
+                        "-byte sectors");
+        if ((end - t.file_offset) / t.sector_bytes > 600000) return fail(file + ": larger than a GD-ROM");
+        t.sectors = static_cast<uint32_t>((end - t.file_offset) / t.sector_bytes);
+    }
     if (auto r = disc.place_data_tracks(name, true); !r) return std::unexpected(r.error());
     if (auto r = disc.check_layout(name); !r) return std::unexpected(r.error());
     return disc;
@@ -468,8 +476,9 @@ std::expected<void, std::string> Disc::check_layout(const std::string& image) co
         const Track& b = tracks_[i];
         if (a.high_density == b.high_density && b.file_start < a.end())
             return fail(image + ": tracks " + std::to_string(a.number) + " and " + std::to_string(b.number) + " overlap");
-        if (b.high_density && b.end() > 600000) return fail(image + ": track " + std::to_string(b.number) + " runs past a GD-ROM's end");
     }
+    for (const Track& t : tracks_)  // (in 64 bits: a track placed near the top of the address space mustn't wrap)
+        if (uint64_t{t.file_start} + t.sectors > 600000) return fail(image + ": track " + std::to_string(t.number) + " runs past a GD-ROM's end");
     if (!tracks_[0].high_density && tracks_[1].end() > kHighDensityStart) return fail(image + ": the single-density area runs into the high-density one");
     if (tracks_[2].audio || tracks_[2].start != kHighDensityStart || tracks_[2].file_start != kHighDensityStart)
         return fail(image + ": track 3 must be a data track starting at sector 45000");
@@ -508,9 +517,9 @@ std::expected<void, std::string> SectorStream::read(const Disc& disc, const Trac
         file_ = std::ifstream();
         file_.open(t.file, std::ios::binary);
         if (!file_) return fail("cannot open " + qilin::utf8_path(t.file));
-        track_ = &t, next_ = t.file_start;
+        track_ = &t, next_ = t.file_offset ? UINT32_MAX : t.file_start;  // (a track inside its file: seek to it)
     }
-    if (sector != next_) file_.seekg(static_cast<std::streamoff>(uint64_t{at} * t.sector_bytes)), next_ = sector;
+    if (sector != next_) file_.seekg(static_cast<std::streamoff>(t.file_offset + uint64_t{at} * t.sector_bytes)), next_ = sector;
     file_.read(reinterpret_cast<char*>(out), t.sector_bytes);
     if (!file_) {
         const std::string why = "cannot read sector " + std::to_string(sector) + " from " + qilin::utf8_path(t.file.filename());

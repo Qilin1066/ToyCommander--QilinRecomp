@@ -10,6 +10,7 @@ What's here
 lib/lib@GAME@_ios_kit.a  Everything but the lifted code, one static archive
                          for arm64 devices (iphoneos SDK): the game's
                          library and runtime, SDL3, Dear ImGui, volk,
+                         @EXTRA_COMPONENTS@AMD FidelityFX FSR 1, SMAA,
                          libchdr (with LZMA, miniz, zstd's decompressor,
                          dr_flac) and MoltenVK (its release's static
                          library, App Store build: no private API).
@@ -28,7 +29,12 @@ VERSION                  The release this kit is from.
 
 Building and installing
 -----------------------
-1. Compile each lifted .cpp (qilin lift's output, as for the Mac):
+@IF RECOMPILES=program-and-driver@
+1. Compile each lifted .cpp (qilin lift's and qilin armlift's output, the
+   game's and its sound driver's, as for the Mac):
+@ELSE@
+1. Compile each lifted .cpp (the steps' output in work/gen, as for the Mac):
+@END@
      xcrun --sdk iphoneos clang++ <cxxflags, $kit replaced> -c <file>.cpp -o <file>.o
 2. Put them in one static library:
      xcrun --sdk iphoneos libtool -static -o <work>/liblifted.a <the .o files>
@@ -56,9 +62,11 @@ Building and installing
 5. Copy the player's disc image into the app's Documents folder (devicectl
    device copy to, the app's data container, destination Documents/): one
    image only, a .chd (one file), or a .cue with its .bin tracks, or a .gdi
-   with its tracks, all side by side. With none, or more than one, the game
-   says so and waits ("Check again"). The player can also copy it with the
-   Files app: On My iPad, @TITLE@.
+   with its tracks, all side by side. The game reads its files from the
+   image while it plays, so the image stays there, every track of it.
+   With none, or more than one, the game says so and waits ("Check
+   again"). The player can also copy it with the Files app: On My iPad,
+   @TITLE@.
 
 On the iPad
 -----------

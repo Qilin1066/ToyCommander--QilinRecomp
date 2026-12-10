@@ -284,8 +284,8 @@ void test_library() {
 
 int main() {
     rt::GuestMemory memory;
-    if (!memory.reserve() || !memory.commit(0x8C000000u, 16u << 20)) {
-        std::fprintf(stderr, "shinobi_test: cannot map guest RAM\n");
+    if (!memory.ok()) {
+        std::fprintf(stderr, "shinobi_test: cannot map guest RAM: %s\n", memory.error());
         return 1;
     }
     rt::g_mem = memory.base();

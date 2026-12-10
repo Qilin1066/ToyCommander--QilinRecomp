@@ -1,28 +1,25 @@
 name: macOS downloads
 
 # Builds each game's macOS download (tools/player-kit/package-macos.sh): one
-# universal disk image, <Game>--QilinRecomp-X.Y.Z-macos.dmg, for Apple silicon
-# and Intel Macs, whose app carries the iOS kit for "Play on iPad"
+# universal disk image, <Package>-X.Y.Z-macos.dmg, for Apple silicon and
+# Intel Macs, whose app carries the iOS kit for "Play on iPad"
 # (tools/player-kit/package-ios-kit.sh; checked by check-ios-kit.sh: an app
-# linked from it for a device, and for the Simulator, run there). On every push, as artifacts to check, each one checked on
-# both kinds of Mac (tools/player-kit/check-macos.sh); on a game's version tag
-# (toycommander-vX.Y.Z or toyracer-vX.Y.Z), attached to that tag's GitHub
-# Release. No game data is used or included: players lift the boot file from
-# their own disc dump, and compile it with Apple's clang (the Command Line
-# Tools), which the launcher offers to install.
+# linked from it for a device, and for the Simulator, run there). On every
+# push, as artifacts to check, each one checked on both kinds of Mac
+# (tools/player-kit/check-macos.sh); on a game's release tag (tools/game.conf's
+# TAG_PREFIX and X.Y.Z), attached to that tag's GitHub Release. No game data
+# is used or included: players lift the game's program from their own disc
+# image, and compile it with Apple's clang (the Command Line Tools), which the
+# launcher offers to install. The same file in every project: the games are
+# tools/game.conf's (tools/player-kit/game-info.sh).
 on:
   push:
-    tags: ['toycommander-v*', 'toyracer-v*']
     branches: ['**']
+    tags: ['v[0-9]*', '*-v[0-9]*']
   workflow_dispatch:
 
 permissions:
   contents: write   # to create the release and attach the download
-
-# A newer push to the same branch replaces the run before it; main's and a tag's runs are never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   # MoltenVK (Apache-2.0, KhronosGroup): its macOS release, pinned and checked.
@@ -45,36 +42,49 @@ env:
   CEREAL_LICENSE_SHA256: 58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb
   ZSTD_LICENSE_SHA256: 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8   # zstd v1.5.7 LICENSE (BSD), for libchdr's bundled decompressor
 
+# A newer push to a branch replaces the run before it. A tag's run (a release) and main's are
+# never cancelled or dropped: each has a group of its own (in a shared group a waiting run is
+# dropped when a newer one arrives, even without cancel-in-progress).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 jobs:
+  # Which games this run builds: a tag, its own game's; otherwise every game.
+  games:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      games: ${{ steps.games.outputs.games }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: games
+        run: echo "games=$(sh tools/player-kit/game-info.sh games)" >> "$GITHUB_OUTPUT"
+
   # The iOS kit (iPadOS and iOS): built for a device, which the download
   # carries, and for the Simulator; an app linked from each by the kit's
   # Xcode project (unsigned), and the Simulator's run there in its self test.
   ios-kit:
+    needs: games
+    if: needs.games.outputs.games != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - game: toycommander
-            package: ToyCommander--QilinRecomp
-          - game: toyracer
-            package: ToyRacer--QilinRecomp
+        game: ${{ fromJSON(needs.games.outputs.games) }}
+    name: ${{ matrix.game }} ios-kit
     runs-on: macos-15   # Apple silicon, Xcode 16 with the iOS SDK and Simulator
     timeout-minutes: 90
     steps:
-      - name: This game?
-        env:
-          GAME: ${{ matrix.game }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$GAME"-v* ]]; then echo "BUILD=no" >> "$GITHUB_ENV"; else echo "BUILD=yes" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v5
-        if: env.BUILD == 'yes'
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
+      - name: The game (tools/game.conf)
+        env:
+          GAME: ${{ matrix.game }}
+        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
       - name: Compiler messages as annotations
-        if: env.BUILD == 'yes'
         run: echo "::add-matcher::.github/matchers/compilers.json"
       - name: Get MoltenVK for iOS and the Simulator (pinned, checked)
-        if: env.BUILD == 'yes'
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/tools/moltenvk-ios" "$RUNNER_TEMP/tools/moltenvk-all" && cd "$RUNNER_TEMP/tools"
@@ -89,58 +99,42 @@ jobs:
           echo "MOLTENVK_IOS_LIB=$PWD/moltenvk-ios/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a" >> "$GITHUB_ENV"
           echo "MOLTENVK_SIMULATOR_LIB=$PWD/moltenvk-all/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator/libMoltenVK.a" >> "$GITHUB_ENV"
       - name: Build the iOS kit (device and Simulator)
-        if: env.BUILD == 'yes'
-        env:
-          GAME: ${{ matrix.game }}
         run: |
-          # A tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
-          if [[ "$GITHUB_REF" == refs/tags/$GAME-v* ]]; then version="${GITHUB_REF_NAME#$GAME-v}"; tools/player-kit/check-tag.sh "$GAME" "$version"
-          else version="$(git describe --tags --always --match "$GAME-v*")"; version="${version#$GAME-v}"; fi
+          # A release tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
+          version="$(sh tools/player-kit/game-info.sh version "$GAME")"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           tools/player-kit/package-ios-kit.sh "$GAME" "$version" "$PWD/ios-kit" device
           tools/player-kit/package-ios-kit.sh "$GAME" "$version" "$PWD/ios-kit-simulator" simulator
       - name: Check (an app for a device and for the Simulator, run there)
-        if: env.BUILD == 'yes'
-        env:
-          GAME: ${{ matrix.game }}
         run: tools/player-kit/check-ios-kit.sh "$GAME" "$PWD/ios-kit" "$PWD/ios-kit-simulator"
       - uses: actions/upload-artifact@v4
-        if: env.BUILD == 'yes'
         with:
-          name: ${{ matrix.package }}-ios-kit
+          name: ${{ env.PACKAGE }}-ios-kit
           path: ios-kit
           retention-days: 14
           if-no-files-found: error   # a missing download fails the run, not a warning
 
   package:
-    needs: ios-kit
+    needs: [games, ios-kit]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - game: toycommander
-            package: ToyCommander--QilinRecomp
-          - game: toyracer
-            package: ToyRacer--QilinRecomp
+        game: ${{ fromJSON(needs.games.outputs.games) }}
+    name: ${{ matrix.game }} package
     runs-on: macos-15   # Apple silicon, Xcode 16
     timeout-minutes: 90
     steps:
-      # A tag builds only its own game's download (a job's own if can't read the matrix).
-      - name: This game?
-        env:
-          GAME: ${{ matrix.game }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$GAME"-v* ]]; then echo "BUILD=no" >> "$GITHUB_ENV"; else echo "BUILD=yes" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@v5
-        if: env.BUILD == 'yes'
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
+      - name: The game (tools/game.conf)
+        env:
+          GAME: ${{ matrix.game }}
+        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
       - name: Compiler messages as annotations
-        if: env.BUILD == 'yes'
         run: echo "::add-matcher::.github/matchers/compilers.json"
       - name: Get MoltenVK and the licences (pinned, checked)
-        if: env.BUILD == 'yes'
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/tools/moltenvk" "$RUNNER_TEMP/tools/notices" && cd "$RUNNER_TEMP/tools"
@@ -162,78 +156,54 @@ jobs:
           echo "MOLTENVK_NOTICES=$PWD/notices" >> "$GITHUB_ENV"
           echo "ZSTD_LICENSE=$PWD/zstd-LICENSE" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
-        if: env.BUILD == 'yes'
         with:
-          name: ${{ matrix.package }}-ios-kit
+          name: ${{ env.PACKAGE }}-ios-kit
           path: ${{ runner.temp }}/ios-kit
       - name: Package
-        if: env.BUILD == 'yes'
-        env:
-          GAME: ${{ matrix.game }}
-          PACKAGE: ${{ matrix.package }}
         run: |
           export IOS_KIT="$RUNNER_TEMP/ios-kit"
-          # A tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
-          if [[ "$GITHUB_REF" == refs/tags/$GAME-v* ]]; then version="${GITHUB_REF_NAME#$GAME-v}"; tools/player-kit/check-tag.sh "$GAME" "$version"
-          else version="$(git describe --tags --always --match "$GAME-v*")"; version="${version#$GAME-v}"; fi
+          # A release tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
+          version="$(sh tools/player-kit/game-info.sh version "$GAME")"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           clang++ --version
           tools/player-kit/package-macos.sh "$GAME" "$version" "$PWD/$PACKAGE-$version-macos.dmg"
       - name: Check (Apple silicon)
-        if: env.BUILD == 'yes'
-        env:
-          GAME: ${{ matrix.game }}
-          PACKAGE: ${{ matrix.package }}
         run: tools/player-kit/check-macos.sh "$GAME" "$PWD/$PACKAGE-$VERSION-macos.dmg"
       - uses: actions/upload-artifact@v4
-        if: env.BUILD == 'yes'
         with:
-          name: ${{ matrix.package }}-${{ env.VERSION }}-macos
-          path: ${{ matrix.package }}-${{ env.VERSION }}-macos.dmg
+          name: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos
+          path: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos.dmg
           retention-days: 14
           if-no-files-found: error   # a missing download fails the run, not a warning
 
   # The same download on an Intel Mac: the x86_64 half, and Apple clang's
   # -march=native there.
   check-intel:
-    needs: package
+    needs: [games, package]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - game: toycommander
-            package: ToyCommander--QilinRecomp
-          - game: toyracer
-            package: ToyRacer--QilinRecomp
+        game: ${{ fromJSON(needs.games.outputs.games) }}
+    name: ${{ matrix.game }} check-intel
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
-      - name: This game?
+      - uses: actions/checkout@v5
+      - name: The game (tools/game.conf)
         env:
           GAME: ${{ matrix.game }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$GAME"-v* ]]; then echo "BUILD=no" >> "$GITHUB_ENV"; else echo "BUILD=yes" >> "$GITHUB_ENV"; fi
-      - uses: actions/checkout@v5
-        if: env.BUILD == 'yes'
+        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
-        if: env.BUILD == 'yes'
         with:
-          pattern: ${{ matrix.package }}-*-macos
+          pattern: ${{ env.PACKAGE }}-*-macos
           merge-multiple: true
       - name: Which download
-        if: env.BUILD == 'yes'
-        env:
-          PACKAGE: ${{ matrix.package }}
         run: |
           set -- "$PACKAGE"-*-macos.dmg
           [ $# = 1 ] && [ -f "$1" ] || { echo "expected one $PACKAGE dmg, found: $*" >&2; exit 1; }
           version="${1#"$PACKAGE"-}"; version="${version%-macos.dmg}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Check (Intel)
-        if: env.BUILD == 'yes'
-        env:
-          GAME: ${{ matrix.game }}
-          PACKAGE: ${{ matrix.package }}
         run: |
           clang++ --version
           tools/player-kit/check-macos.sh "$GAME" "$PWD/$PACKAGE-$VERSION-macos.dmg"
@@ -241,52 +211,34 @@ jobs:
   # On a game's tag: attached to its release, after both checks.
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [package, check-intel]
+    needs: [games, package, check-intel]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - game: toycommander
-            package: ToyCommander--QilinRecomp
-            title: Toy Commander
-            disc: the USA release (MK-57020, version 1.022)
-            changelog: CHANGELOG.md
-          - game: toyracer
-            package: ToyRacer--QilinRecomp
-            title: Toy Racer
-            disc: the European release (MK-5114950, version 1.050)
-            changelog: toyracer/CHANGELOG.md
+        game: ${{ fromJSON(needs.games.outputs.games) }}
+    name: ${{ matrix.game }} release
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
-      - name: This game?
+      - uses: actions/checkout@v5
+      - name: The game (tools/game.conf)
         env:
           GAME: ${{ matrix.game }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$GAME"-v* ]]; then echo "BUILD=no" >> "$GITHUB_ENV"; else echo "BUILD=yes" >> "$GITHUB_ENV"; fi
+        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
-        if: env.BUILD == 'yes'
         with:
-          pattern: ${{ matrix.package }}-*-macos
+          pattern: ${{ env.PACKAGE }}-*-macos
           merge-multiple: true
       - name: Which download
-        if: env.BUILD == 'yes'
-        env:
-          PACKAGE: ${{ matrix.package }}
         run: |
           set -- "$PACKAGE"-*-macos.dmg
           [ $# = 1 ] && [ -f "$1" ] || { echo "expected one $PACKAGE dmg, found: $*" >&2; exit 1; }
           version="${1#"$PACKAGE"-}"; version="${version%-macos.dmg}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Attach to the release
-        if: env.BUILD == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PACKAGE: ${{ matrix.package }}
-          TITLE: ${{ matrix.title }}
-          DISC: ${{ matrix.disc }}
-          CHANGELOG: ${{ matrix.changelog }}
         run: |
           dmg="$PACKAGE-$VERSION-macos.dmg"
           mac="On a Mac (macOS 14.5 or newer, Apple silicon or Intel): download $dmg, open it and drag $TITLE.app onto Applications, then open it. The app isn't signed by an Apple developer account, so the first time macOS stops it: open System Settings, Privacy & Security, click Open Anyway beside \"$TITLE was blocked\" and confirm; macOS asks only once. The game is compiled with Apple's own compiler: if the Mac doesn't have Apple's command line tools yet, the app offers Apple's installer."

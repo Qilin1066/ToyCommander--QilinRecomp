@@ -7,13 +7,35 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request replaces the run before it; main's runs are never cancelled.
+# The same file in every project: what differs is in tools/game.conf (read by
+# tools/player-kit/game-info.sh): the project's own checks (ci_checks) and
+# whether the sanitizer jobs run (CI_SANITIZE, CI_TSAN).
+
+# A newer push to the same branch or pull request replaces the run before it. Not on main or a
+# tag, where every commit's result is kept: each run there has a group of its own (in a shared
+# group a waiting run is dropped when a newer one arrives, even without cancel-in-progress).
+# A push's run and a pull request's are apart.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
+  cancel-in-progress: true
 
 jobs:
+  # What tools/game.conf turns on.
+  settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sanitize: ${{ steps.flags.outputs.sanitize }}
+      tsan: ${{ steps.flags.outputs.tsan }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: flags
+        run: |
+          echo "sanitize=$(sh tools/player-kit/game-info.sh flag CI_SANITIZE)" >> "$GITHUB_OUTPUT"
+          echo "tsan=$(sh tools/player-kit/game-info.sh flag CI_TSAN)" >> "$GITHUB_OUTPUT"
+
   build:
+    timeout-minutes: 60   # (a hung test or download doesn't hold a runner for the default six hours)
     strategy:
       fail-fast: false
       matrix:
@@ -24,14 +46,13 @@ jobs:
           # macOS: the runtime is built for 10.15 (CMakeLists.txt's default), the tools for 13.3, on Apple Silicon and Intel.
           - { name: macos-arm64,       os: macos-15 }   # pinned, as the downloads' workflow: the same Xcode
           - { name: macos-x64,         os: macos-15-intel }
-          - { name: windows-x64,       os: windows-2022 }
+          - { name: windows-x64,       os: windows-2022, artifact: build/Release/qilin.exe }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60   # a hung test or download otherwise holds the runner for six hours
     steps:
       - uses: actions/checkout@v5
       # Nothing .gitignore names is tracked: game data, lifted code and build output never reach the
-      # repository (as Metropolis Street Racer's and 18 Wheeler's CI check).
+      # repository.
       - name: Check for tracked local data and build files
         shell: bash
         run: |
@@ -65,7 +86,7 @@ jobs:
             args+=(-DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }})
           fi
           if [ "${{ runner.os }}" = Windows ]; then
-            args+=(-DQILIN_REQUIRE_LAUNCHER_TESTS=ON)
+            args+=(-DQILIN_REQUIRE_LAUNCHER_TESTS=ON)  # the launcher's build test, natively
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DQILIN_WERROR=ON "${args[@]}"
       - name: Build
@@ -79,20 +100,95 @@ jobs:
           else
             ctest --test-dir build -C Release --output-on-failure
           fi
-      # The decoder against Capstone over the whole encoding space (no game files needed).
-      - name: Decoder check
-        if: matrix.sweep
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet capstone==5.0.7
-          "$RUNNER_TEMP/venv/bin/python" tools/check/verify_decoder.py --qilin build/qilin
       # The shaders are committed as SPIR-V; check that it matches the sources and that they compile.
       - name: Shaders up to date
         if: matrix.sweep
         run: |
           sudo apt-get install -y -qq glslang-tools
           python3 tools/build_shaders.py --check
-      # The natives' register footprints (recomp/src/native_footprints.inc) are what their sources give.
-      - name: Native footprints up to date
+      # The project's own checks (tools/game.conf's ci_checks): its decoders against a reference, and
+      # what else its tools check (no game files needed).
+      - name: Project checks
         if: matrix.sweep
-        run: python3 tools/check/native_footprints.py --check
+        run: sh tools/player-kit/game-info.sh ci-checks
+      # The Windows tool, so a disc can be read without setting up a compiler.
+      - name: Upload qilin
+        if: matrix.artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qilin-${{ matrix.name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  # Every test with AddressSanitizer (and LeakSanitizer) and UndefinedBehaviorSanitizer: GCC 14,
+  # the first report fails the run. The lifted test programs are built with them too
+  # (qilin_lifted_test). Graphical tests draw with Mesa's lavapipe under Xvfb, as the build
+  # job's do; what the graphics stack and SDL keep until exit is suppressed
+  # (tools/check/lsan.supp). As Mario Kart: Double Dash's job.
+  sanitize:
+    needs: settings
+    if: needs.settings.outputs.sanitize == '1'
+    name: linux-x64-asan-ubsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
+            xvfb xauth libvulkan1 mesa-vulkan-drivers llvm-18
+      - name: Configure
+        run: |
+          # The tests that draw preload lavapipe (after the ASan runtime, which must come first): the Vulkan
+          # loader unloads the driver at vkDestroyInstance, and what it keeps would reach the leak check from
+          # unmapped code, with no module to name or suppress (tools/check/lsan.supp).
+          lvp=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
+          test -f "$lvp"
+          # (Warnings are the build job's: GCC's flow warnings under the sanitizers' instrumentation aren't ours.)
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=address,undefined \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            "-DQILIN_GRAPHICS_TEST_ENV=LD_PRELOAD=$(gcc-14 -print-file-name=libasan.so):$lvp"
+      - name: Build
+        env:
+          # The build runs qilin (the lifters' test programs): its memory errors stop the build, but a
+          # tool that ends without freeing everything is not what this job is for.
+          ASAN_OPTIONS: detect_leaks=0
+        run: cmake --build build --parallel
+      - name: Test
+        env:
+          # Whole stacks through code built without frame pointers (the driver's), symbolised by LLVM's.
+          ASAN_OPTIONS: detect_leaks=1:fast_unwind_on_malloc=0:malloc_context_size=40
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/check/lsan.supp:print_suppressions=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: xvfb-run -a env QILIN_REQUIRE_GRAPHICS=1 ctest --test-dir build --output-on-failure --timeout 1500
+
+  # The guest clock, read by the sound mixer's thread while the window's thread pauses and resumes
+  # it, with ThreadSanitizer (Clang 19). Newer kernels randomise mmap over more bits than TSan's
+  # memory layout allows: lowered for the run.
+  tsan:
+    needs: settings
+    if: needs.settings.outputs.tsan == '1'
+    name: linux-x64-tsan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 clang-19
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=thread -DQILIN_HOST=OFF \
+            -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+      - name: Build
+        run: cmake --build build --parallel --target dreamcast_clock_test
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: ctest --test-dir build -R dreamcast_clock_test --output-on-failure --timeout 300

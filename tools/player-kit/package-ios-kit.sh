@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds a game's iOS kit (iPadOS and iOS), which the macOS download carries
 # in its app as Contents/Resources/ios-kit (package-macos.sh):
-#   tools/player-kit/package-ios-kit.sh <toycommander|toyracer> <version> <out folder> [device|simulator]
+#   tools/player-kit/package-ios-kit.sh <game> <version> <out folder> [device|simulator]
+# (<game>: one of tools/game.conf's GAMES.)
 #
 # On a Mac with Xcode 16 or newer (the iOS SDK), arm64, iOS 16 and later:
 #   <out>/lib/lib<game>_ios_kit.a   everything but the lifted code, MoltenVK too
@@ -47,7 +48,7 @@ fi
 # shellcheck disable=SC2086
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sysroot" \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 "-DQILIN_MOLTENVK_STATIC=$moltenvk" \
-      -DQILIN_PLAYER_KIT=ON -DQILIN_RUN_CHECKED=OFF -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
+      -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
 cmake --build "$build" --target "${game}_ios_kit" --parallel
 
 rm -rf "$out"

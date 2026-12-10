@@ -6,11 +6,14 @@
 # Unpacks it into an empty folder, then: the layout and kit/files.txt (both
 # ways); the bundled zig runs, and with build-flags.txt as the launcher
 # reads it ($kit, the native line) compiles, links and runs a small C++23
-# program; the kit's library links into a game program with an empty
-# function table (tools/player-kit/link_check.cpp, as the launcher links the
-# lifted code), which runs as far as its usage; the recompiler starts and reads a stand-in boot
-# file; and the launcher, the recompiler and that program need nothing newer
+# program; the kit's library links into a game program with empty
+# function tables (tools/player-kit/link_check.cpp, as the launcher links the
+# lifted code), which runs as far as its usage; the recompiler starts, reads
+# a stand-in program and keeps the identify contract; and the launcher, the recompiler and that program need nothing newer
 # than the given glibc, and no C++ or SDL library from the system.
+# QILIN_ARM64_BASELINE_TEST=1 also runs both programs under QEMU's Cortex-A53
+# (without SVE/LSE), so an ARM build runner's extensions cannot hide a bad
+# CPU target in the player's compile or the C++ libraries built at link time.
 set -eu
 [ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: tools/player-kit/smoke-linux.sh <download.tar.gz> [oldest glibc]" >&2; exit 2; }
 tarball=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -31,19 +34,25 @@ setting() { tr -d '\r' < "$kit/game.txt" | sed -n "s/^$1[[:space:]]*=[[:space:]]
 title=$(setting title)
 exe=$(setting exe)
 [ -n "$title" ] && [ -n "$exe" ] || fail "kit/game.txt has no title or exe"
+game=$(setting game)
+. "$here/games.sh"   # what tools/game.conf says of it
 case $exe in *.exe) fail "game.txt's exe is $exe: no .exe on Linux" ;; esac
 grep -qx 'compiler=toolchain/zig/zig' "$kit/game.txt" && grep -qx 'compiler_args=c++' "$kit/game.txt" || fail "game.txt doesn't name zig as the compiler"
 for f in "Play $title" README.txt kit/qilin kit/build-flags.txt kit/files.txt kit/VERSION kit/icon.png kit/toolchain/zig/zig; do
     [ -f "$top/$f" ] || fail "no $f"
 done
 for f in "Play $title" kit/qilin kit/toolchain/zig/zig; do [ -x "$top/$f" ] || fail "$f isn't executable"; done
-ls "$kit"/lib/lib*_kit.a > /dev/null || fail "no kit/lib/lib<game>_kit.a"
+[ -f "$kit/lib/lib${game}_kit.a" ] || fail "no kit/lib/lib${game}_kit.a"
+for h in $KIT_HEADERS; do [ -f "$kit/include/$h" ] || fail "kit/include lacks the runtime's $h"; done
 [ -n "$(ls "$kit/include")" ] || fail "kit/include is empty"
 [ -n "$(ls "$top/LICENSES")" ] || fail "LICENSES is empty"
 for f in zig/LICENSE zig/lib/libcxx/LICENSE.TXT SDL3/LICENSE.txt "Dear ImGui/LICENSE.txt" volk/LICENSE.md libchdr/LICENSE.txt libchdr/zstd-LICENSE.txt \
          "AMD FidelityFX FSR 1/LICENSE.txt" SMAA/LICENSE.txt; do
     [ -s "$top/LICENSES/$f" ] || fail "no LICENSES/$f"
 done
+printf '%s\n' "$EXTRA_LICENCES" | while IFS= read -r f; do
+    [ -z "$f" ] || [ -s "$top/LICENSES/$f" ] || fail "no LICENSES/$f"
+done || exit 1
 head -c 8 "$kit/icon.png" | od -An -tx1 | tr -d ' \n' | grep -q '^89504e470d0a1a0a$' || fail "kit/icon.png isn't a PNG"
 # files.txt names every file, and only those.
 (cd "$top" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$scratch/present.txt"
@@ -80,6 +89,12 @@ static std::expected<int, std::string> half(int n) {
     return n / 2;
 }
 int main() {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_SVE)
+    // Exercise the compiler's advertised instruction set even if this small
+    // test's loops would not otherwise be vectorised. This must not reach an
+    // ARM64 player whose CPU/kernel does not provide SVE (MetropolisStreetRacer--QilinRecomp#4).
+    asm volatile("cntb x9" ::: "x9");
+#endif
     std::vector<std::thread> pool;
     std::atomic<int> sum{0};
     for (int i = 0; i < 4; ++i) pool.emplace_back([&sum, i] { sum += i; });
@@ -98,9 +113,9 @@ said=$(./hello) || fail "the compiled program failed (exit $?): $said"
 [ "$said" = "hello 48 odd" ] || fail "the compiled program said: $said"
 echo "compile, link and run: ok"
 
-# The kit's library with an empty function table: the launcher's link. Run
-# with no disc, the game stops at once with its usage (exit 2,
-# shinobi/src/main.cpp), having loaded every library it links.
+# The kit's library with empty function tables: the launcher's link. Run
+# with no disc, the game stops at once with its usage (game.conf's
+# USAGE_EXIT), having loaded every library it links.
 # shellcheck disable=SC2086
 "$zig" c++ $cxxflags $native -c "$here/link_check.cpp" -o link_check.o
 # shellcheck disable=SC2086
@@ -109,23 +124,53 @@ set +e
 "./$exe" > run.txt 2>&1
 code=$?
 set -e
-[ "$code" -eq 2 ] && grep -q '^usage: ' run.txt || { cat run.txt; fail "the stand-in game ended with $code, not its usage"; }
+[ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' run.txt || { cat run.txt; fail "the stand-in game ended with $code, not its usage"; }
 echo "kit link: ok ($(du -h "$exe" | cut -f1))"
 
-# The recompiler starts and reads a boot file (a stand-in: not a supported build).
+if [ "${QILIN_ARM64_BASELINE_TEST:-0}" = 1 ]; then
+    command -v qemu-aarch64 >/dev/null || fail "ARM64 baseline check needs qemu-aarch64"
+    # A negative control proves that the emulator really rejects the extension
+    # implicated in MetropolisStreetRacer--QilinRecomp#4; merely running on a
+    # modern ARM build runner cannot.
+    cat > sve-control.cpp <<'EOF'
+int main() { asm volatile("cntb x9" ::: "x9"); return 0; }
+EOF
+    # shellcheck disable=SC2086
+    "$zig" c++ $cxxflags -mcpu=cortex_x3 -c sve-control.cpp -o sve-control.o
+    # shellcheck disable=SC2086
+    "$zig" c++ $ldflags -o sve-control sve-control.o $libs
+    set +e
+    (ulimit -c 0; qemu-aarch64 -cpu cortex-a53 ./sve-control) > sve-control.txt 2>&1
+    code=$?
+    set -e
+    [ "$code" -eq 132 ] || { cat sve-control.txt; fail "SVE negative control ended with $code instead of SIGILL (132)"; }
+    echo "baseline ARM64 negative control: unsupported SVE is rejected"
+    [ "$(qemu-aarch64 -cpu cortex-a53 ./hello)" = "hello 48 odd" ] || fail "compiled C++ program does not run on baseline ARM64"
+    set +e
+    qemu-aarch64 -cpu cortex-a53 "./$exe" > baseline-run.txt 2>&1
+    code=$?
+    set -e
+    [ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' baseline-run.txt || { cat baseline-run.txt; fail "baseline ARM64 game startup ended with $code, not its usage"; }
+    echo "baseline ARM64: compiled C++ and linked runtime run without SVE/LSE"
+fi
+
+# The recompiler starts and reads a program (a stand-in: not a supported
+# build), with game.conf's INFO_STANDIN_EXIT; at 0 it says there's no build.
 "$kit/qilin" --version
 printf '\011\000' > standin.bin
 set +e
 "$kit/qilin" info standin.bin --json standin.json > qilin.log 2>&1
 code=$?
 set -e
-[ "$code" -eq 3 ] && grep -q '"sha256"' standin.json || { cat qilin.log; fail "qilin info said $code"; }
-# The launcher's identify contract: JSON on standard output, exit 3 (not the supported build).
+[ "$code" -eq "$INFO_STANDIN_EXIT" ] && grep -q '"sha256"' standin.json || { cat qilin.log standin.json 2>/dev/null; fail "qilin info said $code"; }
+if [ "$code" -eq 0 ]; then grep -q '"build": null' standin.json || { cat standin.json; fail "qilin info took the stand-in for a build"; }; fi
+# The launcher's identify contract: JSON on standard output, and
+# game.conf's IDENTIFY_STANDIN_EXIT (not the game).
 set +e
 "$kit/qilin" identify standin.bin --json > identify.json 2> identify.log
 code=$?
 set -e
-[ "$code" -eq 3 ] && grep -q '"ok": false' identify.json || { cat identify.json identify.log; fail "qilin identify said $code"; }
+[ "$code" -eq "$IDENTIFY_STANDIN_EXIT" ] && grep -q '"ok": false' identify.json || { cat identify.json identify.log; fail "qilin identify said $code"; }
 echo "recompiler: ok"
 
 # Nothing newer than the oldest glibc, and only the system's own libraries.

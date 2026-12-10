@@ -22,8 +22,8 @@
 #include <mutex>
 #include <vector>
 
-namespace qilin::gdrom {
-class Disc;
+namespace dreamcast {
+class CdAudio;
 }
 
 namespace dreamcast::sound {
@@ -33,7 +33,11 @@ constexpr unsigned kRate = 44100;  // the chip's output rate
 // The lock, and the chip's state under it. `registers` is the sound chip's
 // register file (64 KB, aica.cpp), `ram` its 2 MB of sound RAM.
 std::unique_lock<std::mutex> lock();
-void attach(const uint8_t* registers, const uint8_t* ram, const qilin::gdrom::Disc* disc);
+// Another thread waits in lock(). A holder that keeps the lock from one access to the next (a
+// lifted sound CPU's thread) lets it in when it lets go, rather than taking the lock straight back.
+bool lock_wanted();
+// `disc`: CD audio's tracks and samples (cd_audio.hpp); null where there is none.
+void attach(const uint8_t* registers, const uint8_t* ram, const CdAudio* disc);
 
 // With the lock held:
 void sync();          // render up to the present guest time

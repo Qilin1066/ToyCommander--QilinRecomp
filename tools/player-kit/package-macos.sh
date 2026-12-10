@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds a game's macOS download (what package.sh is for Windows):
-#   tools/player-kit/package-macos.sh <toycommander|toyracer> <version> <out.dmg>
+#   tools/player-kit/package-macos.sh <game> <version> <out.dmg>
+# (<game>: one of tools/game.conf's GAMES.)
 #
 # On a Mac with Xcode 16 or newer, universal (arm64 and x86_64), into a disk
 # image holding the app, a link to /Applications and README.txt:
@@ -16,7 +17,7 @@
 # No compiler is bundled: Apple's SDK may not be redistributed, so the
 # launcher uses Apple's clang from the Command Line Tools (/usr/bin/clang++)
 # and offers Apple's installer where it's missing. Nothing in it is made from
-# the game: the player's Mac lifts the boot file from their own disc dump.
+# the game: the player's Mac lifts the game's program from their own disc.
 # The app is signed ad hoc only (Apple silicon runs nothing unsigned): the
 # player allows it once in System Settings, Privacy & Security.
 #
@@ -34,7 +35,7 @@
 #   BUILD_DIR         where to build (default build-player-kit-macos)
 #   CMAKE_EXTRA       more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
-[ $# -eq 3 ] || { echo "usage: tools/player-kit/package-macos.sh <toycommander|toyracer> <version> <out.dmg>" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: tools/player-kit/package-macos.sh <game> <version> <out.dmg>" >&2; exit 2; }
 game=$1
 version=$2
 out=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
@@ -55,7 +56,7 @@ launcher="Play $TITLE"
 
 # shellcheck disable=SC2086
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
-      -DQILIN_PLAYER_KIT=ON -DQILIN_RUN_CHECKED=OFF -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
+      -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
 cmake --build "$build" --target qilin qilin_launcher "${game}_kit" "${game}_kit_link_check" --parallel
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 cmake --install "$build" --component "$game" --prefix "$contents/Resources"
@@ -125,34 +126,14 @@ write_game_txt "$kit/game.txt" "$EXE" "/usr/bin/clang++"
 fill "$here/README-macos.txt.in" > "$image/README.txt"
 printf '%s\n' "$version" > "$kit/VERSION"
 
-# Every licence of what's included, by component.
+# Every licence of what's included, by component (games.sh), and MoltenVK's.
 lic="$contents/Resources/LICENSES"
-mkdir -p "$lic/$PACKAGE" "$lic/SDL3" "$lic/Dear ImGui" "$lic/Vulkan-Headers" "$lic/volk" "$lic/MoltenVK"
-cp "$root/LICENSE" "$lic/$PACKAGE/LICENSE.txt"  # All rights reserved
-cp "$build/_deps/sdl3-src/LICENSE.txt" "$lic/SDL3/"
-imgui=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_IMGUI:PATH=//p' "$build/CMakeCache.txt")
-[ -n "$imgui" ] || imgui="$build/_deps/imgui-src"
-cp "$imgui/LICENSE.txt" "$lic/Dear ImGui/"
-cp "$build/_deps/vulkanheaders-src/LICENSE.md" "$lic/Vulkan-Headers/" 2>/dev/null || cp "$build/_deps/vulkanheaders-src/LICENSE"* "$lic/Vulkan-Headers/"
-cp "$build/_deps/volk-src/LICENSE.md" "$lic/volk/"
-# AMD FidelityFX FSR 1 and SMAA (the picture; MIT), as CMake fetched them.
-mkdir -p "$lic/AMD FidelityFX FSR 1" "$lic/SMAA"
-cp "$build/third_party/fsr1/LICENSE.txt" "$lic/AMD FidelityFX FSR 1/LICENSE.txt"
-cp "$build/third_party/smaa/LICENSE.txt" "$lic/SMAA/LICENSE.txt"
-# libchdr (the .chd reader) and what it bundles, as package.sh collects them.
-chdr=$(sed -n 's/^FETCHCONTENT_SOURCE_DIR_LIBCHDR:PATH=//p' "$build/CMakeCache.txt")
-[ -n "$chdr" ] || chdr="$build/_deps/libchdr-src"
-mkdir -p "$lic/libchdr"
-cp "$chdr/LICENSE.txt" "$lic/libchdr/LICENSE.txt"
-cp "$chdr"/deps/lzma-*/LICENSE "$lic/libchdr/LZMA-LICENSE.txt"
-sed -n '/This is free and unencumbered/,/unlicense.org/p' "$chdr"/deps/miniz-*/miniz.c > "$lic/libchdr/miniz-LICENSE.txt"
-sed -n '/^This software is available as a choice/,$p' "$chdr/include/dr_libs/dr_flac.h" > "$lic/libchdr/dr_flac-LICENSE.txt"
-for f in miniz dr_flac; do [ -s "$lic/libchdr/$f-LICENSE.txt" ] || { echo "no licence text found for $f" >&2; exit 1; }; done
-cp "${ZSTD_LICENSE:?set ZSTD_LICENSE to zstd v1.5.7 LICENSE file}" "$lic/libchdr/zstd-LICENSE.txt"
+add_licences "$lic" "$build" "$root"
 # MoltenVK (Apache-2.0) ships its own licence; its library also contains
 # SPIRV-Cross and SPIRV-Tools (Apache-2.0), SPIRV-Headers' tables (MIT-style)
 # and cereal (BSD-3-Clause), whose licences are taken at the revisions
 # MoltenVK's release names (ExternalRevisions).
+mkdir -p "$lic/MoltenVK"
 cp "$moltenvk/LICENSE" "$lic/MoltenVK/LICENSE.txt"
 for f in SPIRV-Cross SPIRV-Tools SPIRV-Headers cereal; do cp "$notices/$f-LICENSE" "$lic/MoltenVK/$f-LICENSE.txt"; done
 cat > "$lic/MoltenVK/ABOUT.txt" <<EOF
@@ -170,8 +151,9 @@ on iPad") contains MoltenVK ${MOLTENVK_VERSION} too, built for iPadOS and iOS:
 the static library (MoltenVK.xcframework, ios-arm64) from its release's
 MoltenVK-ios.tar (SHA-256 ${MOLTENVK_IOS_SHA256:?set MOLTENVK_IOS_SHA256}),
 unchanged, with the same contents and licences. The iOS kit's other parts
-(SDL3, Dear ImGui, Vulkan-Headers, volk, AMD FidelityFX FSR 1, SMAA, libchdr and what it bundles) are
-the ones whose licences are beside this folder.
+(SDL3, Dear ImGui, Vulkan-Headers, volk, ${EXTRA_COMPONENTS}AMD FidelityFX FSR 1,
+SMAA, libchdr and what it bundles) are the ones whose licences are beside
+this folder.
 EOF
 
 # Every file the release holds (itself too), relative to the app: the

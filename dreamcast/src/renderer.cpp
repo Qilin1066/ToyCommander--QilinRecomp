@@ -34,6 +34,7 @@
 #include "qilin/host/file_store.hpp"
 #include "qilin/host/image.hpp"
 #include "shaders.inc"
+#include "system.hpp"
 #include "texture.hpp"
 
 #if defined(_WIN32)
@@ -297,7 +298,7 @@ CacheHeader cache_header(const VkPhysicalDeviceProperties& p, const uint8_t* dat
 void lower_this_thread() {
 #if defined(_WIN32)
     // (Lowest: in the game's program, which raises itself to above normal
-    // (shinobi/src/main.cpp), that is other programs' normal, where below
+    // (dreamcast/src/program.cpp), that is other programs' normal, where below
     // normal would still be above it.)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 #elif defined(__APPLE__)
@@ -624,6 +625,78 @@ struct Renderer::Impl {
     std::vector<uint8_t> raw;
     std::vector<uint32_t> dump_texels;
 
+    // QILIN_RENDER_STATS: where a render's time goes, logged every ten
+    // seconds: the scene built on the CPU, the wait for the last render's
+    // GPU work, the commands recorded and submitted, and that work's own time
+    // on the GPU (two timestamps around it; not where the queue can't time),
+    // and the longest from one render's start to the next's (a stalled game
+    // thread).
+    using TimingClock = std::chrono::steady_clock;
+    bool timing = false;
+    VkQueryPool timestamps = VK_NULL_HANDLE;
+    bool timestamps_pending = false;
+    double tick_ms = 0.0;
+    uint64_t timestamp_mask = ~0ull;
+    struct Timing {
+        uint32_t renders = 0, gpu_renders = 0;
+        double build_ms = 0, wait_ms = 0, record_ms = 0, gpu_ms = 0, gpu_worst_ms = 0, worst_ms = 0, gap_ms = 0;
+    } timing_sum;
+    TimingClock::time_point timing_next{}, timing_last{};
+
+    static double ms_between(TimingClock::time_point a, TimingClock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    }
+
+    void start_timing() {
+        const char* e = std::getenv("QILIN_RENDER_STATS");
+        timing = e && *e && *e != '0';
+        if (!timing) return;
+        uint32_t families = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(gpu.physical, &families, nullptr);
+        std::vector<VkQueueFamilyProperties> props(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(gpu.physical, &families, props.data());
+        const uint32_t bits = gpu.family < families ? props[gpu.family].timestampValidBits : 0u;
+        if (bits && gpu.properties.limits.timestampPeriod > 0.0f) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = 2;
+            check(vkCreateQueryPool(gpu.device, &qi, nullptr, &timestamps), "vkCreateQueryPool");
+            tick_ms = double(gpu.properties.limits.timestampPeriod) / 1e6;
+            timestamp_mask = bits >= 64 ? ~0ull : (1ull << bits) - 1u;
+        } else {
+            rt::log("renderer: this queue can't time its work: QILIN_RENDER_STATS without GPU times");
+        }
+        timing_next = TimingClock::now() + std::chrono::seconds(10);
+    }
+
+    // After the render fence: the finished render's GPU time.
+    void collect_timestamps() {
+        if (!timestamps_pending) return;
+        timestamps_pending = false;
+        uint64_t t[2] = {};
+        if (vkGetQueryPoolResults(gpu.device, timestamps, 0, 2, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+        const double ms = double((t[1] - t[0]) & timestamp_mask) * tick_ms;
+        timing_sum.gpu_ms += ms, timing_sum.gpu_worst_ms = std::max(timing_sum.gpu_worst_ms, ms);
+        ++timing_sum.gpu_renders;
+    }
+
+    void note_timing(TimingClock::time_point start, TimingClock::time_point waiting, TimingClock::time_point waited, TimingClock::time_point end) {
+        Timing& s = timing_sum;
+        ++s.renders;
+        s.build_ms += ms_between(start, waiting), s.wait_ms += ms_between(waiting, waited), s.record_ms += ms_between(waited, end);
+        s.worst_ms = std::max(s.worst_ms, ms_between(start, end));
+        if (timing_last != TimingClock::time_point{}) s.gap_ms = std::max(s.gap_ms, ms_between(timing_last, start));
+        timing_last = start;
+        if (end < timing_next) return;
+        timing_next = end + std::chrono::seconds(10);
+        const double n = std::max(s.renders, 1u), g = std::max(s.gpu_renders, 1u);
+        rt::log("renderer: %u renders, CPU %.3f ms each (scene %.3f, waiting for the GPU %.3f, recording %.3f; worst %.2f), "
+                "GPU %.3f ms each (worst %.2f); longest between renders %.1f ms",
+                s.renders, (s.build_ms + s.wait_ms + s.record_ms) / n, s.build_ms / n, s.wait_ms / n, s.record_ms / n, s.worst_ms,
+                s.gpu_ms / g, s.gpu_worst_ms, s.gap_ms);
+        s = {};
+    }
+
     Impl(Gpu& g, uint32_t s) : gpu(g), scale(s) {}
 
     VkShaderModule module(const uint32_t* words, size_t bytes) {
@@ -650,6 +723,7 @@ struct Renderer::Impl {
         VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         check(vkCreateFence(gpu.device, &fci, nullptr, &fence), "vkCreateFence");
+        start_timing();
 
         VkDescriptorSetLayoutBinding b{};
         b.binding = 0;
@@ -858,7 +932,10 @@ struct Renderer::Impl {
         return t;
     }
 
-    void wait() { check(vkWaitForFences(gpu.device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences"); }
+    void wait() {
+        check(vkWaitForFences(gpu.device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        collect_timestamps();
+    }
 
     VkPipeline pipeline(uint32_t key) {
         if (const auto it = pipelines.find(key); it != pipelines.end()) return it->second;
@@ -1897,6 +1974,7 @@ struct Renderer::Impl {
     // samplers and descriptor sets only; target() waits itself before it
     // replaces an attachment).
     Picture draw(const Source& given) {
+        const TimingClock::time_point started = timing ? TimingClock::now() : TimingClock::time_point{};
         Source src = given;
         // (Not a scene whose HUD the game places, or one it calls a menu: those are its own to shape.)
         if (src.widen > 1.0f && !src.ui_scene && src.hud_viewports.count == 0 && (flat_picture(*src.scene) || side_panel(src)))
@@ -1966,7 +2044,9 @@ struct Renderer::Impl {
 
         // From here on, the buffers, the per-pixel lists and the texture
         // cache's sets are written or freed: the previous render must be done.
+        const TimingClock::time_point waiting = timing ? TimingClock::now() : TimingClock::time_point{};
         wait();
+        const TimingClock::time_point waited = timing ? TimingClock::now() : TimingClock::time_point{};
         submitted_target.destroy(gpu);
         if (frame % kEvictEvery == 0) evict_textures();  // keeps what this scene uses (used == frame)
         free_retired();
@@ -2038,6 +2118,10 @@ struct Renderer::Impl {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(cmd, &bi), "vkBeginCommandBuffer");
+        if (timestamps) {
+            vkCmdResetQueryPool(cmd, timestamps, 0, 2);
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestamps, 0);
+        }
         record_uploads();
         qilin::host::transition(cmd, colour.image, t.revision ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
                                 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -2165,6 +2249,7 @@ struct Renderer::Impl {
         } else {
             qilin::host::transition(cmd, colour.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         }
+        if (timestamps) vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps, 1);
         check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
         VkCommandBufferSubmitInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = cmd;
@@ -2172,6 +2257,8 @@ struct Renderer::Impl {
         si.commandBufferInfoCount = 1;
         si.pCommandBufferInfos = &cbi;
         check(vkQueueSubmit2(gpu.queue, 1, &si, fence), "vkQueueSubmit2");
+        timestamps_pending = timestamps != VK_NULL_HANDLE;
+        if (timing) note_timing(started, waiting, waited, TimingClock::now());
         frame_slot ^= 1u;
         submitted_target = std::exchange(retired_target, Image{});
         t.revision = frame;
@@ -2298,6 +2385,7 @@ struct Renderer::Impl {
         submitted_target.destroy(gpu);
         depth.destroy(gpu), multisampled.destroy(gpu);
         vkDestroyFence(gpu.device, fence, nullptr);
+        if (timestamps) vkDestroyQueryPool(gpu.device, timestamps, nullptr);
         vkDestroyCommandPool(gpu.device, pool, nullptr);
         vkDestroyPipelineCache(gpu.device, pipeline_cache, nullptr);
     }
