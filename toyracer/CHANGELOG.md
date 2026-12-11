@@ -6,6 +6,15 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+### Added
+
+- `QILIN_CLOCK=2001-02-03T04:05:06` (Metropolis Street Racer's switch, `shinobi/src/rtc.cpp`) starts the console's clock at that local date and time and runs it with the game's time, so a scripted run reads the same date every time; a value not in that form stops at start-up.
+
+### Changed
+
+- **Saves are written off the game's thread** (`dreamcast/src/save_history.cpp`'s `SaveWriter`): a memory-card block or a flash write copies the contents and returns; a writer thread writes the file safely (a temporary file, flushed, renamed over) and makes the save history's backup before the first write of a save. Each block was a whole 128 KB file written and flushed on the game's thread: 8.5 ms on average, up to 28 ms, measured on this PC's drives; a save of many blocks now writes the card once. A write that fails is logged and the next block refused, as before; quitting, a restart and a stop wait for the writes in hand.
+- **ftrv computes the four rows at once** (SSE2 on x86-64, NEON on ARM64; `recomp/runtime/guest.hpp`), with the scalar's bits: each element still summed in double in the same order, rounded once and flushed. `qilin_lift_tests` compares the two on 400,000 random matrices and vectors (denormals, infinities, NaNs, terms that cancel). The helper alone runs in 6.1 ns instead of 15.5; in Toy Commander, a headless run to its first mission took 20.7 s of CPU time instead of 23.0, with the saves above.
+
 ## [0.11.0] - 2026-12-10
 
 0.10.3 (below) was never tagged or published; this is the first download with its changes.

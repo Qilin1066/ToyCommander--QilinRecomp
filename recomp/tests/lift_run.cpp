@@ -537,6 +537,44 @@ void test_approximate(std::mt19937& rng) {
             eq("ftrv: the matrix stays in the back bank", fbits(c.xf[5]), fbits(20.0f));
         }
     }
+    // ftrv four rows at a time (SSE2, NEON) gives ftrv_scalar's bits: random operands of every
+    // size, sign and kind (zeros, denormals, infinities, NaNs, terms that cancel), as Metropolis
+    // Street Racer's test of its own (recomp/tests/tests.cpp there). Where the result is a NaN,
+    // both must be NaNs; its payload isn't compared (guest.hpp: the scalar's isn't fixed either).
+    {
+        uint64_t state = 0x9E3779B97F4A7C15ull;
+        const auto next = [&] {
+            state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+            return state;
+        };
+        const auto operand = [&]() -> float {
+            const uint64_t r = next();
+            const auto high = static_cast<uint32_t>(r >> 32);
+            switch (r % 16) {
+            case 0: return 0.0f;
+            case 1: return ffrom(0x80000000u);
+            case 2: return ffrom(high & 0x807FFFFFu);                    // a denormal (or zero)
+            case 3: return ffrom(0x7F800000u | (high & 0x80000000u));    // an infinity
+            case 4: return ffrom(0x7F800001u | (high & 0x807FFFFFu));    // a NaN
+            case 5: return static_cast<float>(static_cast<int>(high % 128) - 64);  // small integers
+            case 6: return ffrom((high & 0x80000000u) | ((0x70u + static_cast<uint32_t>(r >> 8) % 32u) << 23) | (static_cast<uint32_t>(r >> 16) & 0x7FFFFFu));
+            default: return ffrom(high);
+            }
+        };
+        unsigned differences = 0;
+        for (int trial = 0; trial < 400000; ++trial) {
+            float m[16], fast[4], slow[4];
+            for (float& x : m) x = operand();
+            for (unsigned k = 0; k < 4; ++k) fast[k] = slow[k] = operand();
+            // Now and then a row whose first and third terms cancel.
+            if (trial % 7 == 0) m[8] = ffrom(fbits(m[0]) ^ 0x80000000u), fast[2] = slow[2] = slow[0];
+            rt::ftrv(m, fast[0], fast[1], fast[2], fast[3]);
+            rt::ftrv_scalar(m, slow[0], slow[1], slow[2], slow[3]);
+            for (unsigned k = 0; k < 4; ++k)
+                differences += std::isnan(slow[k]) ? !std::isnan(fast[k]) : fbits(fast[k]) != fbits(slow[k]);
+        }
+        eq("ftrv: the SIMD path against the scalar, results that differ", differences, 0);
+    }
     const struct {
         uint32_t angle;
         float s, c;

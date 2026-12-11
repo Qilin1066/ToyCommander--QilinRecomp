@@ -382,7 +382,7 @@ struct Cpu {
             for (unsigned k = 0; k < 16; ++k) xf[k] = F(s.xf[k]);
             float v[4];
             for (unsigned k = 0; k < 4; ++k) v[k] = F(s.fr[vn + k]);
-            rt::ftrv(xf, v[0], v[1], v[2], v[3]);
+            rt::ftrv_scalar(xf, v[0], v[1], v[2], v[3]);  // (lifted code takes the SIMD one, where there is one)
             for (unsigned k = 0; k < 4; ++k) s.fr[vn + k] = B(v[k]);
             break;
         }

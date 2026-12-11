@@ -4,8 +4,13 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <optional>
 
+#include "clock.hpp"
 #include "guest.hpp"
 #include "system.hpp"
 
@@ -28,7 +33,40 @@ struct Date {
     uint32_t year, month, day, hour, minute, second;
 };
 
+// QILIN_CLOCK=2000-11-30T12:00:00 (Metropolis Street Racer's switch): the
+// clock starts at that local date and time and runs with guest time, not the
+// host's, so a scripted run sees the same date and time every time. As
+// seconds from 1970 on a calendar without a timezone; a value that isn't a
+// date and time in that form (1950 to 2085) stops at start-up.
+std::optional<int64_t> fixed_start() {
+    using namespace std::chrono;
+    static const std::optional<int64_t> start = []() -> std::optional<int64_t> {
+        const char* text = std::getenv("QILIN_CLOCK");
+        if (!text || !*text) return std::nullopt;
+        int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+        char end = 0;
+        if (std::sscanf(text, "%4d-%2d-%2dT%2d:%2d:%2d%c", &y, &mo, &d, &h, &mi, &s, &end) != 6 ||
+            !year_month_day{year{y}, month{static_cast<unsigned>(mo)}, day{static_cast<unsigned>(d)}}.ok() ||
+            y < 1950 || y > 2085 || h < 0 || h > 23 || mi < 0 || mi > 59 || s < 0 || s > 59)
+            rt::fatal("QILIN_CLOCK=%s: give a local date and time as 2000-11-30T12:00:00", text);
+        return duration_cast<seconds>(sys_days{year{y} / month{static_cast<unsigned>(mo)} / day{static_cast<unsigned>(d)}}.time_since_epoch() +
+                                      hours{h} + minutes{mi} + seconds{s})
+            .count();
+    }();
+    return start;
+}
+
 Date host_now() {
+    if (const std::optional<int64_t> start = fixed_start()) {
+        using namespace std::chrono;
+        const sys_seconds at{seconds{*start + static_cast<int64_t>(dreamcast::guest_ns() / 1'000'000'000u)}};
+        const sys_days date = floor<days>(at);
+        const year_month_day ymd{date};
+        const hh_mm_ss<seconds> time{at - date};
+        return {static_cast<uint32_t>(static_cast<int>(ymd.year())), static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()),
+                static_cast<uint32_t>(time.hours().count()), static_cast<uint32_t>(time.minutes().count()),
+                static_cast<uint32_t>(time.seconds().count())};
+    }
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
     // A failed conversion would leave the year 1900 and the count wrapped below 1950; a host

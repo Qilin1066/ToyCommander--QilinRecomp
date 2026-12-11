@@ -6,8 +6,14 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Added
+
+- `QILIN_CLOCK=2001-02-03T04:05:06` (Metropolis Street Racer's switch, `shinobi/src/rtc.cpp`) starts the console's clock at that local date and time and runs it with the game's time, so a scripted run reads the same date every time; a value not in that form stops at start-up.
+
 ### Changed
 
+- **Saves are written off the game's thread** (`dreamcast/src/save_history.cpp`'s `SaveWriter`): a memory-card block or a flash write copies the contents and returns; a writer thread writes the file safely (a temporary file, flushed, renamed over) and makes the save history's backup before the first write of a save. Each block was a whole 128 KB file written and flushed on the game's thread: 8.5 ms on average, up to 28 ms, measured on this PC's drives; a save of many blocks now writes the card once. A write that fails is logged and the next block refused, as before; quitting, a restart and a stop wait for the writes in hand.
+- **ftrv computes the four rows at once** (SSE2 on x86-64, NEON on ARM64; `recomp/runtime/guest.hpp`), with the scalar's bits: each element still summed in double in the same order, rounded once and flushed. `qilin_lift_tests` compares the two on 400,000 random matrices and vectors (denormals, infinities, NaNs, terms that cancel). The helper alone runs in 6.1 ns instead of 15.5; a headless run to the first mission (3,000 pictures, checked memory) took 20.7 s of the game's CPU time instead of 23.0, with the saves above.
 - The host layer (`host/`: the window, Vulkan, the picture's passes, sound, input, the data folder) is one copy shared with Metropolis Street Racer, 18 Wheeler and now Tokyo Bus Guide (PlayStation 2), merged with the latter's and made a group of its own, `host`, in `tools/shared/manifest.json` (`docs/shared-code.md`); this repository is its master. With vsync and low latency the swapchain keeps the fewest images, waits for a picture are bounded by the refresh's budget, and a dropped picture is reported. SMAA and FSR 1 are in their own file (`host/src/post.cpp`); `host/THIRD_PARTY.md` lists the third-party files. The data folder's variables are read in one order: `TOYCOMMANDER_SAVE_DIR` (or `TOYRACER_SAVE_DIR`), `QILIN_SAVE_DIR`, the kit's `data_folder`, then beside the program; Toy Commander's and Toy Racer's folders are where they were.
 - `host/host.cmake` builds the pipeline cache's and cache files' code and adds the host tests `qilin_layout_test`, `qilin_pipeline_cache_test`, `qilin_paths_game_variable_test`, `qilin_audio_out_test`, `qilin_folder_lock_test`, `qilin_cache_file_test` and `qilin_analog_test`.
 

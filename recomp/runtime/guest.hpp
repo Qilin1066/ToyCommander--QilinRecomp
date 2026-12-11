@@ -21,6 +21,14 @@
 #elif defined(_M_ARM64)
 #include <intrin.h>
 #endif
+// ftrv four elements at a time (ftrv below): SSE2 on x86-64, NEON on ARM64
+// (GCC and Clang; MSVC's ARM64 builds take the scalar path).
+#if defined(_M_X64) || defined(__x86_64__)
+#define QILIN_FTRV_SSE2 1
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#define QILIN_FTRV_NEON 1
+#endif
 
 namespace qilin::rt {
 
@@ -345,13 +353,74 @@ inline float fipr(float a0, float a1, float a2, float a3, float b0, float b1, fl
 }
 // ftrv: XMTRX (the back bank, column-major: xf[0], xf[4], xf[8], xf[12] are
 // its first row) times the vector, each element as fipr computes it.
-inline void ftrv(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) {
+inline void ftrv_scalar(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) {
     const float a = v0, b = v1, c = v2, d = v3;
     v0 = fipr(xf[0], xf[4], xf[8], xf[12], a, b, c, d);
     v1 = fipr(xf[1], xf[5], xf[9], xf[13], a, b, c, d);
     v2 = fipr(xf[2], xf[6], xf[10], xf[14], a, b, c, d);
     v3 = fipr(xf[3], xf[7], xf[11], xf[15], a, b, c, d);
 }
+// The same four rows at once, where the host has vectors of doubles
+// (Metropolis Street Racer's, where it is the hottest floating-point helper in
+// a race). Each lane forms the scalar's products, matrix element times vector
+// element, and sums them in the scalar's order, ((p0 + p1) + p2) + p3 in
+// double, rounds once to single in the current rounding mode and flushes a
+// denormal to zero, keeping its sign: the same bits as ftrv_scalar wherever
+// the result is a number (lift_run compares them on random and special
+// operands; the difftest's reference is ftrv_scalar). A NaN result is a NaN in
+// both, but which operand's payload it carries isn't fixed even in the scalar:
+// with two NaNs the host gives its first operand's, and the compiler may swap
+// the operands of an add or multiply.
+#if defined(QILIN_FTRV_SSE2)
+inline __m128i flush4(__m128i b) {
+    const __m128i zero_exponent = _mm_cmpeq_epi32(_mm_and_si128(b, _mm_set1_epi32(0x7F800000)), _mm_setzero_si128());
+    return _mm_andnot_si128(_mm_and_si128(zero_exponent, _mm_set1_epi32(0x7FFFFFFF)), b);
+}
+inline void ftrv(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) {
+    const auto column = [&](unsigned k, float v, __m128d& lo, __m128d& hi) {
+        const __m128 col = _mm_castsi128_ps(flush4(_mm_loadu_si128(reinterpret_cast<const __m128i*>(xf + 4 * k))));
+        const __m128d e = _mm_set1_pd(static_cast<double>(daz(v)));
+        lo = _mm_mul_pd(_mm_cvtps_pd(col), e);
+        hi = _mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(col, col)), e);
+    };
+    __m128d lo, hi, plo, phi;
+    column(0, v0, lo, hi);
+    column(1, v1, plo, phi);
+    lo = _mm_add_pd(lo, plo), hi = _mm_add_pd(hi, phi);
+    column(2, v2, plo, phi);
+    lo = _mm_add_pd(lo, plo), hi = _mm_add_pd(hi, phi);
+    column(3, v3, plo, phi);
+    lo = _mm_add_pd(lo, plo), hi = _mm_add_pd(hi, phi);
+    alignas(16) float r[4];
+    _mm_store_si128(reinterpret_cast<__m128i*>(r), flush4(_mm_castps_si128(_mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi)))));
+    v0 = r[0], v1 = r[1], v2 = r[2], v3 = r[3];
+}
+#elif defined(QILIN_FTRV_NEON)
+inline uint32x4_t flush4(uint32x4_t b) {
+    const uint32x4_t zero_exponent = vceqq_u32(vandq_u32(b, vdupq_n_u32(0x7F800000u)), vdupq_n_u32(0));
+    return vbicq_u32(b, vandq_u32(zero_exponent, vdupq_n_u32(0x7FFFFFFFu)));
+}
+inline void ftrv(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) {
+    const auto column = [&](unsigned k, float v, float64x2_t& lo, float64x2_t& hi) {
+        const float32x4_t col = vreinterpretq_f32_u32(flush4(vld1q_u32(reinterpret_cast<const uint32_t*>(xf + 4 * k))));
+        const float64x2_t e = vdupq_n_f64(static_cast<double>(daz(v)));
+        lo = vmulq_f64(vcvt_f64_f32(vget_low_f32(col)), e);
+        hi = vmulq_f64(vcvt_high_f64_f32(col), e);
+    };
+    float64x2_t lo, hi, plo, phi;
+    column(0, v0, lo, hi);
+    column(1, v1, plo, phi);
+    lo = vaddq_f64(lo, plo), hi = vaddq_f64(hi, phi);
+    column(2, v2, plo, phi);
+    lo = vaddq_f64(lo, plo), hi = vaddq_f64(hi, phi);
+    column(3, v3, plo, phi);
+    lo = vaddq_f64(lo, plo), hi = vaddq_f64(hi, phi);
+    const float32x4_t r = vreinterpretq_f32_u32(flush4(vreinterpretq_u32_f32(vcvt_high_f32_f64(vcvt_f32_f64(lo), hi))));
+    v0 = vgetq_lane_f32(r, 0), v1 = vgetq_lane_f32(r, 1), v2 = vgetq_lane_f32(r, 2), v3 = vgetq_lane_f32(r, 3);
+}
+#else
+inline void ftrv(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) { ftrv_scalar(xf, v0, v1, v2, v3); }
+#endif
 // fsca: sine and cosine of 2 pi (FPUL & 0xFFFF) / 65536, from a table of the
 // rounded exact values, built once: the first quarter wave computed, the rest
 // by symmetry (so sin(-x) = -sin(x) and the quarter points are exact).
