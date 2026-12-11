@@ -6,6 +6,11 @@ This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A cha
 
 ## [Unreleased]
 
+### Changed
+
+- The host layer (`host/`: the window, Vulkan, the picture's passes, sound, input, the data folder) is one copy shared with Metropolis Street Racer, 18 Wheeler and now Tokyo Bus Guide (PlayStation 2), merged with the latter's and made a group of its own, `host`, in `tools/shared/manifest.json` (`docs/shared-code.md`); this repository is its master. With vsync and low latency the swapchain keeps the fewest images, waits for a picture are bounded by the refresh's budget, and a dropped picture is reported. SMAA and FSR 1 are in their own file (`host/src/post.cpp`); `host/THIRD_PARTY.md` lists the third-party files. The data folder's variables are read in one order: `TOYCOMMANDER_SAVE_DIR` (or `TOYRACER_SAVE_DIR`), `QILIN_SAVE_DIR`, the kit's `data_folder`, then beside the program; Toy Commander's and Toy Racer's folders are where they were.
+- `host/host.cmake` builds the pipeline cache's and cache files' code and adds the host tests `qilin_layout_test`, `qilin_pipeline_cache_test`, `qilin_paths_game_variable_test`, `qilin_audio_out_test`, `qilin_folder_lock_test`, `qilin_cache_file_test` and `qilin_analog_test`.
+
 ## [0.19.0] - 2026-12-10
 
 0.18.3 (below) was never tagged or published; this is the first download with its changes.
