@@ -21,7 +21,6 @@ Both games have all of these.
 - **AMD FidelityFX FSR 1** — edge-adaptive upscaling and sharpening (0 to 100) where the picture is shown larger than it is drawn
 - **Texture packs** — replacement PNGs at any size; the game's own textures can be saved out to make one
 - **A CRT look** — raster lines and phosphor stripes, each adjustable
-- **Presets** — original, low-end (a Raspberry Pi 4-class board) and desktop
 
 ### Play
 
@@ -31,6 +30,8 @@ Both games have all of these.
 - **Save history** — a copy of each save is kept before it changes, and the menu puts an earlier one back
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your disc; and the iPad, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
+
+In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
 
 ## Status
 
