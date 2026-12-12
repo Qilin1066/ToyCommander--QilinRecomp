@@ -10,6 +10,8 @@
 #include <cstdlib>
 
 #include "game.hpp"
+#include "interrupts.hpp"
+#include "settings.hpp"
 #include "system.hpp"
 #include "video.hpp"
 
@@ -114,7 +116,70 @@ void play_movie(rt::Context& c) {
 // not for the game's option (game.cpp's widen_to).
 void screen_mode_switch(rt::Context&) { dreamcast::game::widen_to(dreamcast::game::menu_scene() ? 1.0f : dreamcast::video::screen_widening()); }
 
+// The frame rate (docs/runtime.md, "Frame rate"). The game is paced by its own clock: each
+// picture the engine (0x8C04F436) takes the milliseconds since the last from timer 0 (0x8C04F388,
+// through Shinobi's timer: 0x8C0A76C0) as an int (0x8C0A76C8) and a float (0x8C0A76CC) and adds
+// them to the game's time (0x8C0A76C4), which everything that moves goes by. How often it draws
+// is Kamui 2's: a picture every n vertical blanks, n - 1 at 0x8C10FC80, which each render takes
+// (0x8C088D3C) and the blank counts down (0x8C0884B0). The game asks for 2 (30 a second) when a
+// mission starts or goes on after its pause (0x8C019E46, 0x8C027332, 0x8C02741C) and 1 (60) in
+// its pause and when the mission ends (0x8C0272F6, 0x8C025C62). With a frame rate chosen, a
+// mission is drawn every blank and the blank comes at that rate (dreamcast::set_blank_rate);
+// the menus, the pause and movies keep the console's 60 a second.
+constexpr uint32_t kWaitBlanks = 0x8C10FC80u;   // Kamui 2's blanks a picture, less one
+constexpr uint32_t kWaitLimit = 0x8C10FCB8u;    // set by r4 <= 0 only (the engine's set-up)
+constexpr double kConsoleRate = 60.0;           // the console's vertical blank (VGA, NTSC)
+
+uint32_t g_asked = 0;                           // the blanks a picture the game asked for (0: none yet)
+unsigned g_rate = kFrameRateOriginal;           // the player's choice (Settings::frame_rate)
+double g_display_hz = 0;                        // the display's refresh, for kFrameRateDisplay
+uint32_t g_blanks = 0;                          // what's applied: Kamui 2's blanks a picture (0: nothing yet)
+double g_blank_hz = kConsoleRate;               // and the blank's rate (0: unlimited's 1 ms)
+
+// The rate a mission is drawn at, or 0 for the game's own.
+double chosen_rate() {
+    switch (g_rate) {
+    case kFrameRateOriginal: return 0;
+    case kFrameRateDisplay: return g_display_hz > 30.0 ? g_display_hz : kConsoleRate;
+    case kFrameRateUnlimited: return kFrameRateMax;
+    default: return g_rate;
+    }
+}
+
+// Kamui 2's blanks a picture and the blank's rate, for what the game asked and the player chose;
+// written only when they change (or the game asked again: its own value was just stored).
+void apply_frame_rate(bool asked) {
+    if (g_asked == 0) {  // before the game's first call, or the engine's set-up form: its own
+        if (g_blank_hz != kConsoleRate) dreamcast::set_blank_rate(kConsoleRate);
+        g_blanks = 0, g_blank_hz = kConsoleRate;
+        return;
+    }
+    const double rate = g_asked >= 2 && !movie_playing() ? chosen_rate() : 0;
+    const bool faster = rate > kConsoleRate / g_asked;
+    const uint32_t blanks = faster ? 1u : g_asked;
+    const double hz = !faster ? kConsoleRate : g_rate == kFrameRateUnlimited ? 0.0 : rate;
+    if (!asked && blanks == g_blanks && hz == g_blank_hz) return;
+    rt::st32(kWaitBlanks, blanks - 1);
+    g_blanks = blanks, g_blank_hz = hz;
+    dreamcast::set_blank_rate(hz);
+}
+
+// 0x8C04C050, Kamui 2's kmSetWaitVsyncCount: r4 > 0, a picture every r4 blanks (0x8C10FC80 =
+// r4 - 1); r4 <= 0, -r4 of them and 0x8C10FCB8 = 1 - r4. Returns 0. As the guest code, but that
+// a mission's 2 is applied as the frame rate chosen.
+void wait_vsync_count(rt::Context& c) {
+    const uint32_t n = c.r[4];
+    const bool positive = static_cast<int32_t>(n) > 0;
+    const uint32_t blanks = positive ? n : 0u - n;
+    if (!positive) rt::st32(kWaitLimit, blanks + 1);
+    rt::st32(kWaitBlanks, blanks - 1);
+    g_asked = positive ? blanks : 0;
+    apply_frame_rate(true);
+    c.r[0] = 0;
+}
+
 const rt::Provided kNatives[] = {
+    {0x8C04C050u, "wait_vsync_count", wait_vsync_count},
     {0x8C04C700u, "play_movie", play_movie},
     {0x8C018F42u, "screen_mode_switch", screen_mode_switch},
     {0x8C0B487Au, "shinobi_exit", shinobi_exit},
@@ -129,5 +194,11 @@ const rt::Provided kNatives[] = {
 
 void provide_natives() { rt::provide(kNatives); }
 bool movie_playing() { return g_movies.load(std::memory_order_relaxed) > 0; }
+
+void set_frame_rate(unsigned rate, double display_hz) {
+    g_rate = rate;
+    g_display_hz = rate == kFrameRateDisplay ? display_hz : 0;
+    apply_frame_rate(false);
+}
 
 }  // namespace toycommander

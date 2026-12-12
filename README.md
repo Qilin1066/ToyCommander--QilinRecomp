@@ -47,10 +47,10 @@ Both games have all of these.
 | Layout and coverage | ✅ 0 unknown bytes in every region (`docs/code-analysis.md`) |
 | Hardware-access profile | ✅ 77 functions reach hardware at constant addresses, none in the game |
 | FPSCR modes | ✅ every FPU instruction of the game and the middleware proven |
-| Lifter, SH-4 → C++ | ✅ 4,088 functions lifted, 250 replaced natively, none left over |
+| Lifter, SH-4 → C++ | ✅ 4,087 functions lifted, 251 replaced natively, none left over |
 | Differential test | ✅ 248,016 runs, 0 mismatches; whole call trees to do |
 | Runtime: natives, Vulkan 1.3, SDL3 | 🔨 plays into the missions (`docs/runtime.md`) |
-| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, SMAA, AMD FSR 1, continuous aspect ratios and an aspect override list and native HUD borders in both games, texture packs; high refresh rate to do |
+| Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, SMAA, AMD FSR 1, continuous aspect ratios and an aspect override list and native HUD borders in both games, texture packs; a high frame rate in Toy Commander's missions (60, 120, 144 ... 1000, the display's or unlimited), Toy Racer's to do |
 
 Latest reliability checks: [the validation notes](docs/validation-0.12-0.5.md).
 
