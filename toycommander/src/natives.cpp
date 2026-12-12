@@ -178,10 +178,39 @@ void wait_vsync_count(rt::Context& c) {
     c.r[0] = 0;
 }
 
+// 0x8C058368 submits a packed-colour vertex through the store queue. The
+// menu backdrop (0x8C029034) takes 36 angular steps of 0x71C, stopping
+// 16 angle units short of a full turn. Close the last wedge with the same
+// inner and outer endpoints as the first, before the vertex reaches the TA.
+void submit_colour_vertex(rt::Context& c) {
+    const uint32_t vertex = c.r[4], colour = c.r[5];
+    uint32_t x = rt::ld32(vertex + 4), y = rt::ld32(vertex + 8);
+    const uint32_t z = rt::ld32(vertex + 12);
+    constexpr uint32_t kOuterEdge = 0x8C0291C6u, kInnerEdge = 0x8C029292u;
+    if ((c.pr == kOuterEdge || c.pr == kInnerEdge) && c.r[10] == 1) {
+        // The backdrop keeps its centre in r9 and its inner/outer radii
+        // in the first two stack slots. r10 counts down the wedges.
+        const uint32_t centre = c.r[9], frame = c.r[15];
+        const float radius = rt::flt(rt::ld32(frame + (c.pr == kOuterEdge ? 4u : 0u)));
+        x = rt::bits(rt::flt(rt::ld32(centre)) + radius);
+        y = rt::ld32(centre + 4);
+    }
+    const uint32_t queue = c.r[14];
+    rt::st32(queue + 24, colour);
+    rt::st32(queue + 12, z);
+    rt::st32(queue + 8, y);
+    rt::st32(queue + 4, x);
+    rt::st32(queue, c.r[6]);
+    QILIN_PC(0x8C058384u);
+    rt::pref(queue, 0x8C058384u);
+    c.r[0] = x, c.r[4] = z, c.r[5] = y, c.r[7] = queue, c.r[14] = queue + 32;
+}
+
 const rt::Provided kNatives[] = {
     {0x8C04C050u, "wait_vsync_count", wait_vsync_count},
     {0x8C04C700u, "play_movie", play_movie},
     {0x8C018F42u, "screen_mode_switch", screen_mode_switch},
+    {0x8C058368u, "submit_colour_vertex", submit_colour_vertex},
     {0x8C0B487Au, "shinobi_exit", shinobi_exit},
     {0x8C0BADE0u, "shinobi_boot_next", shinobi_boot_next},
     {0x8C0C1078u, "rom_font_address", rom_font_address},
