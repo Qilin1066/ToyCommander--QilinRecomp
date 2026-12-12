@@ -61,6 +61,9 @@ cmake --build "$build" --target qilin qilin_launcher "${game}_kit" "${game}_kit_
 cmake --install "$build" --component "$game" --prefix "$pkg"
 
 cp "$build/qilin_launcher" "$pkg/Play $TITLE"
+manifest="$root/recomplauncher.json"
+if [ "$game" = toyracer ]; then manifest="$here/recomplauncher-toyracer.json"; fi
+cp "$manifest" "$pkg/recomplauncher.json"
 chmod 755 "$pkg/Play $TITLE" "$pkg/kit/qilin"
 
 # zig, without the C libraries and headers of systems it won't compile for
