@@ -330,7 +330,7 @@ function(qilin_game game title boot version)
     endif()
     # The program linked without the lifted code: the library is complete.
     # (iOS: an app, linked by the iOS kit's Xcode project, tools/player-kit/check-ios-kit.sh.)
-    if(NOT QILIN_IOS)
+    if(NOT QILIN_IOS AND NOT ANDROID)
         add_executable(${game}_link_check tools/player-kit/link_check.cpp)
         target_link_libraries(${game}_link_check PRIVATE ${game}_game)
         # The shared Shinobi replacements' tests (shinobi/tests), at this game's addresses: the
