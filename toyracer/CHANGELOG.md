@@ -6,6 +6,8 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-13
+
 ### Added
 
 - `QILIN_CLOCK=2001-02-03T04:05:06` (Metropolis Street Racer's switch, `shinobi/src/rtc.cpp`) starts the console's clock at that local date and time and runs it with the game's time, so a scripted run reads the same date every time; a value not in that form stops at start-up.
