@@ -278,13 +278,40 @@ inline uint32_t tasb(uint8_t* mem, uint32_t a) {
     return v == 0 ? 1u : 0u;
 }
 
-// mac.l, mac.w with S clear: MAC += the signed product, as 64 bits. With S
-// set the result saturates, by rules no source here pins down: stop.
-inline void mac(uint32_t& mach, uint32_t& macl, int64_t product, uint32_t s, uint32_t pc) {
-    if (s) unsupported(pc, 0);
-    const uint64_t acc = (uint64_t(mach) << 32 | macl) + static_cast<uint64_t>(product);
-    mach = static_cast<uint32_t>(acc >> 32);
-    macl = static_cast<uint32_t>(acc);
+inline void mac_l(uint32_t& mach, uint32_t& macl, uint32_t a, uint32_t b, uint32_t s) {
+    const int64_t product = int64_t(int32_t(a)) * int32_t(b);
+    uint64_t result = uint64_t(mach) << 32 | macl;
+    if (s) {
+        constexpr int64_t min = -(1ll << 47), max = (1ll << 47) - 1;
+        const int64_t acc = std::bit_cast<int64_t>(result);
+        if (acc > max - product) result = static_cast<uint64_t>(max);
+        else if (acc < min - product) result = static_cast<uint64_t>(min);
+        else result = static_cast<uint64_t>(acc + product);
+    } else {
+        result += static_cast<uint64_t>(product);
+    }
+    mach = static_cast<uint32_t>(result >> 32);
+    macl = static_cast<uint32_t>(result);
+}
+
+inline void mac_w(uint32_t& mach, uint32_t& macl, uint32_t a, uint32_t b, uint32_t s) {
+    const int32_t product = int32_t(int16_t(a)) * int16_t(b);
+    if (s) {
+        const int64_t sum = int64_t(int32_t(macl)) + product;
+        if (sum > INT32_MAX) {
+            macl = 0x7FFFFFFFu;
+            mach = 1;
+        } else if (sum < INT32_MIN) {
+            macl = 0x80000000u;
+            mach = 1;
+        } else {
+            macl = static_cast<uint32_t>(sum);
+        }
+    } else {
+        const uint64_t result = (uint64_t(mach) << 32 | macl) + static_cast<uint64_t>(product);
+        mach = static_cast<uint32_t>(result >> 32);
+        macl = static_cast<uint32_t>(result);
+    }
 }
 
 // pref: a prefetch is a no-op, but a prefetch of a store-queue address sends

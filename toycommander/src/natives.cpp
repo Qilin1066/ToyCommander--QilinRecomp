@@ -11,6 +11,7 @@
 
 #include "game.hpp"
 #include "interrupts.hpp"
+#include "save_history.hpp"
 #include "settings.hpp"
 #include "system.hpp"
 #include "video.hpp"
@@ -28,6 +29,7 @@ namespace {
 // port's equivalent is to quit.
 void shinobi_exit(rt::Context&) {
     rt::log("the game exited to the console's menu (Shinobi's exit, 0x8C0B487A)");
+    finish_saves();
     std::fflush(nullptr);
     std::_Exit(0);
 }

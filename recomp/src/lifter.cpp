@@ -323,8 +323,9 @@ private:
         if ((spec.flags & sh4::kPrivileged) && !sr_op) throw Fail{pc, std::format("privileged: {}", text)};
         if (spec.flags & sh4::kFloat) return fpu(pc, i);
         const unsigned n = i.n(), m = i.m();
-        const auto same = [&](const char* what) {
-            if (n == m) throw Fail{pc, std::format("{} with the same register twice: {}", what, text)};
+        const auto post_load = [&](const char* load, unsigned bytes) {
+            if (n == m) return std::format("{} = rt::{}({});", R(n), load, R(m));
+            return std::format("{} = rt::{}({}); {} += {}u;", R(n), load, R(m), R(m), bytes);
         };
         std::string s;
         const auto line = [&](std::string code) { s += "    " + code + "\n"; };
@@ -362,9 +363,9 @@ private:
         case Op::movb_st_dec: pre_dec(n, m, "1u", "st8", line); break;
         case Op::movw_st_dec: pre_dec(n, m, "2u", "st16", line); break;
         case Op::movl_st_dec: pre_dec(n, m, "4u", "st32", line); break;
-        case Op::movb_ld_inc: same("a post-increment load"); line(std::format("{} = rt::ld8s({}); {} += 1u;", R(n), R(m), R(m))); break;
-        case Op::movw_ld_inc: same("a post-increment load"); line(std::format("{} = rt::ld16s({}); {} += 2u;", R(n), R(m), R(m))); break;
-        case Op::movl_ld_inc: same("a post-increment load"); line(std::format("{} = rt::ld32({}); {} += 4u;", R(n), R(m), R(m))); break;
+        case Op::movb_ld_inc: line(post_load("ld8s", 1)); break;
+        case Op::movw_ld_inc: line(post_load("ld16s", 2)); break;
+        case Op::movl_ld_inc: line(post_load("ld32", 4)); break;
         case Op::movb_st_disp: line(std::format("rt::st8({} + {}, {});", R(m), hex(i.disp4()), R(0))); break;
         case Op::movw_st_disp: line(std::format("rt::st16({} + {}, {});", R(m), hex(i.disp4() * 2), R(0))); break;
         case Op::movl_st_disp: line(std::format("rt::st32({} + {}, {});", R(n), hex(i.disp4() * 4), R(m))); break;
@@ -417,17 +418,16 @@ private:
         case Op::extu_b: line(std::format("{} = {} & 0xFFu;", R(n), R(m))); break;
         case Op::extu_w: line(std::format("{} = {} & 0xFFFFu;", R(n), R(m))); break;
         case Op::mac_l:
-            same("mac.l");
-            line(std::format("{{ const int64_t p = int64_t(static_cast<int32_t>(rt::ld32({}))) * static_cast<int32_t>(rt::ld32({})); {} += 4u; {} += 4u; "
-                             "rt::mac({}, {}, p, {}, {}); }}",
-                             R(n), R(m), R(n), R(m), MACH(), MACL(), use(kS, "s"), hex(pc)));
+        case Op::mac_w: {
+            const bool wide = i.op == Op::mac_l;
+            const char* load = wide ? "ld32" : "ld16s";
+            const unsigned bytes = wide ? 4 : 2;
+            line(std::format("{{ const uint32_t a = rt::{}({}); {} += {}u; const uint32_t b = rt::{}({}); {} += {}u; "
+                             "rt::{}({}, {}, a, b, {}); }}",
+                             load, R(n), R(n), bytes, load, R(m), R(m), bytes,
+                             wide ? "mac_l" : "mac_w", MACH(), MACL(), use(kS, "s")));
             break;
-        case Op::mac_w:
-            same("mac.w");
-            line(std::format("{{ const int64_t p = int64_t(static_cast<int32_t>(rt::ld16s({}))) * static_cast<int32_t>(rt::ld16s({})); {} += 2u; {} += 2u; "
-                             "rt::mac({}, {}, p, {}, {}); }}",
-                             R(n), R(m), R(n), R(m), MACH(), MACL(), use(kS, "s"), hex(pc)));
-            break;
+        }
         case Op::mul_l: line(std::format("{} = {} * {};", MACL(), R(n), R(m))); break;
         case Op::muls_w:
             line(std::format("{} = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>({})) * static_cast<int16_t>({}));", MACL(), R(n), R(m)));

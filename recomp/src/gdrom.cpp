@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cstdio>
@@ -541,6 +542,24 @@ const Track* track_at(const Disc& disc, uint32_t sector) {
     return found;
 }
 
+uint64_t sector_count(uint64_t bytes) {
+    return bytes / kSectorData + (bytes % kSectorData != 0);
+}
+
+std::expected<void, std::string> check_range(const Disc& disc, uint32_t sector, uint64_t count, bool audio) {
+    const uint64_t end = uint64_t(sector) + count;
+    if (end > (uint64_t{1} << 32)) return fail("read crosses the sector address space");
+    for (uint64_t at = sector; at < end;) {
+        const Track* track = track_at(disc, static_cast<uint32_t>(at));
+        if (!track) return fail("sector " + std::to_string(at) + " is not on the disc");
+        if (track->audio != audio)
+            return fail("sector " + std::to_string(at) + " is in " + (track->audio ? "audio" : "data") +
+                        " track " + std::to_string(track->number));
+        at = std::min(end, uint64_t(track->file_start) + track->sectors);
+    }
+    return {};
+}
+
 }  // namespace
 
 std::expected<std::vector<uint8_t>, std::string> Disc::read_sector(uint32_t sector) const { return read(sector, kSectorData); }
@@ -554,14 +573,7 @@ std::expected<std::vector<int16_t>, std::string> Disc::read_audio(uint32_t secto
 
 std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) {
     // Validate the whole request before resizing samples: guest counts can be malformed.
-    const uint64_t end = uint64_t(sector) + count;
-    if (end > (uint64_t{1} << 32)) return fail("audio read crosses the sector address space");
-    for (uint64_t at = sector; at < end;) {
-        const Track* track = track_at(*disc_, static_cast<uint32_t>(at));
-        if (!track) return fail("sector " + std::to_string(at) + " is not on the disc");
-        if (!track->audio) return fail("sector " + std::to_string(at) + " is in data track " + std::to_string(track->number));
-        at = std::min(end, uint64_t(track->file_start) + track->sectors);
-    }
+    if (auto range = check_range(*disc_, sector, count, true); !range) return range;
     out.resize(size_t{count} * (kRawSector / 2));
     uint8_t raw[kRawSector];
     for (uint32_t n = 0; n < count; ++n, ++sector) {
@@ -588,8 +600,8 @@ std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t cou
 }
 
 std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uint64_t bytes) const {
-    const uint64_t sectors = bytes / kSectorData + (bytes % kSectorData != 0);
-    if (sectors > 0xFFFFFFFFu) return fail("a read of " + std::to_string(bytes) + " bytes");
+    const uint64_t sectors = sector_count(bytes);
+    if (auto range = check_range(*this, sector, sectors, false); !range) return std::unexpected(range.error());
     std::vector<uint8_t> out(sectors * kSectorData);
     DataReader reader(*this);
     if (auto r = reader.read(sector, static_cast<uint32_t>(sectors), out.data()); !r) return std::unexpected(r.error());
@@ -598,6 +610,8 @@ std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uin
 }
 
 std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t count, uint8_t* out) {
+    if (count > 1)
+        if (auto range = check_range(*disc_, sector, count, false); !range) return range;
     uint8_t raw[kRawSector];
     for (uint32_t n = 0; n < count; ++n, ++sector) {
         const auto name = [&] { return "sector " + std::to_string(sector); };
@@ -622,8 +636,14 @@ std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t coun
             track_ = nullptr;
             return r;
         }
-        if (!std::equal(std::begin(kSync), std::end(kSync), raw)) return fail(name() + " has no sync pattern: not a raw data sector");
-        if (raw[15] != 1) return fail(name() + " is mode " + std::to_string(raw[15]) + ", not Mode 1");
+        const auto address = header_address(raw);
+        if (!address || raw[15] != 1) {
+            if (!std::equal(std::begin(kSync), std::end(kSync), raw))
+                return fail(name() + " has no sync pattern: not a raw data sector");
+            if (raw[15] != 1) return fail(name() + " is mode " + std::to_string(raw[15]) + ", not Mode 1");
+            return fail(name() + " has an invalid Mode 1 address");
+        }
+        if (*address != sector) return fail(name() + " carries the address of sector " + std::to_string(*address));
         std::memcpy(to, raw + 16, kSectorData);
     }
     return {};
@@ -656,6 +676,35 @@ std::expected<Bootstrap, std::string> Disc::bootstrap() const {
 }
 
 namespace {
+struct FileExtent {
+    uint32_t sector, size;
+};
+
+std::expected<FileExtent, std::string> file_extent(const uint8_t* record) {
+    const uint32_t start = read_le32(record + 2), size = read_le32(record + 10);
+    if (start != std::byteswap(read_le32(record + 6)) || size != std::byteswap(read_le32(record + 14)))
+        return fail("ISO 9660: directory record has inconsistent endian copies of its extent");
+    const uint64_t sector = uint64_t{start} + record[1];
+    if (sector > UINT32_MAX) return fail("ISO 9660: extended attributes run past the sector address space");
+    return FileExtent{static_cast<uint32_t>(sector), size};
+}
+
+std::expected<std::vector<uint8_t>, std::string> primary_descriptor(const Disc& disc) {
+    // The primary volume descriptor can follow other ISO 9660 descriptors.
+    for (uint32_t sector = kHighDensityStart + 16;; ++sector) {
+        auto descriptor = disc.read_sector(sector);
+        if (!descriptor) return descriptor;
+        const auto& bytes = *descriptor;
+        if (std::string_view(reinterpret_cast<const char*>(bytes.data()) + 1, 5) != "CD001")
+            return fail("ISO 9660: invalid volume descriptor at sector " + std::to_string(sector));
+        if (bytes[0] == 1) {
+            if (bytes[6] != 1) return fail("ISO 9660: unsupported primary volume descriptor version");
+            return descriptor;
+        }
+        if (bytes[0] == 255) return fail("ISO 9660: the volume descriptor set has no primary descriptor");
+    }
+}
+
 // A name from the disc becomes a host path when the disc is extracted. Besides
 // separators, Windows changes some names on its own: it drops trailing spaces
 // and dots ("A " and "A." are "A"), reads ':' as a stream name, refuses
@@ -676,25 +725,28 @@ bool usable_name(const std::string& name) {
 }  // namespace
 
 std::expected<std::vector<File>, std::string> Disc::files() const {
-    const auto pvd = read_sector(kHighDensityStart + 16);
+    const auto pvd = primary_descriptor(*this);
     if (!pvd) return std::unexpected(pvd.error());
-    if ((*pvd)[0] != 1 || std::string_view(reinterpret_cast<const char*>(pvd->data()) + 1, 5) != "CD001")
-        return fail("no ISO 9660 volume descriptor at sector " + std::to_string(kHighDensityStart + 16));
-    if (read_le16(pvd->data() + 128) != kSectorData) return fail("the file system's block size is not 2048");
-    if ((*pvd)[156 + 1]) return fail("the root directory has an extended attribute record: not supported");
+    if (read_le16(pvd->data() + 128) != kSectorData || std::byteswap(read_le16(pvd->data() + 130)) != kSectorData)
+        return fail("ISO 9660: logical block size must be 2048 in both endian copies");
+    const auto* root = pvd->data() + 156;
+    if (root[0] < 34 || !(root[25] & 2)) return fail("ISO 9660: malformed root directory record");
+    const auto root_extent = file_extent(root);
+    if (!root_extent) return std::unexpected(root_extent.error());
 
     struct Dir {
         std::string path;
         uint32_t sector, size;
     };
-    std::vector<Dir> todo{{"", read_le32(pvd->data() + 156 + 2), read_le32(pvd->data() + 156 + 10)}};
+    std::vector<Dir> todo{{"", root_extent->sector, root_extent->size}};
     std::vector<File> out;
     size_t visited = 0;
     std::set<uint32_t> seen;  // directories by sector: one reached twice is a loop
     while (!todo.empty()) {
         const Dir dir = todo.back();
         todo.pop_back();
-        if (++visited > 10000 || dir.size > (16u << 20)) return fail("the file system's directories are malformed");
+        if (++visited > 10000 || dir.size == 0 || dir.size % kSectorData || dir.size > (16u << 20))
+            return fail("the file system's directories are malformed");
         if (!seen.insert(dir.sector).second) return fail("directory '" + dir.path + "' is reached twice (a loop)");
         const auto data = read(dir.sector, dir.size);
         if (!data) return fail("directory '" + dir.path + "': " + data.error());
@@ -708,12 +760,13 @@ std::expected<std::vector<File>, std::string> Disc::files() const {
                 o = (o / kSectorData + 1) * kSectorData;
                 continue;
             }
-            if (len < 34 || o + len > d.size() || size_t(33) + d[o + 32] > len)
+            if (len < 34 || len > kSectorData - o % kSectorData || size_t(33) + d[o + 32] > len)
                 return fail("directory '" + dir.path + "' has a malformed record");
-            const uint32_t sector = read_le32(&d[o + 2]), size = read_le32(&d[o + 10]);
+            const auto extent = file_extent(&d[o]);
+            if (!extent) return std::unexpected(extent.error());
             const bool is_dir = d[o + 25] & 2;
             if (d[o + 25] & 0x80) return fail("directory '" + dir.path + "': multi-extent files are not supported");
-            const bool interleaved = d[o + 26] || d[o + 27], extended = d[o + 1] != 0;
+            const bool interleaved = d[o + 26] || d[o + 27];
             std::string name(reinterpret_cast<const char*>(&d[o + 33]), d[o + 32]);
             o += len;
             if (name == std::string(1, '\0') || name == "\1") continue;  // this directory, its parent
@@ -725,12 +778,13 @@ std::expected<std::vector<File>, std::string> Disc::files() const {
             if (!names.insert(std::move(folded)).second) return fail("directory '" + dir.path + "' names '" + name + "' twice");
             const std::string path = dir.path.empty() ? name : dir.path + "/" + name;
             if (interleaved) return fail("'" + path + "' is interleaved: not supported");
-            // An extended attribute record takes the extent's first blocks: the data would start
-            // after them, not at `sector` (no Dreamcast disc has one).
-            if (extended) return fail("'" + path + "' has an extended attribute record: not supported");
-            if (is_dir) todo.push_back({path, sector, size});
-            else out.push_back({path, sector, size});
+            if (is_dir) todo.push_back({path, extent->sector, extent->size});
+            else out.push_back({path, extent->sector, extent->size});
         }
+    }
+    for (const auto& file : out) {
+        if (auto range = check_range(*this, file.sector, sector_count(file.size), false); !range)
+            return fail(range.error() + " (" + file.path + ")");
     }
     std::ranges::sort(out, {}, &File::path);
     return out;

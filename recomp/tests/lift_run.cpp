@@ -157,6 +157,52 @@ void test_mul(std::mt19937& rng) {
     }
 }
 
+void test_mac_and_post_increment() {
+    reset_memory();
+    const uint32_t data = g_p.data + 16;
+    auto* const bytes = g_host.data() + (data - kHostLo);
+    const uint32_t longs[] = {2, 3};
+    const uint16_t words[] = {2, 3};
+    std::memcpy(bytes, longs, sizeof(longs));
+    std::memcpy(bytes + 8, words, sizeof(words));
+    const uint32_t value = 0x8765FB80u;
+    std::memcpy(bytes + 12, &value, sizeof(value));
+
+    Context c = fresh();
+    c.r[4] = data;
+    if (run(c, "mac_l_alias")) {
+        eq("MAC.L consecutive operands", c.macl, 6);
+        eq("MAC.L twice incremented", c.r[4], data + 8);
+    }
+    c = fresh();
+    c.r[4] = data;
+    c.s = 1, c.mach = 0x00007FFFu, c.macl = 0xFFFFFFFCu;
+    if (run(c, "mac_l_alias")) {
+        eq("MAC.L saturated high half", c.mach, 0x00007FFFu);
+        eq("MAC.L saturated low half", c.macl, 0xFFFFFFFFu);
+    }
+    c = fresh();
+    c.r[4] = data + 8;
+    if (run(c, "mac_w_alias")) {
+        eq("MAC.W consecutive operands", c.macl, 6);
+        eq("MAC.W twice incremented", c.r[4], data + 12);
+    }
+    c = fresh();
+    c.r[4] = data + 8;
+    c.s = 1, c.mach = 0xABCDEF12u, c.macl = 0x7FFFFFFCu;
+    if (run(c, "mac_w_alias")) {
+        eq("MAC.W overflow clears MACH high bits", c.mach, 1);
+        eq("MAC.W saturated MACL", c.macl, 0x7FFFFFFFu);
+    }
+    c = fresh();
+    c.r[4] = data + 12, c.r[5] = data + 12, c.r[6] = data + 12;
+    if (run(c, "load_alias")) {
+        eq("MOV.B alias sign extends", c.r[4], 0xFFFFFF80u);
+        eq("MOV.W alias sign extends", c.r[5], 0xFFFFFB80u);
+        eq("MOV.L alias preserves the loaded value", c.r[6], value);
+    }
+}
+
 void test_control() {
     for (uint32_t n = 1; n < 50; ++n) {
         Context c = fresh();
@@ -749,6 +795,7 @@ int main() {
     test_div(rng);
     test_bits(rng);
     test_mul(rng);
+    test_mac_and_post_increment();
     test_control();
     test_interrupt_poll();
     test_idle_wait();

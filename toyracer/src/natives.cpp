@@ -10,6 +10,7 @@
 
 #include "flash.hpp"
 #include "game.hpp"
+#include "save_history.hpp"
 #include "video.hpp"
 #include "system.hpp"
 
@@ -62,6 +63,7 @@ void run_browser(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C7D0
 void boot_rom_exit(rt::Context&) {
     if (rt::ld8(0x8C0080FCu) == 1 && rt::ld8(0x8C0080FEu) == 1) throw rt::Stop{rt::Stop::Unsupported, 0x8C0D0C80u, 0x8C008300u};
     rt::log("the game exited to the console's menu (the boot ROM exit, 0x8C0D0C80)");
+    finish_saves();
     std::fflush(nullptr);
     std::_Exit(0);
 }
