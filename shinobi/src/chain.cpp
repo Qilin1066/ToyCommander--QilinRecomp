@@ -162,7 +162,7 @@ void system_bus_interrupt(rt::Context& c) {
         raise_bus_event(c, 0xA00u + 0x20u * (bit - 12));
     } else if (const uint32_t chained_external = external & 0xFu) {
         const unsigned bit = static_cast<unsigned>(std::countr_zero(chained_external));
-        dreamcast::set_pvr_register(0x005F6904u, 1u << bit);
+        dreamcast::clear_external_event(bit);  // acknowledge the emulated device's line
         raise_bus_event(c, 0xB00u + 0x20u * bit);
     } else if (normal | external | errors) {
         // Enabled in IML4 with no chain to take it: nothing here sets such a bit.

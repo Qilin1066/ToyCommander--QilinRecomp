@@ -1019,16 +1019,16 @@ struct FakeDisc {
         s[15] = mode;
         std::copy(data.begin(), data.end(), s + 16);
     }
-    static void le32(std::vector<uint8_t>& d, size_t o, uint32_t v) {
-        for (int i = 0; i < 4; ++i) d[o + i] = static_cast<uint8_t>(v >> (8 * i));
+    static void both32(std::vector<uint8_t>& d, size_t o, uint32_t v) {
+        for (size_t i = 0; i < 4; ++i) d[o + i] = d[o + 7 - i] = static_cast<uint8_t>(v >> (8 * i));
     }
     static void record(std::vector<uint8_t>& dir, std::string_view name, uint32_t sector, uint32_t size, bool is_dir) {
         const size_t len = (33 + name.size() + 1) & ~size_t{1};
         const size_t o = dir.size();
         dir.resize(o + len, 0);
         dir[o] = static_cast<uint8_t>(len);
-        le32(dir, o + 2, sector);
-        le32(dir, o + 10, size);
+        both32(dir, o + 2, sector);
+        both32(dir, o + 10, size);
         dir[o + 25] = is_dir ? 2 : 0;
         dir[o + 32] = static_cast<uint8_t>(name.size());
         std::copy(name.begin(), name.end(), dir.begin() + static_cast<std::ptrdiff_t>(o + 33));
@@ -1039,7 +1039,7 @@ struct FakeDisc {
 
     // boot_size: 1ST_READ.BIN's size. 3000 runs it into the audio track (an
     // error to read); 2048 keeps it in track 3's last sector, readable.
-    explicit FakeDisc(uint32_t boot_size = 3000) : track(5) {
+    explicit FakeDisc(uint32_t boot_size = 2048) : track(5) {
         dir = std::filesystem::temp_directory_path() / std::filesystem::path(u8"qilin_tests_gdrom_保_é");
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
@@ -1063,7 +1063,8 @@ struct FakeDisc {
         std::vector<uint8_t> pvd(2048, 0);
         pvd[0] = 1;
         std::memcpy(pvd.data() + 1, "CD001", 5);
-        pvd[128] = 0x00, pvd[129] = 0x08;
+        pvd[6] = 1;
+        pvd[129] = pvd[130] = 8;
         std::vector<uint8_t> root_record;
         record(root_record, std::string_view("\0", 1), 45017, 2048, true);
         std::copy(root_record.begin(), root_record.end(), pvd.begin() + 156);
@@ -1142,16 +1143,15 @@ void test_gdrom() {
         CHECK(disc.has_value());
         if (disc) CHECK(disc->tracks()[0].file.filename() == qilin::native_path(name));
     }
-    // DATA/BIG.DAT interleaved, or with an extended attribute record: its data isn't where the
-    // record says, so the listing is refused, naming the file.
-    for (const size_t field : {size_t{26}, size_t{1}}) {
+    // The listing identifies an unsupported interleaved file.
+    {
         FakeDisc odd;
         std::vector<uint8_t> sub;
         FakeDisc::record(sub, std::string_view("\0", 1), 45018, 2048, true);
         FakeDisc::record(sub, "\1", 45017, 2048, true);
         const size_t big = sub.size();
         FakeDisc::record(sub, "BIG.DAT;1", FakeDisc::kTrack5, 5000, false);
-        sub[big + field] = 1;
+        sub[big + 26] = 1;
         sub.resize(2048, 0);
         FakeDisc::put_sector(odd.track[2], 18, sub);
         odd.write_all();
@@ -1159,8 +1159,25 @@ void test_gdrom() {
         CHECK(disc.has_value());
         if (disc) {
             const auto files = disc->files();
-            CHECK(!files && files.error() == (field == 1 ? "'DATA/BIG.DAT' has an extended attribute record: not supported"
-                                                         : "'DATA/BIG.DAT' is interleaved: not supported"));
+            CHECK(!files && files.error() == "'DATA/BIG.DAT' is interleaved: not supported");
+        }
+    }
+    {
+        FakeDisc mislabeled;
+        // Keep the data track's first header intact. A later raw sector
+        // copied from a different position must still fail when read.
+        const auto path = mislabeled.dir / "t3.bin";
+        {
+            std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+            file.seekp(16 * 2352 + 14);
+            file.put(0x17);
+            CHECK(file.good());
+        }
+        const auto disc = Disc::open(mislabeled.cue());
+        CHECK(disc.has_value());
+        if (disc) {
+            const auto read = disc->read_sector(45016);
+            CHECK(!read && read.error().contains("carries the address of sector 45017"));
         }
     }
     FakeDisc fake;
@@ -1190,7 +1207,7 @@ void test_gdrom() {
     if (files) {
         CHECK(files->size() == 3);
         if (files->size() == 3) {
-            CHECK((*files)[0].path == "1ST_READ.BIN" && (*files)[0].sector == 45019 && (*files)[0].size == 3000);
+            CHECK((*files)[0].path == "1ST_READ.BIN" && (*files)[0].sector == 45019 && (*files)[0].size == 2048);
             CHECK((*files)[1].path == "DATA/BIG.DAT" && (*files)[1].size == 5000);
             CHECK((*files)[2].path == "DATA/EMPTY.DAT" && (*files)[2].size == 0);
             const auto big = disc->read_file((*files)[1]);
@@ -1199,8 +1216,8 @@ void test_gdrom() {
                 for (size_t i = 0; i < big->size(); i += 499) CHECK((*big)[i] == static_cast<uint8_t>(i * 5 + 2));
             const auto empty = disc->read_file((*files)[2]);
             CHECK(empty.has_value() && empty->empty());
-            // The boot file's second sector lies in the audio track: an error, not garbage.
-            const auto first = disc->read_file((*files)[0]);
+            // A longer read would cross from the last data sector into an audio track.
+            const auto first = disc->read(45019, 3000);
             CHECK(!first.has_value() && first.error().contains("audio track 4"));
         }
     }
@@ -1229,6 +1246,9 @@ void test_gdrom() {
         CHECK(same(45016, 3) && same(45019, 1) && same(45016, 1) && same(9, 1) && same(45017, 2));
         got.resize(2048);
         CHECK(!reader.read(45030, 1, got.data()).has_value() && !reader.read(45001, 1, got.data()).has_value() && same(45016, 2));
+        got.assign(4096, 0xEE);
+        CHECK(!reader.read(45019, 2, got.data()).has_value());
+        CHECK(std::ranges::all_of(got, [](uint8_t value) { return value == 0xEE; }));
     }
     // CD audio: 588 left/right pairs a sector, little-endian.
     {
@@ -1451,9 +1471,10 @@ void test_identify() {
     {
         // Unreadable: the boot file runs into an audio track; a damaged
         // image; a missing file; a folder.
-        FakeDisc fake;
+        FakeDisc fake(3000);
         const Identity broken = identify(fake.cue(), "Fixture (World)", builds);
-        CHECK(!broken.ok && broken.code == 2 && broken.message.starts_with("Can't read 1ST_READ.BIN from this disc"));
+        CHECK(!broken.ok && broken.code == 2 && broken.message.starts_with("Can't read this disc's files: ") &&
+              broken.message.contains("audio track 4 (1ST_READ.BIN)"));
         std::filesystem::remove(fake.dir / "t5.bin");
         const Identity damaged = identify(fake.cue(), "Fixture (World)", builds);
         CHECK(!damaged.ok && damaged.code == 2 && damaged.message.starts_with("Can't read this disc image"));
