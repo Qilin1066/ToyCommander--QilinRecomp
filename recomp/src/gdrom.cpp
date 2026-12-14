@@ -58,23 +58,6 @@ std::string trimmed(std::string_view s) {
     return std::string(s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1));
 }
 
-// "MM:SS:FF" as a sector count (75 frames a second).
-std::expected<uint32_t, std::string> parse_msf(std::string_view s) {
-    unsigned v[3] = {};
-    size_t at = 0;
-    for (int i = 0; i < 3; ++i) {
-        const size_t colon = i < 2 ? s.find(':', at) : s.size();
-        if (colon == std::string_view::npos) return fail("bad time '" + std::string(s) + "'");
-        const auto r = std::from_chars(s.data() + at, s.data() + colon, v[i]);
-        if (r.ec != std::errc() || r.ptr != s.data() + colon || colon == at) return fail("bad time '" + std::string(s) + "'");
-        at = colon + 1;
-    }
-    if (v[1] >= 60 || v[2] >= 75) return fail("bad time '" + std::string(s) + "'");
-    const uint64_t sectors = (uint64_t(v[0]) * 60 + v[1]) * 75 + v[2];
-    if (sectors > UINT32_MAX) return fail("bad time '" + std::string(s) + "'");
-    return static_cast<uint32_t>(sectors);
-}
-
 constexpr uint8_t kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
 
 }  // namespace
@@ -90,14 +73,14 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     Track* track = nullptr;
     uint32_t index1 = 0;
     bool have_index1 = false;
-    std::vector<std::pair<uint32_t, bool>> index;  // per track: index 1 offset, seen
+    std::vector<uint32_t> index;  // per track: INDEX 01 offset
     std::string raw;
     unsigned line_no = 0;
     const auto where = [&] { return qilin::utf8_path(cue.filename()) + " line " + std::to_string(line_no) + ": "; };
     const auto finish_track = [&]() -> std::expected<void, std::string> {
         if (!track) return {};
         if (!have_index1) return fail(qilin::utf8_path(cue.filename()) + ": track " + std::to_string(track->number) + " has no INDEX 01");
-        index.emplace_back(index1, true);
+        index.push_back(index1);
         return {};
     };
     while (std::getline(f, raw)) {
@@ -146,15 +129,18 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             track = &disc.tracks_.back();
             have_index1 = false;
         } else if (key == "INDEX") {
-            unsigned n = 0;
-            std::string time;
-            words >> n >> time;
-            if (!track) return fail(where() + "INDEX before any TRACK");
-            const auto sectors = parse_msf(time);
-            if (!sectors) return fail(where() + sectors.error());
-            if (n == 0 && *sectors != 0) return fail(where() + "INDEX 00 must be at the start of the file");
-            if (n == 1) index1 = *sectors, have_index1 = true;
-            else if (n != 0) return fail(where() + "INDEX " + std::to_string(n) + " is not supported");
+            if (!track || !file_used) return fail(where() + "INDEX before its TRACK");
+            const auto entry = parse_cue_index(std::string_view(line).substr(5));
+            if (!entry) return fail(where() + entry.error());
+            if (entry->number == 0 && (entry->sector != 0 || have_index1))
+                return fail(where() + "INDEX 00 must be at the start of the file and precede INDEX 01");
+            if (entry->number == 1) {
+                if (have_index1) return fail(where() + "duplicate INDEX 01");
+                index1 = entry->sector;
+                have_index1 = true;
+            } else if (entry->number != 0) {
+                return fail(where() + "INDEX " + std::to_string(entry->number) + " is not supported");
+            }
         } else {
             return fail(where() + "'" + key + "' is not supported");
         }
@@ -176,13 +162,13 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         if (bytes == 0 || bytes % kRawSector) return fail(qilin::utf8_path(t.file.filename()) + ": its size is not a whole number of 2352-byte sectors");
         if (bytes / kRawSector > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
         t.sectors = static_cast<uint32_t>(bytes / kRawSector);
-        if (index[i].first >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
+        if (index[i] >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
         t.file_start = next;
-        t.start = next + index[i].first;
+        t.start = next + index[i];
         next = t.end();
     }
-    if (disc.tracks_[2].audio || disc.tracks_[2].start != kHighDensityStart)
-        return fail(qilin::utf8_path(cue.filename()) + ": track 3 must be a data track starting at its first sector");
+    if (auto layout = disc.check_layout(qilin::utf8_path(cue.filename())); !layout)
+        return std::unexpected(layout.error());
     return disc;
 }
 
