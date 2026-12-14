@@ -156,7 +156,7 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
             const uint32_t in_track = in_pregap ? index1 - sector : sector - index1;
             q[4] = t.audio ? 0x01 : 0x41;
             q[5] = static_cast<uint8_t>(t.number);
-            q[6] = in_pregap ? 0 : 1;
+            q[6] = static_cast<uint8_t>(t.index_at(sector));
             q[7] = static_cast<uint8_t>(in_track >> 16), q[8] = static_cast<uint8_t>(in_track >> 8), q[9] = static_cast<uint8_t>(in_track);
             break;
         }

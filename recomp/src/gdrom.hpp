@@ -20,6 +20,7 @@
 // guessed. Runtime code: no std::format (see CMakeLists.txt).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -55,6 +56,14 @@ struct Track {
     uint32_t end() const { return file_start + sectors; }
     uint32_t postgap_start() const { return end() + postgap_padding; }
     uint32_t end_with_postgap() const { return postgap_start() + postgap; }
+
+    // CUE indexes 02 and later, as offsets in sectors from the file's start.
+    std::vector<uint32_t> sub_indexes;
+    unsigned index_at(uint32_t sector) const {
+        if (sector < start) return 0;
+        const auto next = std::upper_bound(sub_indexes.begin(), sub_indexes.end(), sector - file_start);
+        return 1u + static_cast<unsigned>(next - sub_indexes.begin());
+    }
 };
 
 class Disc;

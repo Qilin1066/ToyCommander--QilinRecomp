@@ -75,7 +75,8 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     bool file_used = true;
     Track* track = nullptr;
     uint32_t index1 = 0;
-    bool have_index0 = false, have_index1 = false;
+    bool have_index1 = false;
+    std::optional<CueIndex> last_index;
     std::optional<uint32_t> pregap, postgap;
     struct CueTrack { uint32_t index1, pregap, postgap; };
     std::vector<CueTrack> cue_tracks;
@@ -132,11 +133,12 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             file_used = true;
             disc.tracks_.push_back(t);
             track = &disc.tracks_.back();
-            have_index0 = have_index1 = false;
+            have_index1 = false;
+            last_index.reset();
             pregap.reset();
             postgap.reset();
         } else if (key == "PREGAP") {
-            if (!track || !file_used || have_index0 || have_index1 || pregap)
+            if (!track || !file_used || last_index || pregap)
                 return fail(where() + "PREGAP must appear once per track before INDEX");
             pregap = parse_cue_time(std::string_view(line).substr(6));
             if (!pregap || *pregap > 600000) return fail(where() + "invalid CUE PREGAP time (expected MM:SS:FF)");
@@ -150,18 +152,19 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             if (postgap) return fail(where() + "INDEX after POSTGAP");
             const auto entry = parse_cue_index(std::string_view(line).substr(5));
             if (!entry) return fail(where() + entry.error());
-            if (entry->number == 0) {
-                if (have_index0) return fail(where() + "duplicate INDEX 00");
-                if (entry->sector != 0 || have_index1)
-                    return fail(where() + "INDEX 00 must be at the start of the file and precede INDEX 01");
-                have_index0 = true;
-            }
+            if ((!last_index && entry->number > 1) ||
+                (last_index && entry->number != last_index->number + 1))
+                return fail(where() + "INDEX numbers are out of order");
+            if (last_index && entry->sector < last_index->sector)
+                return fail(where() + "INDEX positions go backwards");
+            if (entry->number == 0 && entry->sector != 0)
+                return fail(where() + "INDEX 00 must be at the start of the file");
+            last_index = *entry;
             if (entry->number == 1) {
-                if (have_index1) return fail(where() + "duplicate INDEX 01");
                 index1 = entry->sector;
                 have_index1 = true;
-            } else if (entry->number != 0) {
-                return fail(where() + "INDEX " + std::to_string(entry->number) + " is not supported");
+            } else if (entry->number > 1) {
+                track->sub_indexes.push_back(entry->sector);
             }
         } else {
             return fail(where() + "'" + key + "' is not supported");
@@ -193,6 +196,8 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         if (bytes / kRawSector > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
         t.sectors = static_cast<uint32_t>(bytes / kRawSector);
         if (cue_track.index1 >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
+        if (!t.sub_indexes.empty() && t.sub_indexes.back() >= t.sectors)
+            return fail(qilin::utf8_path(t.file.filename()) + ": INDEX lies beyond the file");
         if (next + t.sectors + cue_track.postgap > 600000)
             return fail(qilin::utf8_path(t.file.filename()) + ": track runs past the disc's end");
         t.file_start = static_cast<uint32_t>(next);
