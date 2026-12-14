@@ -479,11 +479,13 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
         const bool stored = pgtype[0] == 'V';
         if (stored && pregap >= frames - pad) return fail(name + ": track " + std::to_string(n) + "'s pregap is longer than it");
         const uint64_t file_start = next + (stored ? 0 : pregap);
-        if (file_start + frames - pad > 600000) return fail(name + ": track " + std::to_string(n) + " runs past a GD-ROM's end");
+        if (file_start + frames + postgap > 600000) return fail(name + ": track " + std::to_string(n) + " runs past a GD-ROM's end");
         t.file_start = static_cast<uint32_t>(file_start);
         t.start = t.file_start + (stored ? pregap : 0);
         if (!stored && t.audio) t.silent_pregap = pregap;
         t.sectors = frames - pad;
+        t.postgap = postgap;
+        t.postgap_padding = postgap ? pad : 0;
         t.chd_frame = static_cast<uint32_t>(frame);
         frame += (uint64_t{frames} + 3) & ~uint64_t{3};
         if (frame > chd.frame_count) return fail(name + ": its tracks run beyond its data");
@@ -537,7 +539,7 @@ std::expected<void, std::string> Disc::check_layout(const std::string& image) co
             return fail(image + ": tracks " + std::to_string(a.number) + " and " + std::to_string(b.number) + " overlap");
     }
     for (const Track& t : tracks_)  // (in 64 bits: a track placed near the top of the address space mustn't wrap)
-        if (uint64_t{t.file_start} + t.sectors > 600000) return fail(image + ": track " + std::to_string(t.number) + " runs past a GD-ROM's end");
+        if (uint64_t{t.file_start} + t.sectors + t.postgap_padding + t.postgap > 600000) return fail(image + ": track " + std::to_string(t.number) + " runs past a GD-ROM's end");
     if (!tracks_[0].high_density && tracks_[1].end_with_postgap() > kHighDensityStart) return fail(image + ": the single-density area runs into the high-density one");
     if (tracks_[2].audio || tracks_[2].start != kHighDensityStart || tracks_[2].file_start != kHighDensityStart)
         return fail(image + ": track 3 must be a data track starting at sector 45000");
@@ -606,11 +608,13 @@ const Track* track_at(const Disc& disc, uint32_t sector, bool audio_gaps = false
         [](uint64_t s, const Track& track) { return s < track.file_start; });
     if (after != tracks.begin()) {
         const auto& track = *std::prev(after);
-        const uint32_t postgap = audio_gaps && track.audio ? track.postgap : 0;
-        if (sector < uint64_t(track.file_start) + track.sectors + postgap &&
-            track.high_density == (sector >= kHighDensityStart)) return &track;
+        const uint64_t end = uint64_t{track.file_start} + track.sectors;
+        const uint64_t postgap_start = end + track.postgap_padding;
+        if (track.high_density == (sector >= kHighDensityStart) &&
+            (sector < end || (audio_gaps && track.audio && sector >= postgap_start &&
+                             sector < postgap_start + track.postgap))) return &track;
     }
-    // An unstored CHD pregap is silence belonging to the next audio track.
+    // An unstored pregap is silence belonging to the next audio track.
     if (audio_gaps && after != tracks.end() &&
         after->high_density == (sector >= kHighDensityStart) && after->file_start - sector <= after->silent_pregap)
         return &*after;
@@ -630,8 +634,10 @@ std::expected<void, std::string> check_range(const Disc& disc, uint32_t sector, 
         if (track->audio != audio)
             return fail("sector " + std::to_string(at) + " is in " + (track->audio ? "audio" : "data") +
                         " track " + std::to_string(track->number));
-        const uint32_t postgap = audio ? track->postgap : 0;
-        at = std::min(end, uint64_t(track->file_start) + track->sectors + postgap);
+        const uint64_t stored_end = uint64_t{track->file_start} + track->sectors;
+        const uint64_t postgap_start = stored_end + track->postgap_padding;
+        const bool contiguous = track->postgap_padding == 0 || at >= postgap_start;
+        at = std::min(end, audio && contiguous ? postgap_start + track->postgap : stored_end);
     }
     return {};
 }

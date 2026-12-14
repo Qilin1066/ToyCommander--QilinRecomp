@@ -50,9 +50,11 @@ struct Track {
     bool swapped = false;     // audio samples stored big-endian (.chd)
     uint32_t silent_pregap = 0;  // unstored sectors before the audio file begins
     uint32_t postgap = 0;        // unstored sectors after the track's file
+    uint32_t postgap_padding = 0; // CHD padding before the declared postgap
 
     uint32_t end() const { return file_start + sectors; }
-    uint32_t end_with_postgap() const { return end() + postgap; }
+    uint32_t postgap_start() const { return end() + postgap_padding; }
+    uint32_t end_with_postgap() const { return postgap_start() + postgap; }
 };
 
 class Disc;
