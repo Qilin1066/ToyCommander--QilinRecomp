@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <new>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -317,12 +318,14 @@ bool Disc::is_image(const std::filesystem::path& path) {
     return ext == ".cue" || ext == ".gdi" || ext == ".chd";
 }
 
-std::expected<Disc, std::string> Disc::open(const std::filesystem::path& image) {
+std::expected<Disc, std::string> Disc::open(const std::filesystem::path& image) try {
     const std::string ext = lower_extension(image);
     if (ext == ".cue") return open_cue(image);
     if (ext == ".gdi") return open_gdi(image);
     if (ext == ".chd") return open_chd(image);
     return fail(qilin::utf8_path(image.filename()) + " isn't a disc image: choose the dump's .cue, .gdi or .chd");
+} catch (const std::bad_alloc&) {
+    return fail("out of memory");
 }
 
 std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi) {
@@ -597,7 +600,7 @@ std::expected<std::vector<int16_t>, std::string> Disc::read_audio(uint32_t secto
     return out;
 }
 
-std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) {
+std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) try {
     // Validate the whole request before resizing samples: guest counts can be malformed.
     if (auto range = check_range(*disc_, sector, count, true); !range) return range;
     constexpr uint32_t kSamples = kRawSector / sizeof(int16_t);
@@ -618,19 +621,27 @@ std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t cou
         n += *run;
     }
     return {};
+} catch (const std::bad_alloc&) {
+    track_ = nullptr;
+    stream_.close();
+    return fail("out of memory");
 }
 
-std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uint64_t bytes) const {
+std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uint64_t bytes) const try {
     const uint64_t sectors = sector_count(bytes);
     if (auto range = check_range(*this, sector, sectors, false); !range) return std::unexpected(range.error());
     std::vector<uint8_t> out(sectors * kSectorData);
     DataReader reader(*this);
-    if (auto r = reader.read(sector, static_cast<uint32_t>(sectors), out.data()); !r) return std::unexpected(r.error());
+    if (auto r = reader.read(sector, static_cast<uint32_t>(sectors), out); !r) return std::unexpected(r.error());
     out.resize(bytes);
     return out;
+} catch (const std::bad_alloc&) {
+    return fail("out of memory");
 }
 
-std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t count, uint8_t* out) {
+std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t count, std::span<uint8_t> out) try {
+    if (out.size() != uint64_t{count} * kSectorData)
+        return fail("DataReader::read: buffer size doesn't match the count");
     if (count > 1)
         if (auto range = check_range(*disc_, sector, count, false); !range) return range;
     constexpr uint32_t kRawBatch = 16;
@@ -646,7 +657,7 @@ std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t coun
                 return fail("sector " + std::to_string(at) + " is in audio track " + std::to_string(number));
             }
         }
-        uint8_t* to = out + size_t{n} * kSectorData;
+        uint8_t* to = out.data() + size_t{n} * kSectorData;
         const bool cooked = track_->sector_bytes == kSectorData;
         const uint32_t available = std::min(count - n, track_->end() - at);
         const uint32_t limit = cooked ? available : std::min(available, kRawBatch);
@@ -673,6 +684,10 @@ std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t coun
         n += *run;
     }
     return {};
+} catch (const std::bad_alloc&) {
+    track_ = nullptr;
+    stream_.close();
+    return fail("out of memory");
 }
 
 std::expected<Bootstrap, std::string> parse_bootstrap(const std::vector<uint8_t>& ip) {
@@ -750,7 +765,7 @@ bool usable_name(const std::string& name) {
 }
 }  // namespace
 
-std::expected<std::vector<File>, std::string> Disc::files() const {
+std::expected<std::vector<File>, std::string> Disc::files() const try {
     const auto pvd = primary_descriptor(*this);
     if (!pvd) return std::unexpected(pvd.error());
     if (read_le16(pvd->data() + 128) != kSectorData || std::byteswap(read_le16(pvd->data() + 130)) != kSectorData)
@@ -814,6 +829,8 @@ std::expected<std::vector<File>, std::string> Disc::files() const {
     }
     std::ranges::sort(out, {}, &File::path);
     return out;
+} catch (const std::bad_alloc&) {
+    return fail("out of memory");
 }
 
 }  // namespace qilin::gdrom

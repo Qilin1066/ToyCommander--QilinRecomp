@@ -82,7 +82,7 @@ uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
         throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, to};
     if (!g_reader) g_reader.emplace(*g_disc);
     g_sectors.resize(bytes);
-    if (auto r = g_reader->read(frame - kFrameOffset, count, g_sectors.data()); !r) rt::fatal("gdrom: %s", r.error().c_str());
+    if (auto r = g_reader->read(frame - kFrameOffset, count, g_sectors); !r) rt::fatal("gdrom: %s", r.error().c_str());
     if (rt::in_ram(to, bytes)) {
         rt::check(to, bytes);
         std::memcpy(rt::g_mem + to, g_sectors.data(), bytes);

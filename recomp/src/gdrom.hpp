@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -141,9 +142,9 @@ private:
 class DataReader {
 public:
     explicit DataReader(const Disc& disc) : disc_(&disc) {}
-    // `count` sectors' 2048 bytes each from `sector` to `out`, which has room
-    // for them. On an error, what `out` holds is unspecified.
-    std::expected<void, std::string> read(uint32_t sector, uint32_t count, uint8_t* out);
+    // Read `count` sectors from `sector` into exactly count * 2048 bytes.
+    // If a sector read fails, `out` may contain earlier sectors of the request.
+    std::expected<void, std::string> read(uint32_t sector, uint32_t count, std::span<uint8_t> out);
 
 private:
     const Disc* disc_;

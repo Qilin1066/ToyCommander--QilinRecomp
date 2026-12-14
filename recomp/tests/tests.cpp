@@ -1241,13 +1241,16 @@ void test_gdrom() {
         const auto same = [&](uint32_t sector, uint32_t count) {
             const auto want = disc->read(sector, uint64_t{count} * 2048);
             got.assign(size_t{count} * 2048, 0xEE);
-            return reader.read(sector, count, got.data()).has_value() && want.has_value() && got == *want;
+            return reader.read(sector, count, got).has_value() && want.has_value() && got == *want;
         };
+        got.assign(2048, 0xEE);
+        CHECK(!reader.read(45016, 1, std::span(got).first(2047)));
+        CHECK(std::ranges::all_of(got, [](uint8_t value) { return value == 0xEE; }));
         CHECK(same(45016, 3) && same(45019, 1) && same(45016, 1) && same(9, 1) && same(45017, 2));
         got.resize(2048);
-        CHECK(!reader.read(45030, 1, got.data()).has_value() && !reader.read(45001, 1, got.data()).has_value() && same(45016, 2));
+        CHECK(!reader.read(45030, 1, got).has_value() && !reader.read(45001, 1, got).has_value() && same(45016, 2));
         got.assign(4096, 0xEE);
-        CHECK(!reader.read(45019, 2, got.data()).has_value());
+        CHECK(!reader.read(45019, 2, got).has_value());
         CHECK(std::ranges::all_of(got, [](uint8_t value) { return value == 0xEE; }));
     }
     // CD audio: 588 left/right pairs a sector, little-endian.
