@@ -1,4 +1,5 @@
 #include "gdrom.hpp"
+#include "disc_track_path.hpp"
 #include "path.hpp"
 
 #include <algorithm>
@@ -123,7 +124,9 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
                 return fail(where() + "FILE without a quoted name");
             if (ascii_upper(trimmed(std::string_view(line).substr(b + 1))) != "BINARY") return fail(where() + "only BINARY files are supported");
             if (!file_used) return fail(where() + "a FILE with no TRACK");
-            file = cue.parent_path() / native_path(line.substr(a + 1, b - a - 1));
+            auto track_file = resolve_disc_track(cue.parent_path() / native_path(line.substr(a + 1, b - a - 1)));
+            if (!track_file) return fail(where() + track_file.error());
+            file = std::move(*track_file);
             file_used = false;
         } else if (key == "TRACK") {
             unsigned number = 0;
@@ -366,7 +369,9 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         t.number = *n;
         t.audio = *type == 0;
         t.high_density = *n >= 3;
-        t.file = gdi.parent_path() / native_path(v[4]);
+        auto track_file = resolve_disc_track(gdi.parent_path() / native_path(v[4]));
+        if (!track_file) return fail(where + track_file.error());
+        t.file = std::move(*track_file);
         t.sector_bytes = *size;
         t.file_offset = *offset;
         t.file_start = t.start = *lba;
