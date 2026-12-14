@@ -269,8 +269,9 @@ struct ChdFile {
 };
 
 // A whole number, all of `s`.
-std::optional<uint32_t> whole_number(std::string_view s) {
-    uint32_t v = 0;
+template <typename UInt = uint32_t>
+std::optional<UInt> whole_number(std::string_view s) {
+    UInt v = 0;
     const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
     if (r.ec != std::errc() || r.ptr != s.data() + s.size() || s.empty()) return std::nullopt;
     return v;
@@ -356,7 +357,8 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         if (!fields) return fail(where + fields.error());
         // track, first sector, type (0 audio, 4 data), sector size, file, offset
         const auto& v = *fields;
-        const auto n = whole_number(v[0]), lba = whole_number(v[1]), type = whole_number(v[2]), size = whole_number(v[3]), offset = whole_number(v[5]);
+        const auto n = whole_number(v[0]), lba = whole_number(v[1]), type = whole_number(v[2]), size = whole_number(v[3]);
+        const auto offset = whole_number<uint64_t>(v[5]);
         if (!n || !lba || !type || !size || !offset) return fail(where + "a field that should be a number isn't");
         if (*n != disc.tracks_.size() + 1) return fail(where + "tracks are not numbered in order");
         if (*type != 0 && *type != 4) return fail(where + "track type " + v[2] + " is not supported (0 is audio, 4 data)");
