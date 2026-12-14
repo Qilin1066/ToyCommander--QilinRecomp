@@ -60,8 +60,8 @@ public:
     ~SectorStream();
     SectorStream(SectorStream&&) noexcept;
     SectorStream& operator=(SectorStream&&) noexcept;
-    // Sector `sector` of `t` as stored (t.sector_bytes of it) into `out`.
-    std::expected<void, std::string> read(const Disc& disc, const Track& t, uint32_t sector, uint8_t* out);
+    // Read up to count stored sectors of t into out. CHD runs stop at the end of the current hunk.
+    std::expected<uint32_t, std::string> read(const Disc& disc, const Track& t, uint32_t sector, uint32_t count, uint8_t* out);
     void close();
 
 private:

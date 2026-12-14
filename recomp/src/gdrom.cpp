@@ -10,8 +10,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 
 #include <libchdr/chd.h>
@@ -235,8 +237,8 @@ struct ChdFile {
         return {};
     }
 
-    // Frame `frame`'s first `bytes` bytes into `out`.
-    std::expected<void, std::string> read_frame(uint64_t frame, uint8_t* out, uint32_t bytes) {
+    // View of contiguous stored frames in one hunk, valid until the next read.
+    std::expected<std::span<const uint8_t>, std::string> frames(uint64_t frame, uint32_t limit) {
         const uint64_t h = frame / frames_per_hunk;
         if (frame >= frame_count || h >= hunks) return fail("frame " + std::to_string(frame) + " lies beyond the CHD's end");
         Hunk* entry = &cache[0];
@@ -255,8 +257,9 @@ struct ChdFile {
             entry->number = static_cast<uint32_t>(h);
         }
         entry->last_use = ++uses;
-        std::memcpy(out, entry->bytes.data() + (frame % frames_per_hunk) * unit_bytes, bytes);
-        return {};
+        const auto first = static_cast<uint32_t>(frame % frames_per_hunk);
+        const auto count = static_cast<uint32_t>(std::min<uint64_t>({limit, frames_per_hunk - first, frame_count - frame}));
+        return std::span<const uint8_t>{entry->bytes.data() + size_t{first} * unit_bytes, size_t{count} * unit_bytes};
     }
 };
 
@@ -463,7 +466,7 @@ std::expected<void, std::string> Disc::place_data_tracks(const std::string& imag
         uint8_t raw[kRawSector];
         const uint32_t scan = std::min<uint32_t>(t.sectors, 1000);
         for (uint32_t k = 0; k < scan; ++k) {
-            if (auto r = stream.read(*this, t, t.file_start + k, raw); !r) return std::unexpected(r.error());
+            if (auto r = stream.read(*this, t, t.file_start + k, 1, raw); !r) return std::unexpected(r.error());
             const auto address = header_address(raw);
             if (!address) continue;
             if (*address < k) return fail(image + ": track " + std::to_string(t.number) + "'s sector headers are malformed");
@@ -515,7 +518,8 @@ void SectorStream::close() {
     chd_.reset();
 }
 
-std::expected<void, std::string> SectorStream::read(const Disc& disc, const Track& t, uint32_t sector, uint8_t* out) {
+std::expected<uint32_t, std::string> SectorStream::read(
+    const Disc& disc, const Track& t, uint32_t sector, uint32_t count, uint8_t* out) {
     const uint32_t at = sector - t.file_start;  // the caller keeps it within the track
     if (!disc.chd().empty()) {
         if (!chd_) {
@@ -523,9 +527,12 @@ std::expected<void, std::string> SectorStream::read(const Disc& disc, const Trac
             if (auto r = chd->open(disc.chd()); !r) return std::unexpected(r.error());
             chd_ = std::move(chd);
         }
-        if (auto r = chd_->read_frame(uint64_t{t.chd_frame} + at, out, t.sector_bytes); !r)
-            return fail("sector " + std::to_string(sector) + ": " + r.error());
-        return {};
+        const auto frames = chd_->frames(uint64_t{t.chd_frame} + at, count);
+        if (!frames) return fail("sector " + std::to_string(sector) + ": " + frames.error());
+        const uint32_t run = static_cast<uint32_t>(frames->size() / chd_->unit_bytes);
+        for (uint32_t i = 0; i < run; ++i)
+            std::memcpy(out + size_t{i} * t.sector_bytes, frames->data() + size_t{i} * chd_->unit_bytes, t.sector_bytes);
+        return run;
     }
     if (track_ != &t) {
         track_ = nullptr;
@@ -535,25 +542,27 @@ std::expected<void, std::string> SectorStream::read(const Disc& disc, const Trac
         track_ = &t, next_ = t.file_offset ? UINT32_MAX : t.file_start;  // (a track inside its file: seek to it)
     }
     if (sector != next_) file_.seekg(static_cast<std::streamoff>(t.file_offset + uint64_t{at} * t.sector_bytes)), next_ = sector;
-    file_.read(reinterpret_cast<char*>(out), t.sector_bytes);
+    file_.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(uint64_t{count} * t.sector_bytes));
     if (!file_) {
-        const std::string why = "cannot read sector " + std::to_string(sector) + " from " + qilin::utf8_path(t.file.filename());
+        const std::string why = "cannot read sectors starting at " + std::to_string(sector) + " from " + qilin::utf8_path(t.file.filename());
         track_ = nullptr;  // opened again next time
         file_ = std::ifstream();
         return fail(why);
     }
-    ++next_;
-    return {};
+    next_ += count;
+    return count;
 }
 
 namespace {
 
 // The track whose stored sectors hold `sector`, if any.
 const Track* track_at(const Disc& disc, uint32_t sector) {
-    const Track* found = nullptr;
-    for (const Track& t : disc.tracks())
-        if (t.high_density == (sector >= kHighDensityStart) && sector >= t.file_start && sector < t.end()) found = &t;
-    return found;
+    const auto& tracks = disc.tracks();
+    const auto after = std::upper_bound(tracks.begin(), tracks.end(), sector,
+        [](uint32_t address, const Track& track) { return address < track.file_start; });
+    if (after == tracks.begin()) return nullptr;
+    const auto& track = *std::prev(after);
+    return track.high_density == (sector >= kHighDensityStart) && sector < track.end() ? &track : nullptr;
 }
 
 uint64_t sector_count(uint64_t bytes) {
@@ -588,27 +597,22 @@ std::expected<std::vector<int16_t>, std::string> Disc::read_audio(uint32_t secto
 std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t count, std::vector<int16_t>& out) {
     // Validate the whole request before resizing samples: guest counts can be malformed.
     if (auto range = check_range(*disc_, sector, count, true); !range) return range;
-    out.resize(size_t{count} * (kRawSector / 2));
-    uint8_t raw[kRawSector];
-    for (uint32_t n = 0; n < count; ++n, ++sector) {
-        if (!track_ || sector < track_->file_start || sector >= track_->end()) {
-            track_ = track_at(*disc_, sector);
-            if (!track_) return fail("sector " + std::to_string(sector) + " is not on the disc");
-            if (!track_->audio) {
-                const unsigned number = track_->number;
-                track_ = nullptr;
-                return fail("sector " + std::to_string(sector) + " is in data track " + std::to_string(number));
-            }
-        }
-        if (auto r = stream_.read(*disc_, *track_, sector, raw); !r) {
+    constexpr uint32_t kSamples = kRawSector / sizeof(int16_t);
+    out.resize(size_t{count} * kSamples);
+    for (uint32_t n = 0; n < count;) {
+        const uint32_t at = sector + n;
+        if (!track_ || at < track_->file_start || at >= track_->end()) track_ = track_at(*disc_, at);
+        if (!track_ || !track_->audio) return fail("sector " + std::to_string(at) + " is not in an audio track");
+        const uint32_t limit = std::min(count - n, track_->end() - at);
+        int16_t* to = out.data() + size_t{n} * kSamples;
+        const auto run = stream_.read(*disc_, *track_, at, limit, reinterpret_cast<uint8_t*>(to));
+        if (!run) {
             track_ = nullptr;
-            return r;
+            return std::unexpected(run.error());
         }
-        int16_t* to = out.data() + size_t{n} * (kRawSector / 2);
-        if (track_->swapped)
-            for (uint32_t k = 0; k < kRawSector; k += 2) to[k / 2] = static_cast<int16_t>(raw[k] << 8 | raw[k + 1]);
-        else
-            for (uint32_t k = 0; k < kRawSector; k += 2) to[k / 2] = static_cast<int16_t>(raw[k] | raw[k + 1] << 8);
+        if (track_->swapped != (std::endian::native == std::endian::big))
+            for (size_t i = 0; i < size_t{*run} * kSamples; ++i) to[i] = std::byteswap(to[i]);
+        n += *run;
     }
     return {};
 }
@@ -626,39 +630,44 @@ std::expected<std::vector<uint8_t>, std::string> Disc::read(uint32_t sector, uin
 std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t count, uint8_t* out) {
     if (count > 1)
         if (auto range = check_range(*disc_, sector, count, false); !range) return range;
-    uint8_t raw[kRawSector];
-    for (uint32_t n = 0; n < count; ++n, ++sector) {
-        const auto name = [&] { return "sector " + std::to_string(sector); };
-        if (!track_ || sector < track_->file_start || sector >= track_->end()) {
-            track_ = track_at(*disc_, sector);
-            if (!track_) return fail(name() + " is not on the disc");
+    constexpr uint32_t kRawBatch = 16;
+    uint8_t raw[kRawBatch * kRawSector];
+    for (uint32_t n = 0; n < count;) {
+        const uint32_t at = sector + n;
+        if (!track_ || at < track_->file_start || at >= track_->end()) {
+            track_ = track_at(*disc_, at);
+            if (!track_) return fail("sector " + std::to_string(at) + " is not on the disc");
             if (track_->audio) {
                 const unsigned number = track_->number;
                 track_ = nullptr;
-                return fail(name() + " is in audio track " + std::to_string(number));
+                return fail("sector " + std::to_string(at) + " is in audio track " + std::to_string(number));
             }
         }
         uint8_t* to = out + size_t{n} * kSectorData;
-        if (track_->sector_bytes == kSectorData) {  // cooked: the data alone
-            if (auto r = stream_.read(*disc_, *track_, sector, to); !r) {
-                track_ = nullptr;
-                return r;
-            }
-            continue;
-        }
-        if (auto r = stream_.read(*disc_, *track_, sector, raw); !r) {
+        const bool cooked = track_->sector_bytes == kSectorData;
+        const uint32_t available = std::min(count - n, track_->end() - at);
+        const uint32_t limit = cooked ? available : std::min(available, kRawBatch);
+        const auto run = stream_.read(*disc_, *track_, at, limit, cooked ? to : raw);
+        if (!run) {
             track_ = nullptr;
-            return r;
+            return std::unexpected(run.error());
         }
-        const auto address = header_address(raw);
-        if (!address || raw[15] != 1) {
-            if (!std::equal(std::begin(kSync), std::end(kSync), raw))
-                return fail(name() + " has no sync pattern: not a raw data sector");
-            if (raw[15] != 1) return fail(name() + " is mode " + std::to_string(raw[15]) + ", not Mode 1");
-            return fail(name() + " has an invalid Mode 1 address");
+        if (!cooked) {
+            for (uint32_t k = 0; k < *run; ++k) {
+                const uint8_t* block = raw + size_t{k} * kRawSector;
+                const auto address = header_address(block);
+                const auto name = [&] { return "sector " + std::to_string(at + k); };
+                if (!address || block[15] != 1) {
+                    if (!std::equal(std::begin(kSync), std::end(kSync), block))
+                        return fail(name() + " has no sync pattern: not a raw data sector");
+                    if (block[15] != 1) return fail(name() + " is mode " + std::to_string(block[15]) + ", not Mode 1");
+                    return fail(name() + " has an invalid Mode 1 address");
+                }
+                if (*address != at + k) return fail(name() + " carries the address of sector " + std::to_string(*address));
+                std::memcpy(to + size_t{k} * kSectorData, block + 16, kSectorData);
+            }
         }
-        if (*address != sector) return fail(name() + " carries the address of sector " + std::to_string(*address));
-        std::memcpy(to, raw + 16, kSectorData);
+        n += *run;
     }
     return {};
 }
