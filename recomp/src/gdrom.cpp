@@ -227,6 +227,8 @@ struct ChdFile {
         // A CD's units are frames: a sector's 2352 bytes and 96 of subcode.
         if (unit_bytes != kRawSector + 96 || hunk_bytes == 0 || hunk_bytes % unit_bytes)
             return fail(name + ": not a CD or GD-ROM image (its units are " + std::to_string(unit_bytes) + " bytes, not 2448)");
+        if (!h->logicalbytes || h->logicalbytes % unit_bytes || (h->logicalbytes - 1) / hunk_bytes >= hunks)
+            return fail(name + ": invalid CHD logical size for its frame and hunk counts");
         frames_per_hunk = hunk_bytes / unit_bytes;
         frame_count = h->logicalbytes / unit_bytes;
         cache_slots = std::clamp(kCacheBytes / hunk_bytes, 1u, kMaxHunks);
@@ -400,7 +402,8 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
     for (uint32_t i = 0;; ++i) {
         char meta[512] = {};
         uint32_t length = 0;
-        if (chd_get_metadata(chd.chd, GDROM_TRACK_METADATA_TAG, i, meta, sizeof meta - 1, &length, nullptr, nullptr) != CHDERR_NONE) {
+        const auto status = chd_get_metadata(chd.chd, GDROM_TRACK_METADATA_TAG, i, meta, sizeof meta - 1, &length, nullptr, nullptr);
+        if (status == CHDERR_METADATA_NOT_FOUND) {
             if (i == 0) {
                 const bool cd = chd_get_metadata(chd.chd, CDROM_TRACK_METADATA2_TAG, 0, meta, sizeof meta - 1, &length, nullptr, nullptr) == CHDERR_NONE ||
                                 chd_get_metadata(chd.chd, CDROM_TRACK_METADATA_TAG, 0, meta, sizeof meta - 1, &length, nullptr, nullptr) == CHDERR_NONE;
@@ -409,6 +412,8 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
             }
             break;
         }
+        if (status != CHDERR_NONE)
+            return fail(name + ": cannot read GD-ROM track metadata for track " + std::to_string(i + 1) + ": " + chd_error_string(status));
         if (i >= kMaxTracks || length >= sizeof meta) return fail(name + ": too many tracks, or a track description too long");
         meta[length] = 0;
         unsigned n = 0, frames = 0, pad = 0, pregap = 0, postgap = 0;
