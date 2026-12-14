@@ -76,14 +76,16 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     Track* track = nullptr;
     uint32_t index1 = 0;
     bool have_index0 = false, have_index1 = false;
-    std::vector<uint32_t> index;  // per track: INDEX 01 offset
+    std::optional<uint32_t> pregap;
+    struct CueTrack { uint32_t index1, pregap; };
+    std::vector<CueTrack> cue_tracks;
     std::string raw;
     unsigned line_no = 0;
     const auto where = [&] { return qilin::utf8_path(cue.filename()) + " line " + std::to_string(line_no) + ": "; };
     const auto finish_track = [&]() -> std::expected<void, std::string> {
         if (!track) return {};
         if (!have_index1) return fail(qilin::utf8_path(cue.filename()) + ": track " + std::to_string(track->number) + " has no INDEX 01");
-        index.push_back(index1);
+        cue_tracks.push_back({index1, pregap.value_or(0)});
         return {};
     };
     while (std::getline(f, raw)) {
@@ -131,6 +133,12 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             disc.tracks_.push_back(t);
             track = &disc.tracks_.back();
             have_index0 = have_index1 = false;
+            pregap.reset();
+        } else if (key == "PREGAP") {
+            if (!track || !file_used || have_index0 || have_index1 || pregap)
+                return fail(where() + "PREGAP must appear once per track before INDEX");
+            pregap = parse_cue_time(std::string_view(line).substr(6));
+            if (!pregap || *pregap > 600000) return fail(where() + "invalid CUE PREGAP time (expected MM:SS:FF)");
         } else if (key == "INDEX") {
             if (!track || !file_used) return fail(where() + "INDEX before its TRACK");
             const auto entry = parse_cue_index(std::string_view(line).substr(5));
@@ -159,19 +167,28 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
 
     // Tracks follow one another within an area; the high-density area starts
     // at sector 45000.
-    uint32_t next = 0;
+    uint64_t next = 0;
     for (size_t i = 0; i < disc.tracks_.size(); ++i) {
         Track& t = disc.tracks_[i];
-        if (t.high_density && (i == 0 || !disc.tracks_[i - 1].high_density)) next = kHighDensityStart;
+        const auto& cue_track = cue_tracks[i];
+        if (t.high_density && (i == 0 || !disc.tracks_[i - 1].high_density)) {
+            if (next + cue_track.pregap > kHighDensityStart)
+                return fail(qilin::utf8_path(cue.filename()) + ": high-density pregap overlaps the single-density area");
+            next = kHighDensityStart;
+        } else if (i != 0) {
+            next += cue_track.pregap;
+            if (t.audio) t.silent_pregap = cue_track.pregap;
+        }
         std::error_code ec;
         const uintmax_t bytes = std::filesystem::file_size(t.file, ec);
         if (ec) return fail("cannot open " + qilin::utf8_path(t.file));
         if (bytes == 0 || bytes % kRawSector) return fail(qilin::utf8_path(t.file.filename()) + ": its size is not a whole number of 2352-byte sectors");
         if (bytes / kRawSector > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
         t.sectors = static_cast<uint32_t>(bytes / kRawSector);
-        if (index[i] >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
-        t.file_start = next;
-        t.start = next + index[i];
+        if (cue_track.index1 >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
+        if (next + t.sectors > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": track runs past the disc's end");
+        t.file_start = static_cast<uint32_t>(next);
+        t.start = t.file_start + cue_track.index1;
         next = t.end();
     }
     if (auto layout = disc.check_layout(qilin::utf8_path(cue.filename())); !layout)
