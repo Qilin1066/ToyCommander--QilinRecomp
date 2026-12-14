@@ -48,9 +48,11 @@ struct Track {
     uint32_t sector_bytes = kRawSector;  // as stored: 2352, or 2048 for a cooked data track (.gdi, .chd)
     uint32_t chd_frame = 0;   // .chd: the frame holding file_start
     bool swapped = false;     // audio samples stored big-endian (.chd)
-    uint32_t silent_pregap = 0;  // unstored CHD sectors before the audio file begins
+    uint32_t silent_pregap = 0;  // unstored sectors before the audio file begins
+    uint32_t postgap = 0;        // unstored sectors after the track's file
 
     uint32_t end() const { return file_start + sectors; }
+    uint32_t end_with_postgap() const { return end() + postgap; }
 };
 
 class Disc;

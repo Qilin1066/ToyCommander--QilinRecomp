@@ -75,7 +75,7 @@ public:
     explicit DiscAudio(const qilin::gdrom::Disc& disc) : disc_(disc) {}
     std::vector<dreamcast::CdTrack> tracks() const override {
         std::vector<dreamcast::CdTrack> out;
-        for (const auto& t : disc_.tracks()) out.push_back({t.number, t.audio, t.start, t.end()});
+        for (const auto& t : disc_.tracks()) out.push_back({t.number, t.audio, t.start, t.end_with_postgap()});
         return out;
     }
     std::unique_ptr<dreamcast::CdAudioReader> reader() const override { return std::make_unique<Reader>(disc_); }

@@ -118,7 +118,7 @@ void write_toc(uint32_t area, uint32_t to) {
     if (!first) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, area};
     words[99] = control(*first) | first->number << 16;
     words[100] = control(*last) | last->number << 16;
-    words[101] = control(*last) | (last->end() + kFrameOffset);
+    words[101] = control(*last) | (last->end_with_postgap() + kFrameOffset);
     for (uint32_t k = 0; k < 102; ++k) rt::st32(to + 4 * k, words[k]);
 }
 
@@ -149,7 +149,7 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
     if (cd.at != 0) {
         const uint32_t sector = cd.at - kFrameOffset;
         for (const auto& t : g_disc->tracks()) {
-            if (sector >= t.end() ||
+            if (sector >= t.end_with_postgap() ||
                 (sector < t.file_start && t.file_start - sector > t.silent_pregap)) continue;
             const uint32_t index1 = t.start;
             const bool in_pregap = sector < index1;

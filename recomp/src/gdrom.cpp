@@ -76,8 +76,8 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     Track* track = nullptr;
     uint32_t index1 = 0;
     bool have_index0 = false, have_index1 = false;
-    std::optional<uint32_t> pregap;
-    struct CueTrack { uint32_t index1, pregap; };
+    std::optional<uint32_t> pregap, postgap;
+    struct CueTrack { uint32_t index1, pregap, postgap; };
     std::vector<CueTrack> cue_tracks;
     std::string raw;
     unsigned line_no = 0;
@@ -85,7 +85,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     const auto finish_track = [&]() -> std::expected<void, std::string> {
         if (!track) return {};
         if (!have_index1) return fail(qilin::utf8_path(cue.filename()) + ": track " + std::to_string(track->number) + " has no INDEX 01");
-        cue_tracks.push_back({index1, pregap.value_or(0)});
+        cue_tracks.push_back({index1, pregap.value_or(0), postgap.value_or(0)});
         return {};
     };
     while (std::getline(f, raw)) {
@@ -134,13 +134,20 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             track = &disc.tracks_.back();
             have_index0 = have_index1 = false;
             pregap.reset();
+            postgap.reset();
         } else if (key == "PREGAP") {
             if (!track || !file_used || have_index0 || have_index1 || pregap)
                 return fail(where() + "PREGAP must appear once per track before INDEX");
             pregap = parse_cue_time(std::string_view(line).substr(6));
             if (!pregap || *pregap > 600000) return fail(where() + "invalid CUE PREGAP time (expected MM:SS:FF)");
+        } else if (key == "POSTGAP") {
+            if (!track || !file_used || !have_index1 || postgap)
+                return fail(where() + "POSTGAP must appear once per track after INDEX");
+            postgap = parse_cue_time(std::string_view(line).substr(7));
+            if (!postgap) return fail(where() + "invalid CUE POSTGAP time (expected MM:SS:FF)");
         } else if (key == "INDEX") {
             if (!track || !file_used) return fail(where() + "INDEX before its TRACK");
+            if (postgap) return fail(where() + "INDEX after POSTGAP");
             const auto entry = parse_cue_index(std::string_view(line).substr(5));
             if (!entry) return fail(where() + entry.error());
             if (entry->number == 0) {
@@ -186,10 +193,12 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         if (bytes / kRawSector > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
         t.sectors = static_cast<uint32_t>(bytes / kRawSector);
         if (cue_track.index1 >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
-        if (next + t.sectors > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": track runs past the disc's end");
+        if (next + t.sectors + cue_track.postgap > 600000)
+            return fail(qilin::utf8_path(t.file.filename()) + ": track runs past the disc's end");
         t.file_start = static_cast<uint32_t>(next);
         t.start = t.file_start + cue_track.index1;
-        next = t.end();
+        t.postgap = cue_track.postgap;
+        next = t.end_with_postgap();
     }
     if (auto layout = disc.check_layout(qilin::utf8_path(cue.filename())); !layout)
         return std::unexpected(layout.error());
@@ -524,12 +533,12 @@ std::expected<void, std::string> Disc::check_layout(const std::string& image) co
     for (size_t i = 1; i < tracks_.size(); ++i) {
         const Track& a = tracks_[i - 1];
         const Track& b = tracks_[i];
-        if (a.high_density == b.high_density && b.file_start < a.end())
+        if (a.high_density == b.high_density && b.file_start < a.end_with_postgap())
             return fail(image + ": tracks " + std::to_string(a.number) + " and " + std::to_string(b.number) + " overlap");
     }
     for (const Track& t : tracks_)  // (in 64 bits: a track placed near the top of the address space mustn't wrap)
         if (uint64_t{t.file_start} + t.sectors > 600000) return fail(image + ": track " + std::to_string(t.number) + " runs past a GD-ROM's end");
-    if (!tracks_[0].high_density && tracks_[1].end() > kHighDensityStart) return fail(image + ": the single-density area runs into the high-density one");
+    if (!tracks_[0].high_density && tracks_[1].end_with_postgap() > kHighDensityStart) return fail(image + ": the single-density area runs into the high-density one");
     if (tracks_[2].audio || tracks_[2].start != kHighDensityStart || tracks_[2].file_start != kHighDensityStart)
         return fail(image + ": track 3 must be a data track starting at sector 45000");
     return {};
@@ -597,7 +606,9 @@ const Track* track_at(const Disc& disc, uint32_t sector, bool audio_gaps = false
         [](uint64_t s, const Track& track) { return s < track.file_start; });
     if (after != tracks.begin()) {
         const auto& track = *std::prev(after);
-        if (sector < uint64_t(track.file_start) + track.sectors && track.high_density == (sector >= kHighDensityStart)) return &track;
+        const uint32_t postgap = audio_gaps && track.audio ? track.postgap : 0;
+        if (sector < uint64_t(track.file_start) + track.sectors + postgap &&
+            track.high_density == (sector >= kHighDensityStart)) return &track;
     }
     // An unstored CHD pregap is silence belonging to the next audio track.
     if (audio_gaps && after != tracks.end() &&
@@ -619,7 +630,8 @@ std::expected<void, std::string> check_range(const Disc& disc, uint32_t sector, 
         if (track->audio != audio)
             return fail("sector " + std::to_string(at) + " is in " + (track->audio ? "audio" : "data") +
                         " track " + std::to_string(track->number));
-        at = std::min(end, uint64_t(track->file_start) + track->sectors);
+        const uint32_t postgap = audio ? track->postgap : 0;
+        at = std::min(end, uint64_t(track->file_start) + track->sectors + postgap);
     }
     return {};
 }
@@ -642,8 +654,10 @@ std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t cou
     out.resize(size_t{count} * kSamples);
     for (uint32_t n = 0; n < count;) {
         const uint32_t at = sector + n;
-        if (const auto* gap = track_at(*disc_, at, true); gap && at < gap->file_start) {
-            const uint32_t run = std::min(count - n, gap->file_start - at);
+        const auto* gap = track_at(*disc_, at, true);
+        if (gap && (at < gap->file_start || at >= gap->end())) {
+            const uint32_t boundary = at < gap->file_start ? gap->file_start : gap->end_with_postgap();
+            const uint32_t run = std::min(count - n, boundary - at);
             std::fill_n(out.data() + size_t{n} * kSamples, size_t{run} * kSamples, int16_t{0});
             n += run;
             continue;
