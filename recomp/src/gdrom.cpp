@@ -75,7 +75,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     bool file_used = true;
     Track* track = nullptr;
     uint32_t index1 = 0;
-    bool have_index1 = false;
+    bool have_index0 = false, have_index1 = false;
     std::vector<uint32_t> index;  // per track: INDEX 01 offset
     std::string raw;
     unsigned line_no = 0;
@@ -130,13 +130,17 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             file_used = true;
             disc.tracks_.push_back(t);
             track = &disc.tracks_.back();
-            have_index1 = false;
+            have_index0 = have_index1 = false;
         } else if (key == "INDEX") {
             if (!track || !file_used) return fail(where() + "INDEX before its TRACK");
             const auto entry = parse_cue_index(std::string_view(line).substr(5));
             if (!entry) return fail(where() + entry.error());
-            if (entry->number == 0 && (entry->sector != 0 || have_index1))
-                return fail(where() + "INDEX 00 must be at the start of the file and precede INDEX 01");
+            if (entry->number == 0) {
+                if (have_index0) return fail(where() + "duplicate INDEX 00");
+                if (entry->sector != 0 || have_index1)
+                    return fail(where() + "INDEX 00 must be at the start of the file and precede INDEX 01");
+                have_index0 = true;
+            }
             if (entry->number == 1) {
                 if (have_index1) return fail(where() + "duplicate INDEX 01");
                 index1 = entry->sector;
@@ -379,8 +383,13 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         std::error_code ec;
         uintmax_t end = std::filesystem::file_size(t.file, ec);
         if (ec) return fail("cannot open " + qilin::utf8_path(t.file));
-        for (const Track& o : disc.tracks_)
-            if (&o != &t && o.file == t.file && o.file_offset > t.file_offset) end = std::min<uintmax_t>(end, o.file_offset);
+        for (const Track& other : disc.tracks_) {
+            if (&other == &t || other.file != t.file) continue;
+            if (other.file_offset == t.file_offset)
+                return fail(name + ": tracks " + std::to_string(t.number) + " and " + std::to_string(other.number) +
+                            " start at the same file offset");
+            if (other.file_offset > t.file_offset) end = std::min<uintmax_t>(end, other.file_offset);
+        }
         const std::string file = qilin::utf8_path(t.file.filename());
         if (end <= t.file_offset || (end - t.file_offset) % t.sector_bytes)
             return fail(file + ": track " + std::to_string(t.number) + "'s part of it is not a whole number of " + std::to_string(t.sector_bytes) +
