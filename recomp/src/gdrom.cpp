@@ -308,26 +308,6 @@ std::optional<UInt> whole_number(std::string_view s) {
     return v;
 }
 
-// A .gdi line's fields: words, or a quoted name with spaces.
-std::expected<std::array<std::string, 6>, std::string> gdi_fields(const std::string& line) {
-    std::istringstream words(line);
-    std::array<std::string, 6> out;
-    if (!(words >> out[0] >> out[1] >> out[2] >> out[3]))
-        return fail("a track line needs a number, sector, type, sector size, file and offset");
-    std::string remainder;
-    std::getline(words, remainder);
-    remainder = trimmed(remainder);
-    const size_t separator = remainder.find_last_of(" \t");
-    if (separator == std::string::npos) return fail("a track line needs a file name and offset");
-    out[4] = trimmed(std::string_view(remainder).substr(0, separator));
-    out[5] = remainder.substr(separator + 1);
-    auto& name = out[4];
-    if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
-        name = name.substr(1, name.size() - 2);
-    if (name.empty() || name.find('"') != std::string::npos) return fail("malformed track file name");
-    return out;
-}
-
 // A raw data sector's header address (BCD minutes, seconds, frames from the
 // disc's start, 150 sectors before sector 0), if it holds a decodable one.
 std::optional<uint32_t> header_address(const uint8_t* raw) {
@@ -384,22 +364,23 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
             if (!count || *count < 3 || *count > kMaxTracks) return fail(where + "the first line must be the number of tracks");
             continue;
         }
-        const auto fields = gdi_fields(line);
+        if (disc.tracks_.size() == *count)
+            return fail(where + "more track records than the declared count");
+        const auto fields = parse_gdi_track(line);
         if (!fields) return fail(where + fields.error());
-        // track, first sector, type (0 audio, 4 data), sector size, file, offset
-        const auto& v = *fields;
-        const auto n = whole_number(v[0]), lba = whole_number(v[1]), type = whole_number(v[2]), size = whole_number(v[3]);
-        const auto offset = whole_number<uint64_t>(v[5]);
+        const auto n = whole_number(fields->number), lba = whole_number(fields->start);
+        const auto type = whole_number(fields->type), size = whole_number(fields->sector_size);
+        const auto offset = whole_number<uint64_t>(fields->offset);
         if (!n || !lba || !type || !size || !offset) return fail(where + "a field that should be a number isn't");
         if (*n != disc.tracks_.size() + 1) return fail(where + "tracks are not numbered in order");
-        if (*type != 0 && *type != 4) return fail(where + "track type " + v[2] + " is not supported (0 is audio, 4 data)");
+        if (*type != 0 && *type != 4) return fail(where + "track type " + std::string(fields->type) + " is not supported (0 is audio, 4 data)");
         if (*size != kRawSector && !(*type == 4 && *size == kSectorData))
-            return fail(where + "sectors of " + v[3] + " bytes are not supported (2352, or 2048 for data)");
+            return fail(where + "sectors of " + std::string(fields->sector_size) + " bytes are not supported (2352, or 2048 for data)");
         Track t;
         t.number = *n;
         t.audio = *type == 0;
         t.high_density = *n >= 3;
-        auto track_file = resolve_disc_track_reference(gdi.parent_path(), v[4]);
+        auto track_file = resolve_disc_track_reference(gdi.parent_path(), fields->name);
         if (!track_file) return fail(where + track_file.error());
         t.file = std::move(*track_file);
         t.sector_bytes = *size;
