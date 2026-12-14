@@ -65,25 +65,24 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     const uint32_t menu = ld32(0x8C0A5A6Cu);
     if (movie_playing()) return out;
     if (menu & 0x800u) {
-        // 0x8C028114 draws the Screen Borders page using these temporary
-        // values; B applies them (0x8C02846C) to the four saved insets.
-        const auto inset = [](uint32_t at) { return float(std::min(ld32(at), 50u)); };
-        const float left = inset(0x8C0D220Cu), top = inset(0x8C0D2210u);
-        const float right = 639.0f - inset(0x8C0D2214u), bottom = 479.0f - inset(0x8C0D2218u);
+        // This scene can have been submitted before the latest Screen Borders
+        // input updated the guest's temporary insets.
+        out.minimum_depth = flt(ld32(0x8C028240u)) - 0.02f;
+        const auto safe = hud::adjustment_frame_bounds(scene, {0, 0, 639, 479}, 50, out.minimum_depth);
+        if (!safe) return {};
         out.player[0] = {0, 0, 640, 480};
-        out.safe[0] = {left, top, right - left, bottom - top};
-        if (!hud::adjustment_frame(scene, out.safe[0])) return {};
+        out.safe[0] = *safe;
         out.count = 1, out.preview = true;
-        // Optional native layout diagnostics, including unchanged borders on resize.
+
         static hud::Rect last{};
         static float last_shape = 0;
         const float shape = video::screen_widening();
-        if (trace && (last != out.safe[0] || last_shape != shape)) {
-            last = out.safe[0], last_shape = shape;
+        if (trace && (last != *safe || last_shape != shape)) {
+            last = *safe, last_shape = shape;
             std::fprintf(stderr, "hud preview: %.0f,%.0f,%.0f,%.0f factor %.6f\n",
-                         double(left), double(top), double(639 - right), double(479 - bottom), double(shape));
+                         double(safe->x), double(safe->y), double(639 - safe->x - safe->width),
+                         double(479 - safe->y - safe->height), double(shape));
         }
-        out.minimum_depth = flt(ld32(0x8C028240u)) - 0.02f; // HUD/frame layer; menu labels are farther back
         return out;
     }
     // Bits 0,1,5 persist in the menu system; the other bits select a page.
