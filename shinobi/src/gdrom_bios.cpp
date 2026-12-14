@@ -118,7 +118,7 @@ void write_toc(uint32_t area, uint32_t to) {
     if (!first) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, area};
     words[99] = control(*first) | first->number << 16;
     words[100] = control(*last) | last->number << 16;
-    words[101] = control(*last) | (last->end() + kFrameOffset);
+    words[101] = control(*last) | (last->end_with_postgap() + kFrameOffset);
     for (uint32_t k = 0; k < 102; ++k) rt::st32(to + 4 * k, words[k]);
 }
 
@@ -141,15 +141,24 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
         return sound::cd_state();
     }();
     uint8_t q[14] = {};
-    q[1] = cd.playing ? 0x11 : cd.at != 0 ? 0x12 : 0x15;
+    if (cd.playing) q[1] = 0x11;
+    else if (cd.completed) q[1] = 0x13;
+    else if (cd.at != 0) q[1] = 0x12;
+    else q[1] = 0x15;
     q[3] = 14;
     if (cd.at != 0) {
         const uint32_t sector = cd.at - kFrameOffset;
         for (const auto& t : g_disc->tracks()) {
-            if (sector < t.start || sector >= t.end()) continue;
-            const uint32_t in_track = sector - t.start;
-            q[4] = t.audio ? 0x01 : 0x41, q[5] = static_cast<uint8_t>(t.number), q[6] = 1;
+            if (sector >= t.end_with_postgap() ||
+                (sector < t.file_start && t.file_start - sector > t.silent_pregap)) continue;
+            const uint32_t index1 = t.start;
+            const bool in_pregap = sector < index1;
+            const uint32_t in_track = in_pregap ? index1 - sector : sector - index1;
+            q[4] = t.audio ? 0x01 : 0x41;
+            q[5] = static_cast<uint8_t>(t.number);
+            q[6] = static_cast<uint8_t>(t.index_at(sector));
             q[7] = static_cast<uint8_t>(in_track >> 16), q[8] = static_cast<uint8_t>(in_track >> 8), q[9] = static_cast<uint8_t>(in_track);
+            break;
         }
         q[11] = static_cast<uint8_t>(cd.at >> 16), q[12] = static_cast<uint8_t>(cd.at >> 8), q[13] = static_cast<uint8_t>(cd.at);
     }

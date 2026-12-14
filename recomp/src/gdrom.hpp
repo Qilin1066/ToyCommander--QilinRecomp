@@ -20,6 +20,7 @@
 // guessed. Runtime code: no std::format (see CMakeLists.txt).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -48,7 +49,21 @@ struct Track {
     uint32_t sector_bytes = kRawSector;  // as stored: 2352, or 2048 for a cooked data track (.gdi, .chd)
     uint32_t chd_frame = 0;   // .chd: the frame holding file_start
     bool swapped = false;     // audio samples stored big-endian (.chd)
+    uint32_t silent_pregap = 0;  // unstored sectors before the audio file begins
+    uint32_t postgap = 0;        // unstored sectors after the track's file
+    uint32_t postgap_padding = 0; // CHD padding before the declared postgap
+
     uint32_t end() const { return file_start + sectors; }
+    uint32_t postgap_start() const { return end() + postgap_padding; }
+    uint32_t end_with_postgap() const { return postgap_start() + postgap; }
+
+    // CUE indexes 02 and later, as offsets in sectors from the file's start.
+    std::vector<uint32_t> sub_indexes;
+    unsigned index_at(uint32_t sector) const {
+        if (sector < start) return 0;
+        const auto next = std::upper_bound(sub_indexes.begin(), sub_indexes.end(), sector - file_start);
+        return 1u + static_cast<unsigned>(next - sub_indexes.begin());
+    }
 };
 
 class Disc;
