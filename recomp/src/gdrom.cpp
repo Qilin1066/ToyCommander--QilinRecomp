@@ -26,6 +26,18 @@ std::unexpected<std::string> fail(std::string message) { return std::unexpected(
 constexpr uint32_t kMaxTracks = 99;                 // a CD's, and so a GD-ROM's, track numbers
 constexpr uintmax_t kMaxTrackSheet = 1024 * 1024;  // a .cue or .gdi: a few hundred bytes
 
+std::string ascii_upper(std::string text) {
+    for (char& c : text)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return text;
+}
+
+// Descriptive CUE fields carry no sector layout information.
+bool cue_metadata(std::string_view keyword) {
+    return keyword == "TITLE" || keyword == "PERFORMER" || keyword == "SONGWRITER" ||
+           keyword == "CDTEXTFILE";
+}
+
 // A track sheet (.cue, .gdi) no larger than any real one, read whole.
 std::expected<std::string, std::string> read_track_sheet(const std::filesystem::path& path) {
     std::error_code ec;
@@ -95,14 +107,21 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         std::istringstream words(line);
         std::string key;
         words >> key;
+        key = ascii_upper(std::move(key));
+        if (cue_metadata(key)) continue;
         if (key == "REM") {
-            if (line == "REM HIGH-DENSITY AREA") high = true;
-            else if (line != "REM SINGLE-DENSITY AREA") continue;
+            const auto remark = ascii_upper(trimmed(std::string_view(line).substr(3)));
+            if (remark == "HIGH-DENSITY AREA") high = true;
+            if (remark == "SINGLE-DENSITY AREA") {
+                if (high && !disc.tracks_.empty() && disc.tracks_.back().high_density)
+                    return fail(where() + "single-density track area follows the high-density area");
+                high = false;
+            }
         } else if (key == "FILE") {
             const size_t a = line.find('"'), b = line.rfind('"');
             if (a == std::string::npos || b <= a + 1 || !trimmed(std::string_view(line).substr(4, a - 4)).empty())
                 return fail(where() + "FILE without a quoted name");
-            if (trimmed(std::string_view(line).substr(b + 1)) != "BINARY") return fail(where() + "only BINARY files are supported");
+            if (ascii_upper(trimmed(std::string_view(line).substr(b + 1))) != "BINARY") return fail(where() + "only BINARY files are supported");
             if (!file_used) return fail(where() + "a FILE with no TRACK");
             file = cue.parent_path() / native_path(line.substr(a + 1, b - a - 1));
             file_used = false;
@@ -113,6 +132,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             if (auto r = finish_track(); !r) return std::unexpected(r.error());
             if (file_used) return fail(where() + "more than one TRACK in a FILE is not supported");
             if (number != disc.tracks_.size() + 1 || number > kMaxTracks) return fail(where() + "tracks are not numbered in order");
+            mode = ascii_upper(std::move(mode));
             if (mode != "AUDIO" && mode != "MODE1/2352") return fail(where() + "track mode '" + mode + "' is not supported");
             Track t;
             t.number = number;
@@ -259,23 +279,23 @@ std::optional<uint32_t> whole_number(std::string_view s) {
 }
 
 // A .gdi line's fields: words, or a quoted name with spaces.
-std::expected<std::vector<std::string>, std::string> gdi_fields(std::string_view line) {
-    std::vector<std::string> out;
-    size_t at = 0;
-    while (true) {
-        at = line.find_first_not_of(" \t", at);
-        if (at == std::string_view::npos) return out;
-        if (line[at] == '"') {
-            const size_t end = line.find('"', at + 1);
-            if (end == std::string_view::npos) return fail("a quoted name with no closing quote");
-            out.emplace_back(line.substr(at + 1, end - at - 1));
-            at = end + 1;
-        } else {
-            const size_t end = std::min(line.find_first_of(" \t", at), line.size());
-            out.emplace_back(line.substr(at, end - at));
-            at = end;
-        }
-    }
+std::expected<std::array<std::string, 6>, std::string> gdi_fields(const std::string& line) {
+    std::istringstream words(line);
+    std::array<std::string, 6> out;
+    if (!(words >> out[0] >> out[1] >> out[2] >> out[3]))
+        return fail("a track line needs a number, sector, type, sector size, file and offset");
+    std::string remainder;
+    std::getline(words, remainder);
+    remainder = trimmed(remainder);
+    const size_t separator = remainder.find_last_of(" \t");
+    if (separator == std::string::npos) return fail("a track line needs a file name and offset");
+    out[4] = trimmed(std::string_view(remainder).substr(0, separator));
+    out[5] = remainder.substr(separator + 1);
+    auto& name = out[4];
+    if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
+        name = name.substr(1, name.size() - 2);
+    if (name.empty() || name.find('"') != std::string::npos) return fail("malformed track file name");
+    return out;
 }
 
 // A raw data sector's header address (BCD minutes, seconds, frames from the
@@ -335,7 +355,6 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         const auto fields = gdi_fields(line);
         if (!fields) return fail(where + fields.error());
         // track, first sector, type (0 audio, 4 data), sector size, file, offset
-        if (fields->size() != 6) return fail(where + "a track line has six fields: number, sector, type, sector size, file, offset");
         const auto& v = *fields;
         const auto n = whole_number(v[0]), lba = whole_number(v[1]), type = whole_number(v[2]), size = whole_number(v[3]), offset = whole_number(v[5]);
         if (!n || !lba || !type || !size || !offset) return fail(where + "a field that should be a number isn't");
