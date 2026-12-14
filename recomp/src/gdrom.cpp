@@ -1,5 +1,6 @@
 #include "gdrom.hpp"
 #include "disc_track_path.hpp"
+#include "iso9660.hpp"
 #include "path.hpp"
 
 #include <algorithm>
@@ -816,7 +817,7 @@ std::expected<std::vector<File>, std::string> Disc::files() const try {
     if (read_le16(pvd->data() + 128) != kSectorData || std::byteswap(read_le16(pvd->data() + 130)) != kSectorData)
         return fail("ISO 9660: logical block size must be 2048 in both endian copies");
     const auto* root = pvd->data() + 156;
-    if (root[0] < 34 || !(root[25] & 2)) return fail("ISO 9660: malformed root directory record");
+    if (!iso9660::valid_root_record(root)) return fail("ISO 9660: malformed root directory record");
     const auto root_extent = file_extent(root);
     if (!root_extent) return std::unexpected(root_extent.error());
 
@@ -846,7 +847,7 @@ std::expected<std::vector<File>, std::string> Disc::files() const try {
                 o = (o / kSectorData + 1) * kSectorData;
                 continue;
             }
-            if (len < 34 || len > kSectorData - o % kSectorData || size_t(33) + d[o + 32] > len)
+            if (!iso9660::valid_directory_record(d.data() + o, kSectorData - o % kSectorData))
                 return fail("directory '" + dir.path + "' has a malformed record");
             const auto extent = file_extent(&d[o]);
             if (!extent) return std::unexpected(extent.error());
