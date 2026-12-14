@@ -528,7 +528,10 @@ std::expected<uint32_t, std::string> SectorStream::read(
             chd_ = std::move(chd);
         }
         const auto frames = chd_->frames(uint64_t{t.chd_frame} + at, count);
-        if (!frames) return fail("sector " + std::to_string(sector) + ": " + frames.error());
+        if (!frames) {
+            chd_.reset(); // Reopen the image if the caller retries the failed read.
+            return fail("sector " + std::to_string(sector) + ": " + frames.error());
+        }
         const uint32_t run = static_cast<uint32_t>(frames->size() / chd_->unit_bytes);
         for (uint32_t i = 0; i < run; ++i)
             std::memcpy(out + size_t{i} * t.sector_bytes, frames->data() + size_t{i} * chd_->unit_bytes, t.sector_bytes);
