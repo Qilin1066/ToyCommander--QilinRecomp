@@ -456,6 +456,7 @@ std::expected<Disc, std::string> Disc::open_chd(const std::filesystem::path& pat
         if (file_start + frames - pad > 600000) return fail(name + ": track " + std::to_string(n) + " runs past a GD-ROM's end");
         t.file_start = static_cast<uint32_t>(file_start);
         t.start = t.file_start + (stored ? pregap : 0);
+        if (!stored && t.audio) t.silent_pregap = pregap;
         t.sectors = frames - pad;
         t.chd_frame = static_cast<uint32_t>(frame);
         frame += (uint64_t{frames} + 3) & ~uint64_t{3};
@@ -573,13 +574,19 @@ std::expected<uint32_t, std::string> SectorStream::read(
 namespace {
 
 // The track whose stored sectors hold `sector`, if any.
-const Track* track_at(const Disc& disc, uint32_t sector) {
+const Track* track_at(const Disc& disc, uint32_t sector, bool audio_gaps = false) {
     const auto& tracks = disc.tracks();
     const auto after = std::upper_bound(tracks.begin(), tracks.end(), sector,
-        [](uint32_t address, const Track& track) { return address < track.file_start; });
-    if (after == tracks.begin()) return nullptr;
-    const auto& track = *std::prev(after);
-    return track.high_density == (sector >= kHighDensityStart) && sector < track.end() ? &track : nullptr;
+        [](uint64_t s, const Track& track) { return s < track.file_start; });
+    if (after != tracks.begin()) {
+        const auto& track = *std::prev(after);
+        if (sector < uint64_t(track.file_start) + track.sectors && track.high_density == (sector >= kHighDensityStart)) return &track;
+    }
+    // An unstored CHD pregap is silence belonging to the next audio track.
+    if (audio_gaps && after != tracks.end() &&
+        after->high_density == (sector >= kHighDensityStart) && after->file_start - sector <= after->silent_pregap)
+        return &*after;
+    return nullptr;
 }
 
 uint64_t sector_count(uint64_t bytes) {
@@ -590,7 +597,7 @@ std::expected<void, std::string> check_range(const Disc& disc, uint32_t sector, 
     const uint64_t end = uint64_t(sector) + count;
     if (end > (uint64_t{1} << 32)) return fail("read crosses the sector address space");
     for (uint64_t at = sector; at < end;) {
-        const Track* track = track_at(disc, static_cast<uint32_t>(at));
+        const Track* track = track_at(disc, static_cast<uint32_t>(at), audio);
         if (!track) return fail("sector " + std::to_string(at) + " is not on the disc");
         if (track->audio != audio)
             return fail("sector " + std::to_string(at) + " is in " + (track->audio ? "audio" : "data") +
@@ -618,6 +625,12 @@ std::expected<void, std::string> AudioReader::read(uint32_t sector, uint32_t cou
     out.resize(size_t{count} * kSamples);
     for (uint32_t n = 0; n < count;) {
         const uint32_t at = sector + n;
+        if (const auto* gap = track_at(*disc_, at, true); gap && at < gap->file_start) {
+            const uint32_t run = std::min(count - n, gap->file_start - at);
+            std::fill_n(out.data() + size_t{n} * kSamples, size_t{run} * kSamples, int16_t{0});
+            n += run;
+            continue;
+        }
         if (!track_ || at < track_->file_start || at >= track_->end()) track_ = track_at(*disc_, at);
         if (!track_ || !track_->audio) return fail("sector " + std::to_string(at) + " is not in an audio track");
         const uint32_t limit = std::min(count - n, track_->end() - at);

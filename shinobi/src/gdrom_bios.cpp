@@ -149,7 +149,8 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
     if (cd.at != 0) {
         const uint32_t sector = cd.at - kFrameOffset;
         for (const auto& t : g_disc->tracks()) {
-            if (sector < t.file_start || sector >= t.end()) continue;
+            if (sector >= t.end() ||
+                (sector < t.file_start && t.file_start - sector > t.silent_pregap)) continue;
             const uint32_t index1 = t.start;
             const bool in_pregap = sector < index1;
             const uint32_t in_track = in_pregap ? index1 - sector : sector - index1;
@@ -157,6 +158,7 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
             q[5] = static_cast<uint8_t>(t.number);
             q[6] = in_pregap ? 0 : 1;
             q[7] = static_cast<uint8_t>(in_track >> 16), q[8] = static_cast<uint8_t>(in_track >> 8), q[9] = static_cast<uint8_t>(in_track);
+            break;
         }
         q[11] = static_cast<uint8_t>(cd.at >> 16), q[12] = static_cast<uint8_t>(cd.at >> 8), q[13] = static_cast<uint8_t>(cd.at);
     }
