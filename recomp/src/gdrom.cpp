@@ -119,12 +119,11 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
                 high = false;
             }
         } else if (key == "FILE") {
-            const size_t a = line.find('"'), b = line.rfind('"');
-            if (a == std::string::npos || b <= a + 1 || !trimmed(std::string_view(line).substr(4, a - 4)).empty())
-                return fail(where() + "FILE without a quoted name");
-            if (ascii_upper(trimmed(std::string_view(line).substr(b + 1))) != "BINARY") return fail(where() + "only BINARY files are supported");
+            const auto fields = parse_cue_file(std::string_view(line).substr(4));
+            if (!fields) return fail(where() + fields.error());
+            if (ascii_upper(std::string(fields->type)) != "BINARY") return fail(where() + "only BINARY files are supported");
             if (!file_used) return fail(where() + "a FILE with no TRACK");
-            auto track_file = resolve_disc_track(cue.parent_path() / native_path(line.substr(a + 1, b - a - 1)));
+            auto track_file = resolve_disc_track_reference(cue.parent_path(), fields->name);
             if (!track_file) return fail(where() + track_file.error());
             file = std::move(*track_file);
             file_used = false;
@@ -369,7 +368,7 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
         t.number = *n;
         t.audio = *type == 0;
         t.high_density = *n >= 3;
-        auto track_file = resolve_disc_track(gdi.parent_path() / native_path(v[4]));
+        auto track_file = resolve_disc_track_reference(gdi.parent_path(), v[4]);
         if (!track_file) return fail(where + track_file.error());
         t.file = std::move(*track_file);
         t.sector_bytes = *size;
