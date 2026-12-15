@@ -2,9 +2,15 @@
 
 All notable changes to this project are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Past entries are kept as written, never rewritten.
 
-This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A change to code both games share is recorded in both. Versions are tagged `toycommander-vX.Y.Z` (`vX.Y.Z` before the two games shared a repository); the number lives only in `CMakeLists.txt` (`QILIN_TOYCOMMANDER_VERSION`, the project's version). While the recompiler and runtime are being built, a minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be the first build that plays the game.
+Starting with 0.19.4, this is the changelog for both Toy Commander and Toy Racer. Earlier Toy Racer releases are recorded in [its own changelog](toyracer/CHANGELOG.md). Releases use `vX.Y.Z` and the version in `CMakeLists.txt`.
 
 ## [Unreleased]
+
+## [0.19.4] - 2026-12-15
+
+- Ship both games in one download per platform, with one launcher and shared toolchain and runtime libraries.
+- Keep the games' disc choices, saves and settings in their existing separate folders.
+- Keep Toy Commander's screen border preview in step with the rendered frame.
 
 ## [0.19.3] - 2026-12-14
 

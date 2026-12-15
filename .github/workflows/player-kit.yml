@@ -1,16 +1,11 @@
 name: Windows downloads
 
-# Builds each game's Windows download (tools/player-kit/package.sh, as
-# Punch-Out's): on every push to any branch, as artifacts to check; on a
-# game's release tag (tools/game.conf's TAG_PREFIX and X.Y.Z), attached to
-# that tag's GitHub Release as <Package>-X.Y.Z-windows-x64.zip. No game data
-# is used or included: players lift the game's program from their own disc
-# image with the bundled tools. The same file in every project: the games are
-# tools/game.conf's (tools/player-kit/game-info.sh).
+# One download for both games per platform and architecture.
+
 on:
   push:
     branches: ['**']
-    tags: ['v[0-9]*', '*-v[0-9]*']
+    tags: ['v[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -29,35 +24,15 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # Which games this run builds: a tag, its own game's; otherwise every game.
-  games:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      games: ${{ steps.games.outputs.games }}
-    steps:
-      - uses: actions/checkout@v5
-      - id: games
-        run: echo "games=$(sh tools/player-kit/game-info.sh games)" >> "$GITHUB_OUTPUT"
-
   package:
-    needs: games
-    if: needs.games.outputs.games != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.games.outputs.games) }}
-    name: ${{ matrix.game }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
-      - name: The game (tools/game.conf)
-        env:
-          GAME: ${{ matrix.game }}
-        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
+      - name: Release metadata
+        run: sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
       - name: Annotate compiler messages
         run: echo "::add-matcher::.github/matchers/compilers.json"
       - name: Ninja and zip (Linux, for the cross build)
@@ -81,13 +56,13 @@ jobs:
       - name: Package
         run: |
           # A release tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
-          version="$(sh tools/player-kit/game-info.sh version "$GAME")"
+          version="$(sh tools/player-kit/game-info.sh version)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          tools/player-kit/package.sh "$GAME" "$version" "$PWD/$PACKAGE-$version-windows-x64.zip"
+          tools/player-kit/package.sh "$version" "$PWD/$PACKAGE-$version-windows-x64.zip"
       # The zip as a player gets it: the files the launcher needs, kit/files.txt naming every
       # file and nothing else, and game.txt's names for this game's releases.
       - name: Check the zip
-        run: sh tools/player-kit/check-windows.sh "$GAME" "$PACKAGE-$VERSION-windows-x64.zip" "$VERSION"
+        run: sh tools/player-kit/check-windows.sh "$PACKAGE-$VERSION-windows-x64.zip" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}-${{ env.VERSION }}-windows-x64

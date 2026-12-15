@@ -6,6 +6,8 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
+Starting with the combined 0.19.4 release, see the [project changelog](../CHANGELOG.md).
+
 ## [0.11.3] - 2026-12-14
 
 - Fix Windows launchers reporting a complete player kit as incomplete

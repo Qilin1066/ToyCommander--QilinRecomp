@@ -1,12 +1,28 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Toy Commander",
+  "name": "Toy Commander and Toy Racer",
   "repo": "Qilin1066/ToyCommander--QilinRecomp",
   "inputs": [
     {
-      "id": "game",
+      "id": "toycommander",
       "label": "Toy Commander (MK-57020, revision 1.022) — USA — CHD, GDI or .cue",
+      "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "chd",
+            "gdi",
+            "cue"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "toyracer",
+      "label": "Toy Racer (MK-5114950, revision 1.050) — Europe — CHD, GDI or .cue",
       "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together.",
       "role": "game",
       "formats": [
@@ -23,9 +39,9 @@
   ],
   "start": {
     "program": [
-      "Play Toy Commander.exe",
-      "Play Toy Commander",
-      "Toy Commander.app"
+      "Play Toy Commander and Toy Racer.exe",
+      "Play Toy Commander and Toy Racer",
+      "Toy Commander and Toy Racer.app"
     ],
     "args": [
       "--recomplauncher-play"
@@ -33,36 +49,42 @@
   },
   "prepare": {
     "program": [
-      "Play Toy Commander.exe",
-      "Play Toy Commander",
-      "Toy Commander.app"
+      "Play Toy Commander and Toy Racer.exe",
+      "Play Toy Commander and Toy Racer",
+      "Toy Commander and Toy Racer.app"
     ],
     "args": [
       "--recomplauncher-prepare",
-      "--disc=game:{input:game}"
+      "--disc=toycommander:{input:toycommander}",
+      "--disc=toyracer:{input:toyracer}"
     ],
-    "label": "Build the recomp from your game files",
-    "done": [
-      "{data}/work/built-with.txt",
-      "{data}/launcher-disc.txt"
-    ]
+    "label": "Build the recomp from your game files"
   },
   "config": [
     {
-      "id": "main",
+      "id": "toycommander",
       "format": "ini",
       "file": [
         {
-          "path": "{data}/toycommander.ini"
+          "path": "{data}/toycommander/toycommander.ini"
+        }
+      ]
+    },
+    {
+      "id": "toyracer",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/toyracer/toyracer.ini"
         }
       ]
     }
   ],
   "settings": [
     {
-      "id": "fullscreen",
+      "id": "toycommander_fullscreen",
       "label": "Fullscreen",
-      "in": "main",
+      "in": "toycommander",
       "defaults": {
         "display/fullscreen": "false"
       },
@@ -79,29 +101,95 @@
             "display/fullscreen": "true"
           }
         }
-      ]
+      ],
+      "group": "Toy Commander"
     },
     {
-      "id": "volume",
+      "id": "toycommander_volume",
       "label": "Volume",
-      "in": "main",
+      "in": "toycommander",
       "slider": {
         "key": "controls/volume",
         "min": 0,
         "max": 100,
         "step": 1
-      }
+      },
+      "group": "Toy Commander"
+    },
+    {
+      "id": "toyracer_fullscreen",
+      "label": "Fullscreen",
+      "in": "toyracer",
+      "defaults": {
+        "display/fullscreen": "false"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "display/fullscreen": "false"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display/fullscreen": "true"
+          }
+        }
+      ],
+      "group": "Toy Racer"
+    },
+    {
+      "id": "toyracer_volume",
+      "label": "Volume",
+      "in": "toyracer",
+      "slider": {
+        "key": "controls/volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "group": "Toy Racer"
     }
-  ],
-  "saves": [
-    "{data}/memory_card_a1.bin",
-    "{data}/flash.bin"
   ],
   "folders": {
     "logs": [
       {
-        "path": "{data}"
+        "path": "{data}/toycommander"
+      },
+      {
+        "path": "{data}/toyracer"
       }
     ]
-  }
+  },
+  "games": [
+    {
+      "id": "toycommander",
+      "name": "Toy Commander",
+      "args": [
+        "--game=toycommander"
+      ],
+      "inputs": [
+        "toycommander"
+      ],
+      "saves": [
+        "{data}/toycommander/memory_card_a1.bin",
+        "{data}/toycommander/flash.bin"
+      ]
+    },
+    {
+      "id": "toyracer",
+      "name": "Toy Racer",
+      "args": [
+        "--game=toyracer"
+      ],
+      "inputs": [
+        "toyracer"
+      ],
+      "saves": [
+        "{data}/toyracer/memory_card_a1.bin",
+        "{data}/toyracer/flash.bin"
+      ]
+    }
+  ]
 }

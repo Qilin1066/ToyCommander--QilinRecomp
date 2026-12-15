@@ -12,12 +12,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 16.0 CACHE STRING "oldest iOS the runtime runs on")
 endif()
 # The single source of the version number (see CHANGELOG.md for the scheme).
-project(ToyCommanderQilinRecomp VERSION 0.19.3 LANGUAGES C CXX)
-# Each game is released on its own (tags toycommander-vX.Y.Z and
-# toyracer-vX.Y.Z, its own CHANGELOG): its version is here. The project's
-# (the recompiler's, qilin --version) is Toy Commander's.
-set(QILIN_TOYCOMMANDER_VERSION ${PROJECT_VERSION})
-set(QILIN_TOYRACER_VERSION 0.11.3)
+project(ToyCommanderQilinRecomp VERSION 0.19.4 LANGUAGES C CXX)
 
 # ---- Language: C++23 everywhere (recompiler, runtime, generated code) ----
 set(CMAKE_CXX_STANDARD 23)
@@ -243,9 +238,9 @@ if(QILIN_HOST)
     # The host layer and the settings menu, once per game: the game's name in
     # messages, the window's title, the data folder and the settings file.
     qilin_host_library(toycommander "Toy Commander" DATA_BESIDE)
-    qilin_dreamcast_menu(toycommander ${QILIN_TOYCOMMANDER_VERSION})
+    qilin_dreamcast_menu(toycommander ${PROJECT_VERSION})
     qilin_host_library(toyracer "Toy Racer" DATA_BESIDE)
-    qilin_dreamcast_menu(toyracer ${QILIN_TOYRACER_VERSION})
+    qilin_dreamcast_menu(toyracer ${PROJECT_VERSION})
     qilin_host_tests(toycommander DATA_BESIDE)
 
     # The downloads' launcher, `Play <Title>` (Windows: .exe; macOS: the app's
@@ -341,14 +336,7 @@ function(qilin_game game title boot version)
     endif()
 
     if(QILIN_PLAYER_KIT)
-        # The downloads (tools/player-kit/player-kit.cmake, as Punch-Out's):
-        # the game's library and all it links, the lifted code's flags, and
-        # the stack lifted calls need (they nest as deeply as the guest's).
-        qilin_player_kit(${game}
-            LIBRARIES ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game}
-                      qilin_imgui qilin_volk SDL3-static
-            CXXFLAGS ${QILIN_LIFTED_OPTIONS}
-            STACK 16777216)
+        qilin_player_kit(${game} ${game}_game dreamcast_menu_${game} qilin_host_${game})
     endif()
     if(NOT boot)
         return()
@@ -391,8 +379,11 @@ endif()
 if(QILIN_PLAYER_KIT AND QILIN_SANITIZE)
     message(FATAL_ERROR "the player kit is a release build: configure it without QILIN_SANITIZE")
 endif()
-qilin_game(toycommander "Toy Commander" "${QILIN_TOYCOMMANDER_BOOT}" ${QILIN_TOYCOMMANDER_VERSION})
-qilin_game(toyracer "Toy Racer" "${QILIN_TOYRACER_BOOT}" ${QILIN_TOYRACER_VERSION})
+if(QILIN_PLAYER_KIT)
+    qilin_kit_runtime(qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} qilin_imgui qilin_volk SDL3-static)
+endif()
+qilin_game(toycommander "Toy Commander" "${QILIN_TOYCOMMANDER_BOOT}" ${PROJECT_VERSION})
+qilin_game(toyracer "Toy Racer" "${QILIN_TOYRACER_BOOT}" ${PROJECT_VERSION})
 
 # ---- qilin_dcref: the FPU's approximate instructions against a Dreamcast emulator ----
 # A developer tool, not built by default and not in CI: it runs Flycast's

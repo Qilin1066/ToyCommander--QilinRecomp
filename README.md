@@ -59,10 +59,12 @@ Latest reliability checks: [the validation notes](docs/validation-0.12-0.5.md).
 
 **On Windows, no tools needed:**
 
-1. Go to [**Releases**](https://github.com/Qilin1066/ToyCommander--QilinRecomp/releases) and download the newest `ToyCommander--QilinRecomp-…-windows-x64.zip` (or `ToyRacer--QilinRecomp-…`). Ignore the "Source code" files.
+1. Go to [**Releases**](https://github.com/Qilin1066/ToyCommander--QilinRecomp/releases) and download the newest `ToyCommander--QilinRecomp-…-windows-x64.zip`. Ignore the "Source code" files.
 2. Unzip it anywhere (right-click, **Extract All**).
-3. Double-click **`Play Toy Commander.exe`** (or **`Play Toy Racer.exe`**). If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
-4. The first time, click **Choose your disc** and pick your disc's `.cue`, `.gdi` or `.chd` file (or drag it onto the window). It builds the game from your disc once, which takes a few minutes; after that **Play** starts it straight away. **Check for updates** fetches a newer release.
+3. Double-click **`Play Toy Commander and Toy Racer.exe`**. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
+4. Select your game, click **Choose your disc** and pick your disc's `.cue`, `.gdi` or `.chd` file (or drag it onto the window). It builds the game from your disc once, which takes a few minutes; after that **Play** starts it straight away. **Check for updates** fetches a newer release.
+
+The same launcher includes both games. Each needs its own disc. If you used a separate release, download the combined kit manually once. On Windows, copy `data/toycommander/` and `data/toyracer/` from the respective old kits into the new kit's `data/` directory to keep saves and settings. On macOS and Linux the games continue to use their existing per-user data folders. Updates after that use the combined release.
 
 On Windows, settings (including the F1 menu), saves, logs and caches are kept in `data/<game>/` beside the launcher (`data/toycommander/` or `data/toyracer/`). The switch from AppData starts fresh once; old AppData files are left alone. Subsequent updates and recompilation preserve the portable data folder. Copy it with the game when moving to another folder; deleting the whole folder also deletes its saves. The `QILIN_SAVE_DIR` override still works.
 
@@ -162,7 +164,7 @@ After changing a native, run `python3 tools/check/native_footprints.py`; CI fail
 
 ## Versions and changes
 
-Toy Commander's releases are tagged `toycommander-vX.Y.Z` and recorded in [`CHANGELOG.md`](CHANGELOG.md); Toy Racer's are tagged `toyracer-vX.Y.Z` and recorded in [`toyracer/CHANGELOG.md`](toyracer/CHANGELOG.md). Each version lives in one place in `CMakeLists.txt`: `QILIN_TOYCOMMANDER_VERSION` (the project's version, which `qilin --version` prints) and `QILIN_TOYRACER_VERSION`. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be each game's first build that plays it through.
+Starting with `v0.19.4`, one `vX.Y.Z` tag and one release contain both games. The version comes from `CMakeLists.txt` and changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The previous `toycommander-v*` and `toyracer-v*` tags remain in the release history. [Toy Racer's older changelog](toyracer/CHANGELOG.md) covers its separate releases. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix.
 
 ## Licence
 

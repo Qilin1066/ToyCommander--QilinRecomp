@@ -1,91 +1,21 @@
-# shellcheck shell=sh disable=SC2034,SC2154
-# The game's details for the packaging and check scripts (sourced, with
-# $here set to tools/player-kit and $game to the game's id). The same file in
-# every project: what differs is in tools/game.conf, which this reads.
-# Everything game-specific in a download comes from there: the README
-# templates' @NAME@ places and @IF@ blocks (fill), the licences the game adds
-# (add_licences) and kit/game.txt (write_game_txt), which is all the launcher
-# knows about the game (tools/player-kit/launcher/ADOPTING.md).
-
-# What game.conf may leave out (its header says what each is).
-game_defaults() {
-    TITLE=; PACKAGE=; EXE=; BOOT=; BUILD_TITLE=; RELEASE=; PRODUCT=; DISC_VERSION=; STUDIO=
-    TAG_PREFIX=v; VERSION_SED=; CHANGELOG=CHANGELOG.md
-    COMPILE_MEMORY_MB=1200; DATA_FOLDER=
-    KIT_CMAKE_ARGS=; KIT_HEADERS=guest.hpp; EXTRA_LICENCES=; EXTRA_COMPONENTS=
-    DUMP_NOTE=; DEVELOPMENT=; RECOMPILES=program
-    USAGE_EXIT=1; IDENTIFY_STANDIN_EXIT=2; INFO_STANDIN_EXIT=0; IOS_SELFTEST_LINES=
-}
-game_licences() { :; }
-CI_SANITIZE=0
-CI_TSAN=0
-ci_checks() { :; }
-
+# Shared metadata and kit layout. The release identity is separate from each
+# title's build and save paths.
 . "$here/../game.conf"
-[ -n "${REPO:-}" ] && [ -n "${GAMES:-}" ] || { echo "tools/game.conf sets no REPO or GAMES" >&2; exit 2; }
-game_known=no
-for known in $GAMES; do [ "$known" = "${game:-}" ] && game_known=yes; done
-[ "$game_known" = yes ] || { echo "unknown game '${game:-}' (one of: $GAMES)" >&2; exit 2; }
-game_defaults
-game_details
-for v in TITLE PACKAGE EXE BOOT BUILD_TITLE RELEASE PRODUCT DISC_VERSION STUDIO VERSION_SED; do
-    eval "[ -n \"\${$v}\" ]" || { echo "tools/game.conf gives $game no $v" >&2; exit 2; }
-done
 
-# Fills a template: each @NAME@ with the value below (an unknown name stops
-# it), and keeps the lines between `@IF NAME@` (or `@IF NAME=value@`, or
-# `@IF !NAME@`) and `@ELSE@` or `@END@` only when that holds (a flag holds
-# when it's neither empty nor 0); those three stand alone on their lines,
-# unnested.
+game_list() { printf '%s\n' $GAMES | paste -sd ';' - | sed 's/;/; /g'; }
+
+build_desktop_kit() (
+    build_dir=$1
+    destination=$2
+    set -- qilin qilin_launcher
+    for g in $GAMES; do set -- "$@" "${g}_kit" "${g}_kit_link_check"; done
+    cmake --build "$build_dir" --target "$@" --parallel
+    cmake --install "$build_dir" --component kit --prefix "$destination"
+)
+
+# The download READMEs share the release title and requirements.
 fill() {
-    (
-        export FILL_GAME="$game" FILL_TITLE="$TITLE" FILL_PACKAGE="$PACKAGE" FILL_EXE="$EXE" FILL_EXE_LINUX="${EXE%.exe}" \
-               FILL_BOOT="$BOOT" FILL_BUILD_TITLE="$BUILD_TITLE" FILL_RELEASE="$RELEASE" FILL_STUDIO="$STUDIO" FILL_REPO="$REPO" \
-               FILL_DUMP_NOTE="$DUMP_NOTE" FILL_EXTRA_COMPONENTS="$EXTRA_COMPONENTS" FILL_DEVELOPMENT="$DEVELOPMENT" \
-               FILL_DATA_FOLDER="$DATA_FOLDER" FILL_RECOMPILES="$RECOMPILES"
-        awk '
-        function stop(text) { printf "fill: %s:%d: %s\n", FILENAME, FNR, text > "/dev/stderr"; failed = 1; exit 1 }
-        function known(name) { if (!(("FILL_" name) in ENVIRON)) stop("no value for @" name "@") }
-        function holds(test,   name, want, negate, equals) {
-            negate = sub(/^!/, "", test)
-            equals = index(test, "=")
-            name = equals ? substr(test, 1, equals - 1) : test
-            known(name)
-            if (equals) {
-                want = substr(test, equals + 1)
-                return (ENVIRON["FILL_" name] == want) != negate
-            }
-            return (ENVIRON["FILL_" name] != "" && ENVIRON["FILL_" name] != "0") != negate
-        }
-        function subst(line,   out, i, rest, j, name) {
-            out = ""
-            while ((i = index(line, "@")) > 0) {
-                rest = substr(line, i + 1)
-                j = index(rest, "@")
-                if (j == 0) break
-                name = substr(rest, 1, j - 1)
-                if (name ~ /^[A-Z][A-Z0-9_]*$/) {
-                    known(name)
-                    out = out substr(line, 1, i - 1) ENVIRON["FILL_" name]
-                    line = substr(rest, j + 1)
-                } else {
-                    out = out substr(line, 1, i)
-                    line = rest
-                }
-            }
-            return out line
-        }
-        /^@IF [^@]*@$/ { if (open) stop("@IF@ inside @IF@"); open = 1; seen_else = 0; keep = holds(substr($0, 5, length($0) - 5)); next }
-        /^@ELSE@$/     {
-            if (!open) stop("@ELSE@ without @IF@")
-            if (seen_else) stop("duplicate @ELSE@")
-            seen_else = 1; keep = !keep; next
-        }
-        /^@END@$/      { if (!open) stop("@END@ without @IF@"); open = 0; next }
-        !open || keep  { print subst($0) }
-        END { if (!failed && open) { printf "fill: %s: @IF@ without @END@\n", FILENAME > "/dev/stderr"; exit 1 } }
-        ' "$1"
-    )
+    sed -e "s|@TITLE@|$TITLE|g" -e "s|@REPO@|$REPO|g" -e "s|@RELEASE@|$RELEASE|g" "$1"
 }
 
 # The licences of what every download holds, by component, into <lic>
@@ -126,27 +56,51 @@ add_licences() {
     done || exit 1
 }
 
-# Writes kit/game.txt, one name=value a line:
-#   write_game_txt <file> <exe> <compiler> [<compiler_args>]
-# with Windows line ends where GAME_TXT_CRLF=1. Every key is written, the
-# launcher's defaults too, so the file says the whole story: the game's
-# names, the disc it builds from (`build` is the recompiler's known build's
-# title, which `qilin identify --build` checks), how it is recompiled
-# (game.conf's game_steps), what a compile needs, how the game starts (with
-# the disc image: run_args), where its saves go (data_folder, when game.conf
-# sets DATA_FOLDER) and where releases are published.
-write_game_txt() {
+# write_game_txt <kit folder> <exe suffix> <compiler> [compiler arguments]
+write_game_txt() (
+    folder=$1 suffix=$2 compiler=$3 compiler_args=${4:-}
+    mkdir -p "$folder/games"
     {
-        printf 'game=%s\ntitle=%s\nexe=%s\nboot=%s\n' "$game" "$TITLE" "$2" "$BOOT"
-        printf 'build=%s\nproduct=%s\ndisc_version=%s\nrelease=%s\n' "$BUILD_TITLE" "$PRODUCT" "$DISC_VERSION" "$RELEASE"
+        printf 'game=%s\ntitle=%s\ngames=%s\n' "$DOWNLOAD" "$TITLE" "$(game_list)"
         printf 'package=%s\nrepo=%s\nrelease_tag_prefix=%s\nrelease_asset_prefix=%s-\n' "$PACKAGE" "$REPO" "$TAG_PREFIX" "$PACKAGE"
         printf 'input=file\ninput_extensions=cue;gdi;chd\ninput_noun=disc\n'
         printf "input_hint=Choose your disc's .cue file (with its .bin tracks beside it), its .gdi or its .chd.\n"
         printf 'identify={qilin} identify {input} --json --build {game:build}\n'
         game_steps
-        printf 'compile_memory_mb=%s\nbuild_space_mb=2048\ncache_mb=2048\nrun_args={input}\n' "$COMPILE_MEMORY_MB"
-        if [ -n "$DATA_FOLDER" ]; then printf 'data_folder=%s\n' "$DATA_FOLDER"; fi
-        printf 'compiler=%s\n' "$3"
-        if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
-    } | if [ "${GAME_TXT_CRLF:-0}" = 1 ]; then sed 's/$/\r/'; else cat; fi > "$1"
-}
+        printf 'compile_memory_mb=1200\nbuild_space_mb=2048\ncache_mb=2048\nrun_args={input}\n'
+        printf 'data_folder=%s\ncompiler=%s\n' "$DATA_FOLDER" "$compiler"
+        if [ -n "$compiler_args" ]; then printf 'compiler_args=%s\n' "$compiler_args"; fi
+    } | game_txt_ends > "$folder/game.txt"
+    for g in $GAMES; do
+        game_details "$g"
+        {
+            printf 'title=%s\nexe=%s%s\nboot=%s\n' "$GAME_TITLE" "$EXE" "$suffix" "$BOOT"
+            printf 'build=%s\nproduct=%s\ndisc_version=%s\n' "$BUILD_TITLE" "$PRODUCT" "$DISC_VERSION"
+            printf 'ios_settings=QILIN_GAME=%s "QILIN_DISPLAY_NAME=%s" PRODUCT_NAME=%s\n' "$g" "$GAME_TITLE" "$EXE"
+        } | game_txt_ends > "$folder/games/$g.txt"
+    done
+)
+game_txt_ends() { if [ "${GAME_TXT_CRLF:-0}" = 1 ]; then sed 's/$/\r/'; else cat; fi; }
+
+check_game_txt() (
+    folder=$1 suffix=$2
+    config_has() {
+        tr -d '\r' < "$1" | grep -qxF "$2" || { echo "$1 lacks $2" >&2; exit 1; }
+    }
+    config_has "$folder/game.txt" "game=$DOWNLOAD"
+    config_has "$folder/game.txt" "title=$TITLE"
+    config_has "$folder/game.txt" "games=$(game_list)"
+    config_has "$folder/game.txt" "repo=$REPO"
+    config_has "$folder/game.txt" "release_tag_prefix=$TAG_PREFIX"
+    config_has "$folder/game.txt" "release_asset_prefix=$PACKAGE-"
+    config_has "$folder/game.txt" "data_folder=$DATA_FOLDER"
+    config_has "$folder/game.txt" 'input_extensions=cue;gdi;chd'
+    for g in $GAMES; do
+        game_details "$g"
+        config_has "$folder/games/$g.txt" "title=$GAME_TITLE"
+        config_has "$folder/games/$g.txt" "exe=$EXE$suffix"
+        config_has "$folder/games/$g.txt" "build=$BUILD_TITLE"
+        [ -s "$folder/lib/lib${g}_kit.a" ] || exit 1
+    done
+    [ -s "$folder/lib/libqilin_runtime.a" ]
+)

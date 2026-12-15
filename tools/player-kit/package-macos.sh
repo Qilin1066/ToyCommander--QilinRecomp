@@ -1,7 +1,6 @@
 #!/bin/sh
-# Builds a game's macOS download (what package.sh is for Windows):
-#   tools/player-kit/package-macos.sh <game> <version> <out.dmg>
-# (<game>: one of tools/game.conf's GAMES.)
+# Builds the combined macOS download (what package.sh is for Windows):
+#   tools/player-kit/package-macos.sh <version> <out.dmg>
 #
 # On a Mac with Xcode 16 or newer, universal (arm64 and x86_64), into a disk
 # image holding the app, a link to /Applications and README.txt:
@@ -9,8 +8,8 @@
 #                       MacOS/Play <Title>            the launcher
 #                       Frameworks/libMoltenVK.dylib  Vulkan over Metal
 #                       Resources/AppIcon.icns, LICENSES/
-#                       Resources/kit/  qilin, lib/lib<game>_kit.a, include/,
-#                                       build-flags.txt, game.txt, files.txt,
+#                       Resources/kit/  qilin, lib/lib<game>_kit.a, lib/libqilin_runtime.a, include/,
+#                                       build-flags.txt, game.txt, games/, files.txt,
 #                                       VERSION
 #                       Resources/ios-kit/  the iOS kit, for "Play on iPad"
 #                                       (package-ios-kit.sh, README-ios.txt)
@@ -35,14 +34,12 @@
 #   BUILD_DIR         where to build (default build-player-kit-macos)
 #   CMAKE_EXTRA       more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
-[ $# -eq 3 ] || { echo "usage: tools/player-kit/package-macos.sh <game> <version> <out.dmg>" >&2; exit 2; }
-game=$1
-version=$2
-out=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+[ $# -eq 2 ] || { echo "usage: tools/player-kit/package-macos.sh <version> <out.dmg>" >&2; exit 2; }
+version=$1
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
-EXE=${EXE%.exe}  # no .exe on macOS
 build=${BUILD_DIR:-$root/build-player-kit-macos}
 moltenvk="${MOLTENVK:?set MOLTENVK to the unpacked MoltenVK-macos.tar}/MoltenVK"
 notices=${MOLTENVK_NOTICES:?set MOLTENVK_NOTICES to the folder of MoltenVK contents licences}
@@ -57,16 +54,15 @@ launcher="Play $TITLE"
 # shellcheck disable=SC2086
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
-cmake --build "$build" --target qilin qilin_launcher "${game}_kit" "${game}_kit_link_check" --parallel
+build_desktop_kit "$build" "$contents/Resources"
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
-cmake --install "$build" --component "$game" --prefix "$contents/Resources"
 # The iOS kit: built for iPadOS and iOS (a CMake build of its own), as it is.
 ios_kit=${IOS_KIT:-}
 if [ -z "$ios_kit" ]; then
     ios_kit="$stage/ios-kit"
-    "$here/package-ios-kit.sh" "$game" "$version" "$ios_kit" device
+    "$here/package-ios-kit.sh" "$version" "$ios_kit" device
 fi
-[ -f "$ios_kit/lib/lib${game}_ios_kit.a" ] || { echo "no iOS kit in $ios_kit" >&2; exit 1; }
+[ -f "$ios_kit/lib/libqilin_runtime.a" ] || { echo "no iOS kit in $ios_kit" >&2; exit 1; }
 cp -R "$ios_kit" "$contents/Resources/ios-kit"
 cp "$build/qilin_launcher" "$contents/MacOS/$launcher"
 cp "$moltenvk/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" "$contents/Frameworks/"
@@ -96,7 +92,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.qilin1066.$game-qilinrecomp</string>
+	<string>io.github.qilin1066.$DOWNLOAD-qilinrecomp</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -122,7 +118,7 @@ plutil -lint "$contents/Info.plist"
 
 # What the launcher needs to know about the game (games.sh), and the
 # compiler: Apple's, from the Command Line Tools.
-write_game_txt "$kit/game.txt" "$EXE" "/usr/bin/clang++"
+write_game_txt "$kit" "" "/usr/bin/clang++"
 fill "$here/README-macos.txt.in" > "$image/README.txt"
 printf '%s\n' "$version" > "$kit/VERSION"
 
@@ -146,7 +142,7 @@ contains SPIRV-Cross and SPIRV-Tools (Apache-2.0), tables from SPIRV-Headers
 and cereal (BSD-3-Clause), at the revisions MoltenVK names in its
 ExternalRevisions folder: their licences are the other files here.
 
-Contents/Resources/ios-kit/lib/lib${game}_ios_kit.a (the iOS kit, for "Play
+Contents/Resources/ios-kit/lib/libqilin_runtime.a (the iOS kit, for "Play
 on iPad") contains MoltenVK ${MOLTENVK_VERSION} too, built for iPadOS and iOS:
 the static library (MoltenVK.xcframework, ios-arm64) from its release's
 MoltenVK-ios.tar (SHA-256 ${MOLTENVK_IOS_SHA256:?set MOLTENVK_IOS_SHA256}),
@@ -173,9 +169,7 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
 # The disk image: the app, a link to /Applications to drag it onto, the readme.
-manifest="$root/recomplauncher.json"
-if [ "$game" = toyracer ]; then manifest="$here/recomplauncher-toyracer.json"; fi
-cp "$manifest" "$image/recomplauncher.json"
+cp "$root/recomplauncher.json" "$image/recomplauncher.json"
 ln -s /Applications "$image/Applications"
 if [ -d "$out" ]; then
     echo "Archive output path must be a file: $out" >&2

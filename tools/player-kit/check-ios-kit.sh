@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks a game's iOS kit as the Mac app's "Play on iPad" uses it (CI, on a
 # Mac with Xcode):
-#   tools/player-kit/check-ios-kit.sh <game> <ios-kit> [<simulator ios-kit>]
+#   tools/player-kit/check-ios-kit.sh <ios-kit> [<simulator ios-kit>]
 # The kit's layout and archive; then the game's app built as README-ios.txt
 # says, with tools/player-kit/link_check.cpp (an empty function table) as
 # the lifted code: compiled with build-flags.txt, archived, and linked by the
@@ -11,14 +11,13 @@
 # "no disc" message (and log game.conf's IOS_SELFTEST_LINES), then open its
 # window and draw with MoltenVK.
 set -eu
-game=$1
-kit=$(cd "$2" && pwd)
+[ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: check-ios-kit.sh <ios-kit> [simulator-kit]" >&2; exit 2; }
+kit=$(cd "$1" && pwd)
 sim=
-[ $# -ge 3 ] && sim=$(cd "$3" && pwd)
+if [ $# -eq 2 ]; then sim=$(cd "$2" && pwd); fi
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/games.sh"
 . "$here/smoke-flags.sh"
-EXE=${EXE%.exe}
 fail() { echo "check-ios-kit: $*" >&2; exit 1; }
 scratch=$(mktemp -d)
 udid=
@@ -32,7 +31,7 @@ trap cleanup EXIT
 # The layout.
 layout() {  # <kit>
     for h in $KIT_HEADERS; do [ -f "$1/include/$h" ] || fail "missing: $1/include/$h"; done
-    for f in lib/lib${game}_ios_kit.a build-flags.txt README-ios.txt VERSION \
+    for f in lib/libqilin_runtime.a build-flags.txt README-ios.txt VERSION \
              xcode/QilinGame.xcodeproj/project.pbxproj xcode/QilinGame.xcodeproj/xcshareddata/xcschemes/QilinGame.xcscheme \
              xcode/Info.plist xcode/Game.xcconfig xcode/QilinGame.xcconfig xcode/app.c \
              xcode/Assets.xcassets/Contents.json xcode/Assets.xcassets/AppIcon.appiconset/Contents.json \
@@ -42,11 +41,15 @@ layout() {  # <kit>
     plutil -lint "$1/xcode/Info.plist" >/dev/null
     if grep -q '^native' "$1/build-flags.txt"; then fail "build-flags.txt has a native line"; fi
     grep -q '^cxxflags = -target arm64-apple-ios16.0' "$1/build-flags.txt" || fail "build-flags.txt: no iOS 16 target"
-    archs=$(lipo -archs "$1/lib/lib${game}_ios_kit.a")
+    archs=$(lipo -archs "$1/lib/libqilin_runtime.a")
     [ "$archs" = arm64 ] || fail "the kit's archive is $archs, not arm64 only"
     # MoltenVK is in it, and what volk is given from it.
-    nm -g "$1/lib/lib${game}_ios_kit.a" 2>/dev/null | grep -q ' T _vkGetInstanceProcAddr$' || fail "no MoltenVK in the archive"
-    nm -g "$1/lib/lib${game}_ios_kit.a" 2>/dev/null | grep -q ' T _main$' || fail "no main in the archive"
+    nm -g "$1/lib/libqilin_runtime.a" 2>/dev/null | grep -q ' T _vkGetInstanceProcAddr$' || fail "no MoltenVK in the archive"
+    for game in $GAMES; do
+        runner="$1/lib/lib${game}_ios.a"
+        [ "$(lipo -archs "$runner")" = arm64 ] || fail "invalid runner for $game"
+        nm -g "$runner" 2>/dev/null | grep -q ' T _main$' || fail "no main in $runner"
+    done
 }
 layout "$kit"
 grep -qx 'sdk = iphoneos' "$kit/build-flags.txt" || fail "the device kit's sdk isn't iphoneos"
@@ -54,19 +57,19 @@ grep -qx 'sdk = iphoneos' "$kit/build-flags.txt" || fail "the device kit's sdk i
 # The app, built as the launcher builds it. Sets $app.
 build_app() {  # <kit> <sdk> <destination> <name>
     # (A folder with a space: the player's work folder is in Application Support.)
-    k=$1 sdk=$2 destination=$3 work="$scratch/$4 build"
+    k=$1 sdk=$2 destination=$3 work="$scratch/$game-$4 build"
     mkdir -p "$work"
     ios_cxxflags=$(smoke_flag_value cxxflags "$k/build-flags.txt") || fail "build-flags.txt has no cxxflags"
     ios_clang() { xcrun --sdk "$sdk" clang++ "$@"; }
     cp "$here/link_check.cpp" "$work/stand_in.cpp"
     echo "> xcrun --sdk $sdk clang++ $ios_cxxflags -c stand_in.cpp"
     (cd "$work" && smoke_build "$k" "$game" "$ios_cxxflags" '' ios_clang '' -c stand_in.cpp -o stand_in.o)
-    xcrun --sdk "$sdk" libtool -static -o "$work/liblifted.a" "$work/stand_in.o"
+    xcrun --sdk "$sdk" libtool -static -o "$work/liblifted.a" "$work/stand_in.o" "$k/lib/lib${game}_ios.a"
     cp -R "$k/xcode" "$work/xcode"  # as the launcher does: the app's own copy is read-only
     xcodebuild -project "$work/xcode/QilinGame.xcodeproj" -scheme QilinGame -configuration Release \
         -destination "$destination" -derivedDataPath "$work/derived" \
         CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= PRODUCT_BUNDLE_IDENTIFIER="io.github.qilin1066.$game-check" \
-        PRODUCT_NAME="$EXE" QILIN_LIFTED_LIB="$work/liblifted.a" QILIN_KIT_LIB="$k/lib/lib${game}_ios_kit.a" QILIN_IOS_KIT="$k" build
+        QILIN_GAME="$game" QILIN_DISPLAY_NAME="$GAME_TITLE" PRODUCT_NAME="$EXE" QILIN_LIFTED_LIB="$work/liblifted.a" QILIN_KIT_LIB="$k/lib/libqilin_runtime.a" QILIN_IOS_KIT="$k" build
     app="$work/derived/Build/Products/Release-$sdk/$EXE.app"
     [ -d "$app" ] || fail "no $app"
     [ -f "$app/$EXE" ] || fail "the app has no program $EXE"
@@ -74,7 +77,7 @@ build_app() {  # <kit> <sdk> <destination> <name>
     plist="$app/Info.plist"
     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" = "$EXE" ] || fail "CFBundleExecutable"
     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "io.github.qilin1066.$game-check" ] || fail "CFBundleIdentifier"
-    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" = "$TITLE" ] || fail "CFBundleDisplayName"
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$plist")" = "$GAME_TITLE" ] || fail "CFBundleDisplayName"
     [ "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$plist")" = true ] || fail "UIFileSharingEnabled"
     [ "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist")" = 16.0 ] || fail "MinimumOSVersion"
     /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$plist" >/dev/null 2>&1 || fail "no icon in the app"
@@ -84,12 +87,14 @@ build_app() {  # <kit> <sdk> <destination> <name>
     if otool -L "$app/$EXE" | grep -qi 'moltenvk\|libvulkan\|libSDL'; then fail "the app loads MoltenVK, Vulkan or SDL from outside"; fi
     echo "check-ios-kit: built $app ($(du -sh "$app" | cut -f1))"
 }
-build_app "$kit" iphoneos "generic/platform=iOS" device
+for game in $GAMES; do
+    game_details "$game"
+    build_app "$kit" iphoneos "generic/platform=iOS" device
+done
 
 [ -n "$sim" ] || { echo "check-ios-kit: $kit is good (no Simulator kit given)"; exit 0; }
 layout "$sim"
 grep -qx 'sdk = iphonesimulator' "$sim/build-flags.txt" || fail "the Simulator kit's sdk isn't iphonesimulator"
-build_app "$sim" iphonesimulator "generic/platform=iOS Simulator" simulator
 
 # An iPad Simulator: the newest iOS runtime's first available iPad.
 udid=$(xcrun simctl list devices available -j | python3 -c '
@@ -108,33 +113,37 @@ for runtime in sorted((r for r in devices if "iOS" in r), key=version, reverse=T
 xcrun simctl list devices | grep "$udid"
 if xcrun simctl boot "$udid" 2>/dev/null; then booted_here=true; fi
 xcrun simctl bootstatus "$udid" -b
-bundle="io.github.qilin1066.$game-check"
-xcrun simctl install "$udid" "$app"
-# The self test: started with no disc in its Documents. It logs to its data
-# folder's log.txt (Documents/qilin/<game>), read here from the app's
-# container (a console attached by simctl was found to end before the app);
-# it ends by itself, or the check stops it after 3 minutes.
-container=$(xcrun simctl get_app_container "$udid" "$bundle" data)
-[ -n "$container" ] && [ -d "$container" ] || fail "could not find the self-test data container"
-log="$container/Documents/qilin/$game/log.txt"
-rm -f "$log"
-SIMCTL_CHILD_QILIN_IOS_SELFTEST=1 xcrun simctl launch --terminate-running-process "$udid" "$bundle"
-echo "check-ios-kit: the self test's log is $log"
-waited=0
-until [ -f "$log" ] && grep -qE '^QILIN_IOS_SELFTEST: (passed|ended by)' "$log"; do
-    [ "$waited" -ge 180 ] && break
+self_test() {
+    game=$1
+    game_details "$game"
+    build_app "$sim" iphonesimulator "generic/platform=iOS Simulator" simulator
+    bundle="io.github.qilin1066.$game-check"
+    xcrun simctl install "$udid" "$app"
+    # The self test: started with no disc in its Documents. It logs to its data
+    # folder's log.txt (Documents/qilin/<game>), read here from the app's
+    # container (a console attached by simctl was found to end before the app);
+    # it ends by itself, or the check stops it after 3 minutes.
+    container=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+    [ -n "$container" ] && [ -d "$container" ] || fail "could not find the self-test data container"
+    log="$container/Documents/qilin/$game/log.txt"
+    rm -f "$log"
+    SIMCTL_CHILD_QILIN_IOS_SELFTEST=1 xcrun simctl launch --terminate-running-process "$udid" "$bundle"
+    echo "check-ios-kit: the self test's log is $log"
+    waited=0
+    until [ -f "$log" ] && grep -qE '^QILIN_IOS_SELFTEST: (passed|ended by)' "$log"; do
+        [ "$waited" -ge 180 ] && break
+        sleep 2
+        waited=$((waited + 2))
+    done
     sleep 2
-    waited=$((waited + 2))
-done
-sleep 2
-xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-[ -f "$log" ] || fail "the self test wrote no log"
-cp "$log" "$scratch/run.txt"
-cat "$scratch/run.txt"
-if ! grep -q '^QILIN_IOS_SELFTEST: passed' "$scratch/run.txt"; then
-    # A crash: the Simulator's report is the Mac's (DiagnosticReports).
-    sleep 5
-    f=$(python3 - "$HOME/Library/Logs/DiagnosticReports" "$EXE" <<'PY'
+    xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+    [ -f "$log" ] || fail "the self test wrote no log"
+    cp "$log" "$scratch/run.txt"
+    cat "$scratch/run.txt"
+    if ! grep -q '^QILIN_IOS_SELFTEST: passed' "$scratch/run.txt"; then
+        # A crash: the Simulator's report is the Mac's (DiagnosticReports).
+        sleep 5
+        f=$(python3 - "$HOME/Library/Logs/DiagnosticReports" "$EXE" <<'PY'
 from pathlib import Path
 import sys
 
@@ -150,10 +159,10 @@ for path in (*root.glob("*.ips"), *root.glob("*/*.ips")):
             latest = rank
 print(latest[1] if latest else "")
 PY
-)
-    if [ -n "$f" ]; then
-        echo "check-ios-kit: crash report $f"
-        python3 - "$f" <<'PY' || head -c 20000 "$f"
+    )
+        if [ -n "$f" ]; then
+            echo "check-ios-kit: crash report $f"
+            python3 - "$f" <<'PY' || head -c 20000 "$f"
 import json, sys
 text = open(sys.argv[1]).read()
 body = json.loads(text[text.index("\n") + 1:])
@@ -164,13 +173,15 @@ for frame in thread["frames"][:40]:
     image = images[frame["imageIndex"]].get("name", "?") if frame.get("imageIndex", -1) < len(images) else "?"
     print(f'  {image}: {frame.get("symbol", "?")} +{frame.get("symbolLocation", frame.get("imageOffset"))}')
 PY
+        fi
+        xcrun simctl spawn "$udid" log show --last 5m --style compact --predicate "process == \"$EXE\"" 2>/dev/null | tail -60 || true
     fi
-    xcrun simctl spawn "$udid" log show --last 5m --style compact --predicate "process == \"$EXE\"" 2>/dev/null | tail -60 || true
-fi
-grep -q '^QILIN_IOS_SELFTEST: no disc: No disc image here yet' "$scratch/run.txt" || fail "the self test didn't reach the no-disc message"
-printf '%s\n' "$IOS_SELFTEST_LINES" | while IFS= read -r line; do
-    [ -z "$line" ] || grep -qF "$line" "$scratch/run.txt" || fail "the self test didn't log: $line"
-done || exit 1
-grep -q '^QILIN_IOS_SELFTEST: drawing with ' "$scratch/run.txt" || fail "the self test didn't make a Vulkan device (MoltenVK)"
-grep -q '^QILIN_IOS_SELFTEST: passed' "$scratch/run.txt" || fail "the self test didn't finish"
-echo "check-ios-kit: $kit and $sim are good; the Simulator ran the self test"
+    grep -q '^QILIN_IOS_SELFTEST: no disc: No disc image here yet' "$scratch/run.txt" || fail "the self test didn't reach the no-disc message"
+    printf '%s\n' "$IOS_SELFTEST_LINES" | while IFS= read -r line; do
+        [ -z "$line" ] || grep -qF "$line" "$scratch/run.txt" || fail "the self test didn't log: $line"
+    done || exit 1
+    grep -q '^QILIN_IOS_SELFTEST: drawing with ' "$scratch/run.txt" || fail "the self test didn't make a Vulkan device (MoltenVK)"
+    grep -q '^QILIN_IOS_SELFTEST: passed' "$scratch/run.txt" || fail "the self test didn't finish"
+    echo "check-ios-kit: $kit and $sim are good; the Simulator ran the self test"
+}
+for g in $GAMES; do self_test "$g"; done

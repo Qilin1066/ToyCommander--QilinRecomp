@@ -31,19 +31,14 @@ top=$1
 kit="$top/kit"
 # game.txt as the launcher reads it (kit_text.hpp): spaces around '=', a later line wins.
 . "$here/smoke-flags.sh"
-setting() { smoke_flag_value "$1" "$kit/game.txt" || true; }
-title=$(setting title)
-exe=$(setting exe)
-[ -n "$title" ] && [ -n "$exe" ] || fail "kit/game.txt has no title or exe"
-game=$(setting game)
 . "$here/games.sh"
-case $exe in *.exe) fail "game.txt's exe is $exe: no .exe on Linux" ;; esac
+check_game_txt "$kit" "" || fail "invalid game definitions"
+title=$TITLE
 grep -qx 'compiler=toolchain/zig/zig' "$kit/game.txt" && grep -qx 'compiler_args=c++' "$kit/game.txt" || fail "game.txt doesn't name zig as the compiler"
 for f in "Play $title" README.txt kit/qilin kit/build-flags.txt kit/files.txt kit/VERSION kit/icon.png kit/toolchain/zig/zig; do
     [ -f "$top/$f" ] || fail "no $f"
 done
 for f in "Play $title" kit/qilin kit/toolchain/zig/zig; do [ -x "$top/$f" ] || fail "$f isn't executable"; done
-[ -f "$kit/lib/lib${game}_kit.a" ] || fail "no kit/lib/lib${game}_kit.a"
 for h in $KIT_HEADERS; do [ -f "$kit/include/$h" ] || fail "kit/include lacks the runtime's $h"; done
 [ -n "$(ls "$kit/include")" ] || fail "kit/include is empty"
 [ -n "$(ls "$top/LICENSES")" ] || fail "LICENSES is empty"
@@ -71,7 +66,7 @@ printf '%s\n' "$zig_version" | head -1
 # build-flags.txt as the launcher reads it (build.cpp): `name = value`, $kit the kit.
 flags_file="$kit/build-flags.txt"
 flag() { smoke_flag_value "$1" "$flags_file" || true; }
-default_game=$(smoke_flag_value game "$kit/game.txt" || true)
+default_game=${GAMES%% *}
 compile_cc() (
     compile_flags=$1
     shift
@@ -133,13 +128,17 @@ echo "compile, link and run: ok"
 # shellcheck disable=SC2086
 compile_cc "$cxxflags $native" -c "$here/link_check.cpp" -o link_check.o
 # shellcheck disable=SC2086
-link_cc '' -o "$exe" link_check.o
-set +e
-"./$exe" > run.txt 2>&1
-code=$?
-set -e
-[ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' run.txt || { cat run.txt; fail "the stand-in game ended with $code, not its usage"; }
-echo "kit link: ok ($(du -h "$exe" | cut -f1))"
+for game in $GAMES; do
+    game_details "$game"
+    link_cc "$game" -o "$EXE" link_check.o
+    set +e
+    "./$EXE" > run.txt 2>&1
+    code=$?
+    set -e
+    [ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' run.txt || { cat run.txt; fail "the stand-in game ended with $code, not its usage"; }
+    echo "$game kit link: ok ($(du -h "$EXE" | cut -f1))"
+
+done
 
 if [ "${QILIN_ARM64_BASELINE_TEST:-0}" = 1 ]; then
     command -v qemu-aarch64 >/dev/null || fail "ARM64 baseline check needs qemu-aarch64"
@@ -160,11 +159,14 @@ EOF
     [ "$code" -eq 132 ] || { cat sve-control.txt; fail "SVE negative control ended with $code instead of SIGILL (132)"; }
     echo "baseline ARM64 negative control: unsupported SVE is rejected"
     [ "$(qemu-aarch64 -cpu cortex-a53 ./hello)" = "hello 48 odd" ] || fail "compiled C++ program does not run on baseline ARM64"
-    set +e
-    qemu-aarch64 -cpu cortex-a53 "./$exe" > baseline-run.txt 2>&1
-    code=$?
-    set -e
-    [ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' baseline-run.txt || { cat baseline-run.txt; fail "baseline ARM64 game startup ended with $code, not its usage"; }
+    for game in $GAMES; do
+        game_details "$game"
+        set +e
+        qemu-aarch64 -cpu cortex-a53 "./$EXE" > baseline-run.txt 2>&1
+        code=$?
+        set -e
+        [ "$code" -eq "$USAGE_EXIT" ] && grep -q '^usage: ' baseline-run.txt || { cat baseline-run.txt; fail "baseline ARM64 game startup ended with $code, not its usage"; }
+    done
     echo "baseline ARM64: compiled C++ and linked runtime run without SVE/LSE"
 fi
 
@@ -188,7 +190,12 @@ set -e
 echo "recompiler: ok"
 
 # Nothing newer than the oldest glibc, and only the system's own libraries.
-for f in "$top/Play $title" "$kit/qilin" "$scratch/$exe"; do
+set -- "$top/Play $title" "$kit/qilin"
+for game in $GAMES; do
+    game_details "$game"
+    set -- "$@" "$scratch/$EXE"
+done
+for f do
     # Each tool's own failure stops the test: piped, an unreadable program would pass as needing nothing.
     symbols=$(objdump -T "$f") || fail "objdump can't read $(basename "$f")"
     newest=$(printf '%s\n' "$symbols" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)

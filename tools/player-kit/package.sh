@@ -1,12 +1,11 @@
 #!/bin/sh
-# Builds a game's Windows download (as Punch-Out's):
-#   tools/player-kit/package.sh <game> <version> <out.zip>
-# (<game>: one of tools/game.conf's GAMES.)
+# Builds the combined Windows download (as Punch-Out's):
+#   tools/player-kit/package.sh <version> <out.zip>
 #
 # Cross-compiles on Linux with llvm-mingw, then lays out:
 #   <Package>/Play <Title>.exe, README.txt, LICENSES/
-#   <Package>/kit/  qilin.exe, lib/lib<game>_kit.a, lib/icon.o, include/,
-#                   build-flags.txt, game.txt, files.txt, VERSION,
+#   <Package>/kit/  qilin.exe, lib/lib<game>_kit.a, lib/libqilin_runtime.a, lib/icon.o, include/,
+#                   build-flags.txt, game.txt, games/, files.txt, VERSION,
 #                   toolchain/ (llvm-mingw, trimmed)
 # Nothing in it is made from the game: the player's PC takes the game's
 # program from their own disc image, lifts it and compiles that code with
@@ -20,10 +19,9 @@
 #   BUILD_DIR           where to build (default build-player-kit)
 #   CMAKE_EXTRA         more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
-[ $# -eq 3 ] || { echo "usage: tools/player-kit/package.sh <game> <version> <out.zip>" >&2; exit 2; }
-game=$1
-version=$2
-out=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+[ $# -eq 2 ] || { echo "usage: tools/player-kit/package.sh <version> <out.zip>" >&2; exit 2; }
+version=$1
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
@@ -35,17 +33,14 @@ pkg="$stage/$PACKAGE"
 # shellcheck disable=SC2086
 cmake -S "$root" -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$here/mingw-cross.cmake" \
       -DCMAKE_BUILD_TYPE=Release -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
-cmake --build "$build" --target qilin qilin_launcher "${game}_kit" "${game}_kit_link_check" --parallel
-cmake --install "$build" --component "$game" --prefix "$pkg"
+build_desktop_kit "$build" "$pkg"
 
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"
-manifest="$root/recomplauncher.json"
-if [ "$game" = toyracer ]; then manifest="$here/recomplauncher-toyracer.json"; fi
-cp "$manifest" "$pkg/recomplauncher.json"
+cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"
 # What the launcher needs to know about the game (games.sh), and the
 # compiler: the bundled llvm-mingw.
-GAME_TXT_CRLF=1 write_game_txt "$pkg/kit/game.txt" "$EXE" "toolchain/bin/x86_64-w64-mingw32-clang++.exe"
+GAME_TXT_CRLF=1 write_game_txt "$pkg/kit" ".exe" "toolchain/bin/x86_64-w64-mingw32-clang++.exe"
 fill "$here/README.txt.in" | sed 's/$/\r/' > "$pkg/README.txt"
 printf '%s\n' "$version" > "$pkg/kit/VERSION"
 

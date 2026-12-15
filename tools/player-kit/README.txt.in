@@ -1,182 +1,38 @@
-@TITLE@ QilinRecomp for Windows (64-bit)
-==========================================
+@TITLE@ QilinRecomp
 
-@IF DEVELOPMENT@
-Development build. Disc identification and native startup are under test.
-Gameplay is still in bring-up.
-@ELSE@
-@TITLE@ (@STUDIO@), recompiled to run natively: the game's own program
-translated into C++ and compiled for your PC, drawn with Vulkan.
-@END@
+Unzip the download and open "Play @TITLE@.exe". If
+Windows SmartScreen intervenes, select More info, then Run anyway.
+Windows 10 or 11 x64 and a Vulkan 1.3 driver are required.
 
-No game data is included. You need your own copy of the game: @RELEASE@,
-dumped from the GD-ROM as a .cue file with its .bin tracks (a Redump-style
-dump@DUMP_NOTE@), a .gdi with its tracks, or a .chd.
+The data\toycommander and data\toyracer folders beside the launcher
+hold each game's saves, settings, disc choice, logs and build cache.
+To move from a separate release, download this kit manually and copy
+the corresponding game directory from the old data\ directory.
 
+Select the game you want and choose its disc, or drag the file onto the
+launcher. Supported releases: @RELEASE@. A .chd is a single file.
+For .cue and .gdi dumps, keep all tracks beside the descriptor. You can
+set up either game first and add the other later.
 
-@IF DEVELOPMENT@
-Development launcher
---------------------
-@ELSE@
-Playing
--------
-@END@
-1. Unzip the download anywhere. Building the game needs about 2 GB free.
-2. Open the folder and double-click "Play @TITLE@.exe".
-3. Click "Choose your disc" and pick your disc's .cue, .gdi or .chd file,
-   or drag the file onto the window. It tells you straight away if the disc
-   is the wrong game or another version.
-4. Wait for the first build: a few minutes (up to 15 on a slower PC). Your
-   game files never leave your PC.
-5. Click Play. The window hides while the game runs. "Add a desktop
-   shortcut" puts Play @TITLE@ on your desktop.
+The first build takes a few minutes and needs about 2 GB free per game.
+The download contains no game data. The launcher builds each game on
+your computer using your disc. Keep the disc image available for play
+and updates. Check for updates fetches the combined release.
 
-@IF DATA_FOLDER=beside@
-After that, Play @TITLE@.exe remembers your disc, and Play starts the game
-straight away. After an update it builds
-@ELSE@
-After that, Play @TITLE@.exe remembers your disc (even in a new download
-folder), and Play starts the game straight away. After an update it builds
-@END@
-the game again first, recompiling only what changed.
+Use a controller or the keyboard. F1, Esc, or Back + Start opens
+settings. Alt+Enter or F11 toggles full screen. F9 captures pictures,
+logs and settings for a bug report. The launcher's work directory
+contains build.log, run.log and run-errors.log.
 
-The game's output is in work\run.log and work\run-errors.log, and the
-build's in work\build.log. Send them when reporting a problem.
+Keyboard controls
+  Analog stick: arrow keys
+  D-pad: I, J, K, L
+  A, B, X, Y: Z, X, A, S
+  Triggers: Q, W
+  Start: Enter
 
-If Windows says "Windows protected your PC": More info, then Run anyway.
-(The download isn't signed.) Or before unpacking, right-click the zip,
-Properties, tick Unblock, OK.
-
-Needs: Windows 10 or 11, 64-bit, and a graphics driver with Vulkan 1.3
-(any recent NVIDIA, AMD or Intel driver).
-
-
-@IF DEVELOPMENT@
-F1 opens the shared Dreamcast settings when the runtime is displaying frames.
-@ELSE@
-Controls
---------
-A Dreamcast controller. Up to four players: the first controller (or the
-keyboard) is port A, the others ports B to D.
-
-  Controller           Keyboard        Dreamcast
-  left stick           arrows          the analogue stick
-  D-pad                I J K L         the D-pad
-  A, B, X, Y           Z, X, A, S      A, B, X, Y
-  LB, RB, triggers     Q, W            L, R
-  Start                Enter           Start
-
-Back + Start together, or F1 or Esc: the settings menu (the game pauses):
-controls (set by pressing them), the window, the picture, the refresh
-rate, enhancements and the Dreamcast's own settings (language, sound).
-Alt+Enter or F11: full screen. A controller that rumbles plays the Jump Pack.
-F9: captures the next pictures for a bug report, with the log and the
-settings, in one file in captures (in the folder below). Send it.
-@END@
-
-@IF DATA_FOLDER=beside@
-Settings and memory-card saves are kept in data\@GAME@ beside the launcher, with
-the disc you chose and the build's cache of compiled files (build-cache).
-The game's log is there too: @GAME@.log, and @GAME@.old.log the run before.
-The F1 menu saves its settings there in @GAME@.ini. Copy the whole download
-folder to carry your settings and saves with it. The disc image must still
-be available; choose it again if its path changes.
-
-The switch from AppData starts fresh once: choose your disc again and set
-your preferences. Old AppData files are left alone. Subsequent updates and
-recompilation keep the portable settings and saves. QILIN_SAVE_DIR still
-overrides the data folder.
-@ELSE@
-Settings and memory-card saves are kept in %LOCALAPPDATA%\qilin\@GAME@, with
-the disc you chose and the build's cache of compiled files (build-cache).
-The game's log is there too: @GAME@.log, and @GAME@.old.log the run before.
-@END@
-
-
-What's in here
---------------
-Play @TITLE@.exe    chooses your disc, builds the game (once) and starts it
-@IF RECOMPILES=boot-file@
-kit\qilin.exe       the recompiler: turns the disc's @BOOT@ into C++
-@END@
-@IF RECOMPILES=program@
-kit\qilin.exe       the recompiler: takes the game's program (@BOOT@)
-                    from your disc and turns it into C++
-@END@
-@IF RECOMPILES=program-and-driver@
-kit\qilin.exe       the recompiler: takes the game's program (@BOOT@)
-                    and its sound driver from your disc and turns them
-                    into C++
-@END@
-kit\lib, include    the prebuilt rest of the game: its runtime, the renderer,
-                    sound, the window and controls (SDL3), the menu (Dear ImGui)
-kit\toolchain       LLVM-MinGW, a C++ compiler for Windows (Clang)
-kit\files.txt       every file this release holds (see below)
-work\               made when building: the game (@EXE@), built from your
-@IF RECOMPILES=boot-file@
-                    disc, the recompiled code, the build's files and the logs
-@END@
-@IF RECOMPILES=program@
-                    disc, the file taken from it, the recompiled code, the
-                    build's files and the logs
-@END@
-@IF RECOMPILES=program-and-driver@
-                    disc, the two files taken from it, the recompiled
-                    code, the build's files and the logs
-@END@
-@IF DATA_FOLDER=beside@
-data\@GAME@\        made at first start: settings, saves, logs and caches
-@END@
-LICENSES\           the licences of everything included
+The Game page in Settings can restore an earlier memory-card or flash
+snapshot. Updates and rebuilds preserve saves. Copy the game data
+folders before a manual restore or before deleting a portable install.
 
 Source, changes and issues: https://github.com/@REPO@
-
-Updates and recovery
---------------------
-"Check for updates" in Play @TITLE@.exe asks GitHub for a newer release of
-@TITLE@ (it sends nothing about you or your PC). If there is one, it
-downloads it, unpacks it beside this folder and swaps in the new kit and
-launcher, then starts again and builds the game for the new version. If
-anything fails on the way, the old version is left as it was. You can also
-@IF DATA_FOLDER=beside@
-unzip a new download over this folder: it keeps your disc choice and cache,
-and at its first start it removes what an older
-version left behind (the .bat of the first downloads, files the new kit no
-longer has: anything in kit\ or LICENSES\ that kit\files.txt doesn't name).
-The data\ folder is preserved through updates and recompilation. If you
-unzip into a separate folder, copy data\ across too. Deleting the whole
-download folder also deletes its settings and saves: back up data\ first.
-@ELSE@
-unzip a new download anywhere, even over this folder: it finds your disc
-and the cache by itself, and at its first start it removes what an older
-version left behind (files the new kit no longer has: anything in kit\ or
-LICENSES\ that kit\files.txt doesn't name).
-Your saves and settings are never in this folder, so nothing of yours is
-touched.
-@END@
-
-The game is compiled for this PC's processor; moved to another PC, it is
-built again. Compiled files come from the cache when nothing they're made
-from has changed. A failed build leaves the working executable as it was;
-the one before a new build is kept as work\@EXE@.previous until the new one
-has run and closed normally. "Build again from
-scratch" compiles everything anew.
-
-Before a save burst, the memory card is copied into its five-entry history;
-flash updates keep their own history too. Use the settings menu's Game page
-to restore a copy and restart. VMU packets are checked small writes; the
-history supports recovery after an interrupted save, rather than making a
-whole game save transactional. Existing unreadable or malformed card/flash
-files stop the game and are left unchanged. Keep a separate copy before
-manual recovery.
-
-Sound and controller recovery
------------------------------
-If the sound output is unavailable, the game keeps running and retries it
-once a second. Playback resumes with the selected volume and mute setting;
-sound from the outage is discarded rather than played late. Recovery and
-errors are recorded in run-errors.log.
-
-A controller that pressed while all four ports were full can take a port
-when another controller disconnects. Existing players keep their ports.
-Vibration expires quickly if the game stops updating it.
