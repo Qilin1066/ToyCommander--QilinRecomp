@@ -6,7 +6,7 @@ This is Toy Racer's changelog, kept in ToyCommander--QilinRecomp since the two g
 
 ## [Unreleased]
 
-Starting with the combined 0.19.8 release, see the [project changelog](../CHANGELOG.md).
+Starting with the combined 0.19.9 release, see the [project changelog](../CHANGELOG.md).
 
 ## [0.11.3] - 2026-12-14
 
