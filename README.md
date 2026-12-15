@@ -164,7 +164,7 @@ After changing a native, run `python3 tools/check/native_footprints.py`; CI fail
 
 ## Versions and changes
 
-Starting with `v0.19.5`, one `vX.Y.Z` tag and one release contain both games. The version comes from `CMakeLists.txt` and changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The previous `toycommander-v*` and `toyracer-v*` tags remain in the release history. [Toy Racer's older changelog](toyracer/CHANGELOG.md) covers its separate releases. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix.
+Starting with `v0.19.6`, one `vX.Y.Z` tag and one release contain both games. The version comes from `CMakeLists.txt` and changes are recorded in [`CHANGELOG.md`](CHANGELOG.md). The previous `toycommander-v*` and `toyracer-v*` tags remain in the release history. [Toy Racer's older changelog](toyracer/CHANGELOG.md) covers its separate releases. A minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix.
 
 ## Licence
 
