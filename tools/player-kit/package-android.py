@@ -40,7 +40,11 @@ def package_device_builder(kit, build, compiler, ndk, game):
             for path in sorted(source.rglob("*")):
                 if path.is_file():
                     archive.write(path, prefix + "/" + path.relative_to(source).as_posix())
-        archive.write(build / "kit" / game / ("lib" + game + "_kit.a"), "runtime.a")
+        # The game's archive and the runtime both games share, as player-kit.cmake lays them
+        # out (kit/lib<game>_kit.a, kit/libqilin_runtime.a since the combined release): the
+        # game is linked with both, as <game>_android_link_check is.
+        archive.write(build / "kit" / ("lib" + game + "_kit.a"), "game.a")
+        archive.write(build / "kit" / "libqilin_runtime.a", "runtime.a")
         archive.write(clang / "lib/linux/libclang_rt.builtins-aarch64-android.a", "builtins.a")
         prefix = f"sysroot/usr/lib/{triple}"
         archive.write(clang / "lib/linux/aarch64/libunwind.a", f"{prefix}/libunwind.a")

@@ -389,21 +389,45 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
         for (const auto& [site, targets] : f.indirect_targets) known_targets.insert(targets.begin(), targets.end());
     for (const auto& [e, f] : cfg.functions)
         if (!replaced(e) && !known_targets.contains(e) && (taken.contains(e) || !called.contains(e))) contexts.try_emplace({e, kDefaultMode});
+    // A context's summary follows from its function, its entry mode and what its calls' exits
+    // were when it was analysed, nothing else: each analysis keeps what it saw of them, and a
+    // context whose callees' exits are all still as it saw them is not analysed again (it would
+    // come out the same, wanting the same contexts and leaving by the same exit). The rounds
+    // and their order are as before, so the result is too; most contexts settle in the first
+    // round or two, and re-analysing every one of them each round was most of `qilin lift`'s time.
+    struct Seen {
+        Context callee;
+        int state;  // 0 not known yet, 1 never returns, 2 returns in `exit`
+        KnownBits exit;
+    };
+    const auto look = [&](const Context& callee) -> Seen {
+        const auto it = exits.find(callee);
+        if (it == exits.end()) return {callee, 0, {}};
+        return it->second ? Seen{callee, 2, *it->second} : Seen{callee, 1, {}};
+    };
+    std::map<Context, std::vector<Seen>, ContextLess> seen;
     for (int round = 0;; ++round) {
         bool changed = false;
         std::vector<Context> todo;
         for (const auto& [c, s] : contexts) todo.push_back(c);
         for (const Context& c : todo) {
+            if (const auto before = seen.find(c); before != seen.end() && std::ranges::all_of(before->second, [&](const Seen& w) {
+                    const Seen now = look(w.callee);
+                    return now.state == w.state && now.exit == w.exit;
+                }))
+                continue;
             std::vector<Context> wanted;
+            std::vector<Seen> saw;
             const auto exit_of = [&](uint32_t target, const KnownBits& mode) -> KnownBits {
                 if (replaced(target) || !cfg.functions.contains(target)) return mode;
                 const KnownBits m{mode.mask & kTracked, mode.value & kTracked, 0, 0};
                 wanted.emplace_back(target, m);
-                const auto it = exits.find({target, m});
-                if (it == exits.end()) return m;   // not known yet: keeps the mode
-                return it->second ? *it->second : m;  // never returns: anything after is unreachable
+                const Seen now = saw.emplace_back(look({target, m}));
+                if (now.state == 0) return m;           // not known yet: keeps the mode
+                return now.state == 2 ? now.exit : m;   // never returns: anything after is unreachable
             };
             Summary s = summarise(boot, cfg.functions.at(c.first), c.second, exit_of);
+            seen[c] = std::move(saw);
             for (const Context& w : wanted)
                 if (contexts.try_emplace(w).second) changed = true;
             auto& slot = exits[c];

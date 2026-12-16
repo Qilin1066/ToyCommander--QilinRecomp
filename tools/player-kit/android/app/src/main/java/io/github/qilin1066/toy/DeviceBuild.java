@@ -80,7 +80,7 @@ final class DeviceBuild {
     }
 
     private static boolean kitComplete(Path kit) {
-        return presentFile(kit.resolve("runtime.a")) && presentFile(kit.resolve("builtins.a")) &&
+        return presentFile(kit.resolve("game.a")) && presentFile(kit.resolve("runtime.a")) && presentFile(kit.resolve("builtins.a")) &&
                presentFile(kit.resolve("sysroot/usr/lib").resolve(TRIPLE).resolve("33/crtbegin_so.o")) &&
                Files.isDirectory(kit.resolve("sysroot/usr/include/c++/v1")) &&
                Files.isDirectory(kit.resolve("clang/include")) && Files.isDirectory(kit.resolve("include"));
@@ -325,7 +325,8 @@ final class DeviceBuild {
                 "-z", "now", "-z", "relro", "-z", "max-page-size=16384", "-soname", "libmain.so",
                 "-o", output.toString(), apiLib.resolve("crtbegin_so.o").toString()));
             link.addAll(objects);
-            link.addAll(List.of("--whole-archive", kit.resolve("runtime.a").toString(),
+            // The game's archive and the shared runtime (package-android.py), as the kit's link check links them.
+            link.addAll(List.of("--whole-archive", kit.resolve("game.a").toString(), kit.resolve("runtime.a").toString(),
                 "--no-whole-archive", "-L" + apiLib, "-L" + abiLib,
                 "-landroid", "-llog", "-lOpenSLES", "--start-group", "-l:libc++_static.a",
                 "-l:libc++abi.a", "-l:libunwind.a", kit.resolve("builtins.a").toString(),

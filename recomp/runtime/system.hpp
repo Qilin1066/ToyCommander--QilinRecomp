@@ -70,5 +70,11 @@ void log(const char* format, ...) QILIN_PRINTF(1, 2);
 // as to stderr. Null until set (and on iPadOS, where stderr is the log).
 void set_log_file(std::FILE* file);
 std::FILE* log_file();
+// The build, "<title> QilinRecomp <version> (<system> <processor>)", which
+// the log starts with (dreamcast/src/program.cpp): the stop report and fatal
+// write it first, so a report pasted on its own still says which build it
+// came from. Set once, before the game starts; nothing until then.
+void set_build_line(const char* line);
+void write_build_line(std::FILE* out);
 
 }  // namespace qilin::rt

@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "lifter.hpp"
+#include "path.hpp"
 
 namespace qilin {
 
@@ -26,7 +27,8 @@ bool update_file(const std::filesystem::path& path, const std::string& content) 
     }
     std::ofstream out(path, std::ios::binary);
     out.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!out.flush()) throw std::runtime_error(std::format("cannot write {}", path.string()));
+    // (As UTF-8: path::string() is the ANSI code page on Windows, and throws for a folder named in other letters.)
+    if (!out.flush()) throw std::runtime_error(std::format("cannot write {}", utf8_path(path)));
     return true;
 }
 

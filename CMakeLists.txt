@@ -154,6 +154,15 @@ add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_tests)
 add_test(NAME qilin_tests COMMAND qilin_tests)
+# `qilin lift --files` takes a whole count (strtoul read "8x" as 8): checked before any file is read.
+add_test(NAME qilin_files_count_test COMMAND qilin lift no-such-boot-file.bin --out unused --files 8x)
+set_tests_properties(qilin_files_count_test PROPERTIES PASS_REGULAR_EXPRESSION "--files takes a count from 1 to 4096")
+# `--range` with its ends the wrong way round, refused before any file is read (it lifted nothing).
+add_test(NAME qilin_range_order_test COMMAND qilin lift no-such-boot-file.bin --out unused --range 8C020000-8C010000)
+set_tests_properties(qilin_range_order_test PROPERTIES PASS_REGULAR_EXPRESSION "the low end must be below the high end")
+# A mistyped command is named.
+add_test(NAME qilin_unknown_command_test COMMAND qilin lfit x)
+set_tests_properties(qilin_unknown_command_test PROPERTIES PASS_REGULAR_EXPRESSION "unknown command lfit")
 
 # The downloads' launcher (tools/player-kit/launcher, the same files in every
 # project: ADOPTING.md there): its core and tests here, its program further
@@ -333,6 +342,9 @@ function(qilin_game game title boot version)
         add_executable(${game}_shinobi_test shinobi/tests/shinobi_test.cpp)
         target_link_libraries(${game}_shinobi_test PRIVATE ${game}_game qilin_warnings)
         add_test(NAME ${game}_shinobi_test COMMAND ${game}_shinobi_test)
+        # Again on a fixed clock (QILIN_CLOCK), where the date, weekday and moon's age are known.
+        add_test(NAME ${game}_shinobi_fixed_clock_test COMMAND ${game}_shinobi_test)
+        set_tests_properties(${game}_shinobi_fixed_clock_test PROPERTIES ENVIRONMENT "QILIN_CLOCK=2000-11-30T12:00:00")
     endif()
 
     if(QILIN_PLAYER_KIT)

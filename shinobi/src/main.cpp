@@ -91,11 +91,21 @@ private:
     const qilin::gdrom::Disc& disc_;
 };
 
+// The end of a run that stopped, once the report is written. Where nobody sees stderr (an
+// iPad), the stop is also said on screen: without it the app vanished with no word, as it did
+// for a stop in a guest thread.
+[[noreturn]] void stopped() {
+#if defined(QILIN_IOS)
+    qilin::host::ios::show_fatal("The game reached something this port doesn't do yet.");
+#endif
+    rt::end(3);  // the sound mixer and the display's threads still run: no static destructors
+}
+
 int run(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
     if (argc != 2) {
-        std::fprintf(stderr, "usage: " QILIN_APP " <the game's disc image: .cue, .gdi or .chd>\n");
+        std::fprintf(stderr, "%s\nusage: " QILIN_APP " <the game's disc image: .cue, .gdi or .chd>\n", dreamcast::program::build_line());
         return 2;
     }
     dreamcast::program::open_log();
@@ -104,23 +114,27 @@ int run(int argc, char** argv) {
     // The host layer's fatal errors (Vulkan, SDL, the sound device) end the game as its own do.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal("%s", message); });
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
-    auto disc = qilin::gdrom::Disc::open(qilin::native_path(argv[1]));
-    if (!disc) rt::fatal("%s", disc.error().c_str());
+    // Each failure says which file it was and what to do: the reader's own message alone ("not
+    // a regular boot file: ...") didn't say that it was the disc image given that was the trouble.
+    const char* const image = argv[1];
+    auto disc = qilin::gdrom::Disc::open(qilin::native_path(image));
+    if (!disc) rt::fatal("can't open the disc image %s: %s. Give the game's .cue, .gdi or .chd, with its track files beside it.", image, disc.error().c_str());
     const auto ip = disc->bootstrap();
-    if (!ip) rt::fatal("%s", ip.error().c_str());
+    if (!ip) rt::fatal("%s isn't a Dreamcast disc image this port can read: %s", image, ip.error().c_str());
     const auto files = disc->files();
-    if (!files) rt::fatal("%s", files.error().c_str());
+    if (!files) rt::fatal("can't read the files on the disc image %s: %s", image, files.error().c_str());
     const qilin::gdrom::File* boot_entry = nullptr;
     for (const auto& f : *files)
         if (f.path == ip->boot_file) boot_entry = &f;
-    if (!boot_entry) rt::fatal("the disc has no %s, its boot file", ip->boot_file.c_str());
+    if (!boot_entry) rt::fatal("the disc image %s has no %s, its boot file", image, ip->boot_file.c_str());
     const auto bytes = disc->read_file(*boot_entry);
-    if (!bytes) rt::fatal("%s", bytes.error().c_str());
+    if (!bytes) rt::fatal("can't read %s from the disc image %s: %s", ip->boot_file.c_str(), image, bytes.error().c_str());
     const auto boot_file = qilin::BootFile::parse(*bytes);
-    if (!boot_file) rt::fatal("%s", boot_file.error().c_str());
+    if (!boot_file) rt::fatal("%s on the disc image %s: %s", ip->boot_file.c_str(), image, boot_file.error().c_str());
     if (boot_file->sha256 != rt::g_lifted_sha256)
-        rt::fatal("%s isn't the boot file this program was built from (SHA-256 %s, built from %s)", ip->boot_file.c_str(), boot_file->sha256.c_str(),
-                  rt::g_lifted_sha256);
+        rt::fatal("%s (\"%s\") isn't the disc this program was built from: its %s has SHA-256 %s, the program was built from %s. "
+                  "Start the game with the disc it was built from, or build it again from this one (the launcher's \"Choose your disc\").",
+                  image, ip->title.c_str(), ip->boot_file.c_str(), boot_file->sha256.c_str(), rt::g_lifted_sha256);
 
     // 4 GB of address space, RAM (16 MB) at its sixteen addresses; the game is linked to use the
     // cached view, 0x8C000000, and reaches the others through the bus (bus.cpp).
@@ -196,7 +210,7 @@ int run(int argc, char** argv) {
                 std::fprintf(out, "(in a guest thread of bu's thread library)\n");
                 rt::report(out, s, t);
             }
-            rt::end(3);
+            stopped();
         }
         if (std::FILE* log = rt::log_file()) {
             rt::report(log, s, &c);
@@ -249,10 +263,7 @@ int run(int argc, char** argv) {
                     for (uint32_t a = sp; a < kTop; a += 4) std::fprintf(stderr, "    %08X: %08X\n", a, rt::ld32(a));
             }
         }
-#if defined(QILIN_IOS)
-        qilin::host::ios::show_fatal("The game reached something this port doesn't do yet.");
-#endif
-        rt::end(3);  // the sound mixer and the display's threads still run: no static destructors
+        stopped();
     }
     rt::log("qilin_run: the game returned from main");
     rt::end(0);
@@ -324,6 +335,7 @@ char* g_args[3];
 
 int main(int argc, char** argv) {
     qilin::host::ios::start();
+    dreamcast::program::open_log();  // the build line first, even where no disc is found (run's call then does nothing)
     rt::on_fatal(qilin::host::ios::show_fatal);
     g_disc = disc_in_documents();
     if (qilin::host::ios::self_test()) {

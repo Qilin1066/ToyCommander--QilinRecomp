@@ -593,11 +593,11 @@ const Track* track_at(const Disc& disc, uint32_t sector, bool audio_gaps = false
         [](uint64_t s, const Track& track) { return s < track.file_start; });
     if (after != tracks.begin()) {
         const auto& track = *std::prev(after);
-        const uint64_t end = uint64_t{track.file_start} + track.sectors;
-        const uint64_t postgap_start = end + track.postgap_padding;
-        if (track.high_density == (sector >= kHighDensityStart) &&
-            (sector < end || (audio_gaps && track.audio && sector >= postgap_start &&
-                             sector < postgap_start + track.postgap))) return &track;
+        // An audio track's unstored sectors after its file (a CHD's padding
+        // before its postgap, then the postgap) are on the disc: silence.
+        const uint64_t end = audio_gaps && track.audio ? uint64_t{track.end_with_postgap()}
+                                                       : uint64_t{track.file_start} + track.sectors;
+        if (track.high_density == (sector >= kHighDensityStart) && sector < end) return &track;
     }
     // An unstored pregap is silence belonging to the next audio track.
     if (audio_gaps && after != tracks.end() &&
@@ -619,10 +619,7 @@ std::expected<void, std::string> check_range(const Disc& disc, uint32_t sector, 
         if (track->audio != audio)
             return fail("sector " + std::to_string(at) + " is in " + (track->audio ? "audio" : "data") +
                         " track " + std::to_string(track->number));
-        const uint64_t stored_end = uint64_t{track->file_start} + track->sectors;
-        const uint64_t postgap_start = stored_end + track->postgap_padding;
-        const bool contiguous = track->postgap_padding == 0 || at >= postgap_start;
-        at = std::min(end, audio && contiguous ? postgap_start + track->postgap : stored_end);
+        at = std::min(end, audio ? uint64_t{track->end_with_postgap()} : uint64_t{track->file_start} + track->sectors);
     }
     return {};
 }

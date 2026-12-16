@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "chain.hpp"
@@ -65,11 +67,20 @@ void deliver_pending(rt::Context& c) {
 constexpr uint32_t kFrameOffset = 150;
 
 // The data track's file stays open between reads (a file read in order
-// isn't opened or sought again), and a request is read whole, then copied
-// to the guest: into RAM in one copy, anywhere else a word at a time
-// through the bus.
+// isn't opened or sought again). A request into RAM is read straight into
+// it; anywhere else it is read whole, then copied a word at a time through
+// the bus. (Read into a buffer and copied, every byte loaded was copied
+// twice, and the buffer kept the largest request's size, megabytes, for the
+// rest of the run.)
 std::optional<qilin::gdrom::DataReader> g_reader;
-std::vector<uint8_t> g_sectors;
+
+// A disc image that can't be read mid-game (a track file moved, deleted or damaged since the
+// start, a drive unplugged): what went wrong, and what the player can do about it.
+[[noreturn]] void unreadable(const std::string& error) {
+    rt::fatal("the disc image can't be read (%s). Check that its files are all still there and "
+              "readable (a .cue's or .gdi's track files beside it), then start the game again.",
+              error.c_str());
+}
 
 uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
     if (!g_disc) rt::fatal("gdrom: no disc");
@@ -81,17 +92,17 @@ uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
     if (!rt::in_ram(to, bytes) && ((to & 3u) || uint64_t{to} + bytes > (uint64_t{1} << 32)))
         throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, to};
     if (!g_reader) g_reader.emplace(*g_disc);
-    g_sectors.resize(bytes);
-    if (auto r = g_reader->read(frame - kFrameOffset, count, g_sectors); !r) rt::fatal("gdrom: %s", r.error().c_str());
     if (rt::in_ram(to, bytes)) {
         rt::check(to, bytes);
-        std::memcpy(rt::g_mem + to, g_sectors.data(), bytes);
-    } else {
-        for (uint32_t i = 0; i < bytes; i += 4) {
-            uint32_t w;
-            std::memcpy(&w, g_sectors.data() + i, 4);
-            rt::st32(to + i, w);
-        }
+        if (auto r = g_reader->read(frame - kFrameOffset, count, std::span(rt::g_mem + to, bytes)); !r) unreadable(r.error());
+        return bytes;
+    }
+    std::vector<uint8_t> sectors(bytes);
+    if (auto r = g_reader->read(frame - kFrameOffset, count, sectors); !r) unreadable(r.error());
+    for (uint32_t i = 0; i < bytes; i += 4) {
+        uint32_t w;
+        std::memcpy(&w, sectors.data() + i, 4);
+        rt::st32(to + i, w);
     }
     return bytes;
 }
@@ -122,11 +133,10 @@ void write_toc(uint32_t area, uint32_t to) {
     for (uint32_t k = 0; k < 102; ++k) rt::st32(to + 4 * k, words[k]);
 }
 
-// 0x8C0C1520, call 0: sends command r4 with the parameter block at r5 and
-// returns the request's id, never 0 (0 is gdd's "not accepted").
 // The sub-channel's data in format 1, the Q channel's current position: 14
 // bytes, as the drive's command set lays them out. Byte 1 is the audio
-// status (0x11 playing, 0x12 paused, 0x15 nothing to report); bytes 2-3 the
+// status (0x11 playing, 0x12 paused, 0x13 played to its end, 0x15 nothing
+// to report); bytes 2-3 the
 // length, 14; byte 4 the track's control and address nibbles (as in the
 // table of contents: 0x01 for an audio track), 5 its number, 6 the index;
 // 7-9 the frame within the track and 11-13 the frame address on the disc,
@@ -166,6 +176,8 @@ uint32_t write_subcode(uint32_t format, uint32_t bytes, uint32_t to) {
     return 14;
 }
 
+// 0x8C0C1520, call 0: sends command r4 with the parameter block at r5 and
+// returns the request's id, never 0 (0 is gdd's "not accepted").
 void gd_send_command(rt::Context& c) {
     const uint32_t command = c.r[4];
     Request r{g_next_id++, 0};

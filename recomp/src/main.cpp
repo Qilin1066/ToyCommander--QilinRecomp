@@ -61,6 +61,7 @@
 #include "identify.hpp"
 #include "layout.hpp"
 #include "lift_output.hpp"
+#include "path.hpp"
 
 #ifndef QILIN_VERSION
 #define QILIN_VERSION "unknown"
@@ -199,17 +200,20 @@ int cmd_disc(const std::string& cue) {
 int cmd_extract(const std::string& cue, const std::string& out_dir) {
     const gdrom::Disc disc = open_disc(cue);
     const std::filesystem::path root = native_path(out_dir);
+    // Paths in messages as UTF-8, and the disc's names (UTF-8 text) made paths as UTF-8: on
+    // Windows path::string() and a path from a narrow string use the ANSI code page, which threw
+    // (after every file was written) for a folder named in other letters.
     const auto write = [](const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
         std::filesystem::create_directories(path.parent_path());
         std::ofstream f(path, std::ios::binary);
         f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!f.flush()) throw Failure{std::format("cannot write {}", path.string())};
+        if (!f.flush()) throw Failure{std::format("cannot write {}", utf8_path(path))};
     };
     std::filesystem::create_directories(root);
     write(root / "IP.BIN", must(disc.read(gdrom::kHighDensityStart, 16 * gdrom::kSectorData)));
     const std::vector<gdrom::File> files = must(disc.files());
-    for (const gdrom::File& f : files) write(root / "files" / f.path, must(disc.read_file(f)));
-    std::println("{} files and IP.BIN written to {}", files.size(), root.string());
+    for (const gdrom::File& f : files) write(root / "files" / native_path(f.path), must(disc.read_file(f)));
+    std::println("{} files and IP.BIN written to {}", files.size(), out_dir);
     return 0;
 }
 
@@ -327,19 +331,22 @@ int cmd_suspects(const std::string& path) {
 }
 
 int cmd_lift(const std::string& path, const std::string& out_dir, const std::optional<std::string>& range, bool orphans, unsigned files) {
+    LiftOptions options;
+    // Checked before the (seconds-long) analysis.
+    if (range) {
+        const size_t dash = range->find('-');
+        if (dash == std::string::npos) throw Failure{"--range takes lo-hi"};
+        options.range = std::pair(parse_address(range->substr(0, dash)), parse_address(range->substr(dash + 1)));
+        // Ends the wrong way round (or the same) would lift nothing, and say only "0 lifted".
+        if (options.range->first >= options.range->second) throw Failure{std::format("--range {}: the low end must be below the high end", *range)};
+    }
     const BootFile boot = load_boot(path);
     const Cfg cfg = analyse_boot(boot);
-    LiftOptions options;
     options.orphans = orphans;
     options.files = files;
     options.replaced = replaced_functions(boot.sha256);
     options.natives = native_footprints(boot.sha256);
     options.idle = idle_loops(boot.sha256);
-    if (range) {
-        const size_t dash = range->find('-');
-        if (dash == std::string::npos) throw Failure{"--range takes lo-hi"};
-        options.range = std::pair(parse_address(range->substr(0, dash)), parse_address(range->substr(dash + 1)));
-    }
     const LiftSummary sum = write_lifted(boot, cfg, layout(boot.sha256), native_path(out_dir), options, QILIN_VERSION);
     std::print("{}", sum.report.substr(0, sum.report.find('\n') + 1));
     for (const auto& [why, fns] : sum.failures) std::println("  {:5}  {}", fns.size(), why);
@@ -544,8 +551,10 @@ int run(int argc, char** argv) {
         if (!out_dir) throw Failure{"lift needs --out <dir>"};
         unsigned n = 0;
         if (files) {
-            n = static_cast<unsigned>(std::strtoul(files->c_str(), nullptr, 10));
-            if (n == 0 || n > 4096) throw Failure{"--files takes a count from 1 to 4096"};
+            // All of it a number (strtoul took "8x" as 8, and wrapped a large one into range).
+            const auto r = std::from_chars(files->data(), files->data() + files->size(), n);
+            if (r.ec != std::errc() || r.ptr != files->data() + files->size() || n == 0 || n > 4096)
+                throw Failure{"--files takes a count from 1 to 4096"};
         }
         return cmd_lift(input(), *out_dir, range, orphans, n);
     }
@@ -553,6 +562,8 @@ int run(int argc, char** argv) {
         if (pos.size() != 1) throw Failure{"disasm takes no file"};
         return cmd_disasm(pc ? parse_address(*pc) : kBootFileBase, out);
     }
+    // A mistyped command named, before the list of the right ones (which alone didn't say what was wrong).
+    std::println(stderr, "qilin: unknown command {}", command);
     return usage();
 }
 

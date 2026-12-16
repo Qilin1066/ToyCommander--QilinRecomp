@@ -3,7 +3,6 @@ package io.github.qilin1066.toy;
 import android.content.Context;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -23,14 +22,13 @@ final class DeviceRecipe {
             "identify", disc.getPath(), "--json", "--build", commander(context) ? "Toy Commander (USA)" : "Toy Racer (Europe)"));
     }
 
+    // qilin lifts the boot file straight from the disc image, as the desktop launcher's step does
+    // (tools/game.conf): `qilin extract` has no --file, so extracting it first stopped every build
+    // here ("unknown option --file").
     static void generate(Context context, File disc, Path kit, Path stage, Path output)
             throws IOException, InterruptedException {
-        Path extract = Files.createDirectory(stage.resolve("disc"));
         String qilin = DeviceBuild.tool(context, "qilin_lift").getPath();
-        String boot = commander(context) ? "1GUTH.BIN" : "1TOYRACE.BIN";
-        DeviceBuild.run(context, stage, "Disc extraction", List.of(qilin,
-            "extract", disc.getPath(), "--file", boot, "--out", extract.toString()));
         DeviceBuild.run(context, stage, "Game recompiler", List.of(qilin,
-            "lift", extract.resolve(boot).toString(), "--out", output.toString(), "--files", "24"));
+            "lift", disc.getPath(), "--out", output.toString(), "--files", "24"));
     }
 }
