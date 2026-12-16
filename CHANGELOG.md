@@ -6,6 +6,19 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+## [0.19.10] - 2026-12-16
+
+- Take controller and keyboard input in the settings menu every time it is opened, not only the first time (#11).
+- Keep the Screen Borders preview still when a border is set to zero (#6).
+- Put the build's version and platform on the first line of every log and crash report.
+- Tell the player what to do when the disc image is wrong, can't be opened at start-up or becomes unreadable mid-game, and name the image.
+- Show a message on iPad and iPhone when the game stops, instead of closing without one.
+- Fix the Android on-device build, which always failed at the disc-extraction step, and the garbled status text in the Android launcher.
+- Find `IP.BIN` and `disc.json` in an extracted disc folder whatever the case of their names.
+- Make preparing a disc more reliable: retry on Windows while another program briefly holds a file, stay safe when the same image is unpacked twice at once, and extract to Windows folders with names outside the system code page.
+- Prepare the game more than twice as fast, and read disc data straight into the game's memory without a second copy held for the whole run.
+- Log why Toy Racer stops when the game starts Dream Passport or another program.
+
 ## [0.19.9] - 2026-12-15
 
 - Ship both games in one download per platform, with one launcher and shared toolchain and runtime libraries.
