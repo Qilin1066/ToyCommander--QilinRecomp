@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage an Android APK that builds the player’s Toy Commander disc on-device."""
+"""Stage the Android APK that builds the player’s Toy Commander or Toy Racer disc on-device."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -18,7 +18,7 @@ ABIS = {
 }
 
 
-def package_device_builder(kit, build, compiler, ndk, game, abi="arm64-v8a"):
+def package_device_builder(kit, build, compiler, ndk, games, abi="arm64-v8a"):
     spec = ABIS[abi]
     with compiler.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != spec["zig"]:
@@ -53,10 +53,11 @@ def package_device_builder(kit, build, compiler, ndk, game, abi="arm64-v8a"):
             for path in sorted(source.rglob("*")):
                 if path.is_file():
                     archive.write(path, prefix + "/" + path.relative_to(source).as_posix())
-        # The game's archive and the runtime both games share, as player-kit.cmake lays them
+        # Each game's archive and the runtime both games share, as player-kit.cmake lays them
         # out (kit/lib<game>_kit.a, kit/libqilin_runtime.a since the combined release): the
-        # game is linked with both, as <game>_android_link_check is.
-        archive.write(build / "kit" / ("lib" + game + "_kit.a"), "game.a")
+        # disc's game is linked with both, as <game>_android_link_check is (DeviceBuild).
+        for game in games:
+            archive.write(build / "kit" / ("lib" + game + "_kit.a"), f"games/{game}.a")
         archive.write(build / "kit" / "libqilin_runtime.a", "runtime.a")
         archive.write(clang / f"lib/linux/libclang_rt.builtins-{spec['clang_arch']}-android.a", "builtins.a")
         # The self-test's code (DeviceBuild.selfTest): the recompiler has no test-program mode.
@@ -78,7 +79,7 @@ def main():
     parser.add_argument("--ndk", type=Path, required=True)
     parser.add_argument("--device-zig", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--game", choices=("toycommander", "toyracer"), required=True)
+    parser.add_argument("--games", nargs="+", choices=("toycommander", "toyracer"), required=True)
     parser.add_argument("--abi", choices=sorted(ABIS), default="arm64-v8a")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
@@ -101,7 +102,7 @@ def main():
             "zipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\n", encoding="utf-8")
         shutil.copytree(args.licenses, kit / "LICENSES")
         shutil.copy2(root / "LICENSE", kit / "LICENSE.txt")
-        package_device_builder(kit, args.build, args.device_zig, args.ndk, args.game, args.abi)
+        package_device_builder(kit, args.build, args.device_zig, args.ndk, args.games, args.abi)
         kit.rename(args.output)
     print(args.output)
 

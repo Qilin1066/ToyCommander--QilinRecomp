@@ -89,13 +89,15 @@ You need 64-bit Windows 10 or 11, a graphics driver with Vulkan 1.3 (any recent 
 
 **On Android:**
 
-Each release also has `ToyCommander--QilinRecomp-…-toycommander-android.apk` and `…-toyracer-android.apk`, one app per game, for a 64-bit ARM phone or tablet with Android 13 or later and a Vulkan 1.3 driver. The app builds the game on the device itself; no PC is needed.
+Each release also has `ToyCommander--QilinRecomp-…-android.apk`, one app for both games, as the desktop download is, for a 64-bit ARM phone or tablet with Android 13 or later and a Vulkan 1.3 driver. The app builds the game on the device itself; no PC is needed.
 
 1. Download the APK on the device and open it (allow your browser or file manager to install apps when Android asks). If you installed an earlier preview APK, uninstall it first: the release APKs are signed with the project's own key, the same for every release, so later updates install over them.
-2. Open the app and choose your disc: **Choose game (CHD file)** for a `.chd`, or **Choose a GDI or CUE folder** for a folder holding the `.gdi` or `.cue` and its track files. It's copied into the app.
-3. Tap **Build game**: the app recompiles and compiles the game on the device (it takes a while), then **Play**. Connect a game controller to play.
+2. Open the app and choose your disc: **Choose game (CHD file)** for a `.chd`, or **Choose a GDI or CUE folder** for a folder holding the `.gdi` or `.cue` and its track files. It's copied into the app, which tells which game it is.
+3. Tap **Build Toy Commander** (or **Build Toy Racer**): the app recompiles and compiles the game on the device (it takes a while), then **Play Toy Commander** (or **Play Toy Racer**). Connect a game controller to play. If you have both discs, choose the other one too: each game keeps its own build and saves.
 
-The APKs are built by `.github/workflows/android-apk.yml` (`tools/player-kit/build-android-apk.sh`, the app in `tools/player-kit/android/`), which also runs the on-device toolchain in an Android emulator before each release.
+**If you had the earlier per-game apps** (releases up to 0.20.0 had a Toy Commander app and a Toy Racer app): the new app installs over the Toy Commander app and keeps its saves and its disc (tap **Build Toy Commander** once, as after any update). The old Toy Racer app is a separate app and isn't replaced. Android keeps each app's saves private to it, so they can't be moved into the new app: keep the old Toy Racer app installed for as long as you want its saves (it still plays, but gets no updates); uninstalling it deletes them. Toy Racer in the new app starts with fresh saves.
+
+The APK is built by `.github/workflows/android-apk.yml` (`tools/player-kit/build-android-apk.sh`, the app in `tools/player-kit/android/`), which also runs the on-device toolchain in an Android emulator before each release.
 
 ### From the source
 

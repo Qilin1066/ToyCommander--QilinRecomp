@@ -19,17 +19,22 @@ import java.io.OutputStream;
 
 public final class LauncherActivity extends Activity {
     private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_FOLDER = 3;
-    private Button play, choose, chooseFolder, log;
+    private Button choose, chooseFolder, log;
+    // Each game's Build or Play button (DeviceRecipe.GAMES), shown once its disc is imported.
+    private final java.util.List<Button> games = new java.util.ArrayList<>();
     private boolean copying;
     private TextView status;
-    // The imported disc: a folder holding a CHD, or a GDI or CUE sheet with its tracks.
-    static File discFile(Context c) {
-        return DiscSet.image(DeviceBuild.importedImage(c, importDestination(c)));
+    // A game's imported disc: a folder holding a CHD, or a GDI or CUE sheet with its tracks.
+    static File discFile(Context c, String game) {
+        return DiscSet.image(DeviceBuild.importedImage(c, game, importDestination(c, game)));
     }
-    private static File importDestination(Context c) {
+    private static File discs(Context c) {
         File dir = c.getExternalFilesDir(null);
-        return new File(dir != null ? dir : c.getFilesDir(), "disc");
+        return dir != null ? dir : c.getFilesDir();
     }
+    private static File importDestination(Context c, String game) { return new File(discs(c), game + "/disc"); }
+    // A chosen disc's copy, until it is told which game it is (DeviceBuild.importDisc).
+    private static File incoming(Context c) { return new File(discs(c), "disc.incoming"); }
     private boolean hasVulkan13() {
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
             if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name) && f.version >= 0x00403000) return true;
@@ -37,6 +42,8 @@ public final class LauncherActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // The Toy Commander app before this one held both games: its disc becomes Toy Commander's.
+        DeviceBuild.adoptSingleGameInstall(this, new File(discs(this), "disc"), importDestination(this, DeviceRecipe.GAMES.get(0)));
         LinearLayout view = new LinearLayout(this);
         view.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
@@ -50,8 +57,9 @@ public final class LauncherActivity extends Activity {
         status = new TextView(this); status.setTextSize(18);
         status.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(status);
         TextView instruction = new TextView(this);
-        instruction.setText("Choose your own disc of " + getString(R.string.app_name) + ": a CHD file, or a folder holding "
-            + "its GDI or CUE file and the track files. Then build the game on this device. Toy Commander's "
+        instruction.setText("Choose your own disc of Toy Commander or Toy Racer: a CHD file, or a folder holding "
+            + "its GDI or CUE file and the track files. The app tells which game it is; then build that game on this "
+            + "device. With both discs, add each: every game keeps its own build and saves. Toy Commander's "
             + "USA disc and Toy Racer's European one are checked: another release is built unchecked and may "
             + "stop early. Connect a game controller to play.");
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
@@ -63,11 +71,13 @@ public final class LauncherActivity extends Activity {
         chooseFolder = new Button(this); chooseFolder.setAllCaps(false);
         chooseFolder.setText("Choose a GDI or CUE folder"); view.addView(chooseFolder);
         chooseFolder.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT_FOLDER));
-        play = new Button(this); play.setText("Play"); play.setAllCaps(false); view.addView(play);
-        play.setOnClickListener(v -> {
-            if (DeviceBuild.ready(this)) startActivity(new Intent(this, GameActivity.class));
-            else buildGame();
-        });
+        for (String game : DeviceRecipe.GAMES) {
+            Button play = new Button(this); play.setAllCaps(false); view.addView(play); games.add(play);
+            play.setOnClickListener(v -> {
+                if (DeviceBuild.ready(this, game)) startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.GAME, game));
+                else buildGame(game);
+            });
+        }
         log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Build or start the game first."); return; }
@@ -99,34 +109,42 @@ public final class LauncherActivity extends Activity {
             runOnUiThread(() -> { copying = false; update(); status.setText(shown); });
         }, "self-test").start();
     }
+    // The newest of the build log and the games' own logs: the one the last "See the build log", or
+    // the game last played, meant.
     private File logFile() {
-        File game = new File(getFilesDir(), "qilin/" + getString(R.string.qilin_game)
-            + "/" + getString(R.string.qilin_game) + ".log");
-        File build = DeviceBuild.log(this);
-        // A failed disc check or build after the game was played is written to the build log:
-        // the newer of the two is the one the last "See the build log" meant.
-        if (build.isFile() && game.isFile() && build.lastModified() > game.lastModified()) return build;
-        return !DeviceBuild.installed(this) || game.isFile() && DeviceBuild.ready(this)
-            ? game : build;
+        File newest = DeviceBuild.log(this);
+        for (String game : DeviceRecipe.GAMES) {
+            File log = new File(getFilesDir(), "qilin/" + game + "/" + game + ".log");
+            if (log.isFile() && (!newest.isFile() || log.lastModified() > newest.lastModified())) newest = log;
+        }
+        return newest;
     }
     private void update() {
         choose.setEnabled(!copying); chooseFolder.setEnabled(!copying); log.setEnabled(!copying);
-        if (copying) { play.setEnabled(false); return; }
+        if (copying) { for (Button play : games) play.setEnabled(false); return; }
         boolean supported = hasVulkan13();
-        boolean imported = discFile(this).isFile();
-        boolean ready = imported && DeviceBuild.ready(this);
+        int imported = 0, ready = 0;
+        for (int i = 0; i < games.size(); ++i) {
+            String game = DeviceRecipe.GAMES.get(i);
+            boolean has = discFile(this, game).isFile();
+            boolean built = has && DeviceBuild.ready(this, game);
+            if (has) ++imported;
+            if (built) ++ready;
+            Button play = games.get(i);
+            play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
+            play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
+            play.setEnabled(supported && has);
+        }
         status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
-            : ready ? "Ready to play" : imported ? "Ready to build your game" : "Choose your game to get started");
-        choose.setText(discFile(this).isFile() ? "Change game (CHD file)" : "Choose game (CHD file)");
-        play.setText(DeviceBuild.installed(this) && !ready ? "Build game" : "Play");
-        play.setEnabled(supported && imported);
+            : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
+        choose.setText(imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)");
     }
-    private void buildGame() {
+    private void buildGame(String game) {
         copying = true;
         update();
         new Thread(() -> {
             try {
-                DeviceBuild.build(this, value -> runOnUiThread(() -> status.setText(value)));
+                DeviceBuild.build(this, game, value -> runOnUiThread(() -> status.setText(value)));
                 runOnUiThread(() -> { copying = false; update(); });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -153,15 +171,16 @@ public final class LauncherActivity extends Activity {
         new Thread(() -> {
             try {
                 if (request == IMPORT_FOLDER) {
-                    DeviceBuild.importImage(this, importDestination(this), "disc.importing", temporary -> {
+                    DeviceBuild.importDisc(this, incoming(this), game -> importDestination(this, game), "disc.importing", temporary -> {
                         DiscSet.copyFolder(getContentResolver(), uri, temporary, copied -> {
                             long mb = copied / (1024 * 1024);
                             runOnUiThread(() -> status.setText("Preparing your game… " + mb + " MB copied"));
                         });
-                        if (DeviceBuild.installed(this)) DeviceBuild.checkDisc(this, DiscSet.image(temporary));
+                        runOnUiThread(() -> status.setText("Checking which game it is…"));
+                        return DiscSet.image(temporary);
                     });
                 } else if (request == IMPORT) {
-                    DeviceBuild.importImage(this, importDestination(this), "disc.importing", folder -> {
+                    DeviceBuild.importDisc(this, incoming(this), game -> importDestination(this, game), "disc.importing", folder -> {
                         if (!folder.mkdir()) throw new java.io.IOException("Cannot create the game folder.");
                         File temporary = new File(folder, "disc.chd");
                         try (InputStream in = getContentResolver().openInputStream(uri);
@@ -183,7 +202,8 @@ public final class LauncherActivity extends Activity {
                                 throw new java.io.IOException("That file isn't a CHD disc image. For a GDI or CUE disc, "
                                     + "use \"Choose a GDI or CUE folder\" and pick the folder holding it and its track files.");
                         }
-                        if (DeviceBuild.installed(this)) DeviceBuild.checkDisc(this, temporary);
+                        runOnUiThread(() -> status.setText("Checking which game it is…"));
+                        return temporary;
                     });
                 } else if (request == EXPORT_LOG) {
                     try (InputStream in = new FileInputStream(logFile());

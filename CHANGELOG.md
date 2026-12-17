@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Android: one APK for both games, `ToyCommander--QilinRecomp-<version>-android.apk`, instead of one per game, as the desktop download is (one build per release instead of two). Choose a disc and the app tells which game it is (`qilin identify`, each game's build in turn, as the desktop launcher does); with both discs it holds both games, each with its own build and saves (`files/qilin/toycommander`, `files/qilin/toyracer`). It keeps the Toy Commander app's id (`io.github.qilin1066.toycommander.device`), so it installs over that app and keeps its saves and its disc. The earlier Toy Racer app (`io.github.qilin1066.toyracer.device`) is a separate app and is not replaced: Android keeps its saves private to it, so keep it installed for as long as you want them (uninstalling it deletes them); Toy Racer in the new app starts fresh. README "On Android" says so.
+
 ## [0.20.0] - 2026-12-17
 
 - Another region's or version's disc of Toy Commander or Toy Racer (its bootstrap names the game) is now taken by the launcher, as that game: `qilin identify` answers it as "a release of the game this port hasn't been checked with, so it is built unchecked" (exit 0, `"checked": false`) with its title, product, version, boot file, the boot file's and IP.BIN's SHA-256 and where to report it, instead of refusing it; the download's step (desktop and Android) passes `--unchecked` to `qilin lift`, which a known build ignores. Its saves go to that game's memory card. README "Your disc" has a new "Other versions" paragraph.
