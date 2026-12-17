@@ -37,6 +37,8 @@ struct KnownBuild {
     std::string_view product;  // the disc's product number
     std::string_view version;  // the disc's version
     std::string_view title;
+    std::string_view ip_title;  // the game's title as the bootstrap gives it ("TOY COMMANDER"): another release's has it too
+    std::string_view issues;    // where a player reports an unchecked release (the project's issues page)
 };
 const KnownBuild* known_build(std::string_view sha256_hex);
 std::span<const KnownBuild> known_builds();

@@ -1436,14 +1436,19 @@ void test_identify() {
         for (size_t i = 0; i < boot.size(); ++i) boot[i] = static_cast<uint8_t>(i * 3 + 1);  // FakeDisc's track 3, sector 19
         boot_sha = sha256_hex(boot);
     }
+    const std::string_view zero = "0000000000000000000000000000000000000000000000000000000000000000";
     const KnownBuild builds[] = {
-        {boot_sha, "T-00000", "V1.000", "Fixture (World)"},
-        {"0000000000000000000000000000000000000000000000000000000000000000", "T-99999", "V2.010", "Other Game (Europe)"},
+        {boot_sha, "T-00000", "V1.000", "Fixture (World)", "", ""},
+        {zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""},
     };
     const KnownBuild other_first[] = {
-        {"0000000000000000000000000000000000000000000000000000000000000000", "T-00000", "V1.000", "Fixture (World)"},
-        {boot_sha, "T-99999", "V2.010", "Other Game (Europe)"},
+        {zero, "T-00000", "V1.000", "Fixture (World)", "", ""},
+        {boot_sha, "T-99999", "V2.010", "Other Game (Europe)", "", ""},
     };
+    // Another release of a known game: the bootstrap's title, or its product number's family.
+    const KnownBuild by_title[] = {{zero, "MK-51000", "V1.000", "Fixture (USA)", "A Synthetic  Disc", "https://example.invalid/issues"}};
+    const KnownBuild by_product[] = {{zero, "T-00000", "V1.000", "Fixture (USA)", "ANOTHER GAME", ""}};
+    const KnownBuild two_games[] = {{zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""}, by_title[0]};
     {
         FakeDisc fake(2048);
         const Identity right = identify(fake.cue(), "Fixture (World)", builds);
@@ -1458,17 +1463,44 @@ void test_identify() {
         // A version nobody knows: what the bootstrap says, and what's needed.
         const Identity unknown = identify(fake.cue(), "Other Game (Europe)", std::span(builds + 1, 1));
         CHECK(!unknown.ok && unknown.code == 3 && unknown.title == "A SYNTHETIC DISC" && unknown.id == "T-00000" && unknown.version == "1.000");
-        CHECK(unknown.message == "This disc isn't a version this download knows. Its bootstrap says it is A SYNTHETIC DISC, product T-00000, "
-                                 "version 1.000. This download is for Other Game (Europe), T-99999 version 2.010.");
+        CHECK(unknown.message == "This disc isn't a version this download knows. It is a .cue image whose bootstrap says it is A SYNTHETIC "
+                                 "DISC, product T-00000, version 1.000, regions Japan, USA and Europe. This download is for Other Game "
+                                 "(Europe), T-99999 version 2.010.");
+        // Without --build: every build this download is for.
+        const Identity unknown_any = identify(fake.cue(), "", std::span(builds + 1, 1));
+        CHECK(unknown_any.code == 3 && unknown_any.message.ends_with("Europe. This download is for Other Game (Europe), T-99999 version 2.010."));
         // The boot file itself (a developer's), and a build the kit names wrongly.
         const Identity none = identify(fake.dir / "t3.bin", "", builds);
         CHECK(!none.ok && none.code == 3 && none.message.starts_with("This boot file isn't a version this download knows (SHA-256 "));
+        CHECK(none.message.ends_with("). This download is for Fixture (World), T-00000 version 1.000 or Other Game (Europe), T-99999 version 2.010."));
         CHECK(identify(fake.cue(), "No Such Build", builds).code == 2);
+        // Another release of a known game, built unchecked: exit 0, "checked": false, and the
+        // hashes to report.
+        const Identity unchecked = identify(fake.cue(), "Fixture (USA)", by_title);
+        CHECK(unchecked.ok && unchecked.code == 0 && !unchecked.checked && unchecked.title == "Fixture (Japan, USA and Europe)" &&
+              unchecked.id == "T-00000" && unchecked.version == "1.000");
+        CHECK(unchecked.message.starts_with("This is Fixture (Japan, USA and Europe), T-00000 version 1.000 (1ST_READ.BIN): a release of "
+                                            "the game this port hasn't been checked with, so it is built unchecked."));
+        CHECK(unchecked.message.ends_with("please report it at https://example.invalid/issues, with the game's message or with these: " +
+                                          unchecked.report + "."));
+        // (This fixture's IP.BIN sectors after the first have no sector headers: "(unreadable)".)
+        CHECK(unchecked.report == "1ST_READ.BIN SHA-256 " + boot_sha + ", IP.BIN SHA-256 (unreadable)");
+        CHECK(to_json(unchecked).ends_with(", \"checked\": false}\n"));
+        CHECK(identify(fake.cue(), "", by_title).code == 0);
+        const Identity by_number = identify(fake.cue(), "Fixture (USA)", by_product);
+        CHECK(by_number.code == 0 && !by_number.checked && by_number.message.contains("please report it, with the game's message"));
+        // Another game wanted: what this one is, exit 3.
+        const Identity elsewise = identify(fake.cue(), "Other Game (Europe)", two_games);
+        CHECK(!elsewise.ok && elsewise.code == 3 && elsewise.title == "Fixture (Japan, USA and Europe)");
+        CHECK(elsewise.message == "This is Fixture (Japan, USA and Europe), T-00000 version 1.000, a release this port hasn't been "
+                                  "checked with. This download is for Other Game (Europe), T-99999 version 2.010.");
+        // The boot file alone names no game: not taken unchecked.
+        CHECK(identify(fake.dir / "t3.bin", "Fixture (USA)", by_title).code == 3);
         // The JSON: one object, the message escaped.
         Identity quoted = right;
         quoted.message = "a \"quote\"\\ and\na line";
         CHECK(to_json(quoted) == "{\"ok\": true, \"title\": \"Fixture (World)\", \"id\": \"T-00000\", \"version\": \"1.000\", "
-                                 "\"message\": \"a \\\"quote\\\"\\\\ and\\na line\"}\n");
+                                 "\"message\": \"a \\\"quote\\\"\\\\ and\\na line\", \"checked\": true}\n");
         CHECK(to_json(Identity{}).starts_with("{\"ok\": false, "));
     }
     {

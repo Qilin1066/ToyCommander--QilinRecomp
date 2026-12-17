@@ -10,14 +10,17 @@ namespace qilin {
 
 namespace {
 
+// Where a player reports a release of either game that isn't one of these (built unchecked).
+constexpr std::string_view kIssues = "https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues";
+
 constexpr KnownBuild kKnownBuilds[] = {
     // USA (En,Fr,De,Es). Product number, version and date as the disc's
     // bootstrap sector gives them; docs/disc-analysis.md has what was checked.
     {"ee68a326da964fec5892b7226311f2293fd3a0bbf5bac496ec82991964d49bbd", "MK-57020", "V1.022",
-     "Toy Commander (USA)"},
+     "Toy Commander (USA)", "TOY COMMANDER", kIssues},
     // Toy Racer, Europe (En,Fr,De,Es): `1TOYRACE.BIN`.
     {"da29a065f9db779f0c95d778de36c019848b211ad93a667244bf58e9a10ee5d4", "MK-5114950", "V1.050",
-     "Toy Racer (Europe)"},
+     "Toy Racer (Europe)", "TOY RACER", kIssues},
 };
 
 std::string hex32(uint32_t v) {

@@ -127,6 +127,7 @@ void report(std::FILE* out, const Stop& s, const Context* c) {
         else std::fprintf(out, "  pr  %08X (in fn_%08X)", c->pr, function_containing(c->pr));
         std::fprintf(out, "  gbr %08X  sr %08X  t %u  fpscr %08X  fpul %08X\n", c->gbr, c->sr, c->t, c->fpscr, c->fpul);
     }
+    write_report_note(out);
 }
 
 namespace {
@@ -162,6 +163,7 @@ namespace {
 void (*g_show_fatal)(const char*) = nullptr;
 std::atomic<std::FILE*> g_log_file{nullptr};
 const char* g_build_line = nullptr;
+const char* g_report_note = nullptr;
 }
 
 void on_fatal(void (*show)(const char* message)) { g_show_fatal = show; }
@@ -170,6 +172,10 @@ void set_log_file(std::FILE* file) { g_log_file.store(file, std::memory_order_re
 std::FILE* log_file() { return g_log_file.load(std::memory_order_acquire); }
 
 void set_build_line(const char* line) { g_build_line = line; }
+void set_report_note(const char* note) { g_report_note = note; }
+void write_report_note(std::FILE* out) {
+    if (g_report_note) std::fprintf(out, "%s\n", g_report_note);
+}
 void write_build_line(std::FILE* out) {
     if (g_build_line) std::fprintf(out, "%s\n", g_build_line);
 }
@@ -191,12 +197,14 @@ void fatal(const char* format, ...) {
         std::fputs("qilin_run: ", f);
         std::vfprintf(f, format, again);
         std::fputc('\n', f);
+        write_report_note(f);
         va_end(again);
     }
     write_build_line(stderr);
     std::fputs("qilin_run: ", stderr);
     std::vfprintf(stderr, format, args);
     std::fputc('\n', stderr);
+    write_report_note(stderr);
     va_end(args);
     if (g_show_fatal) {
         std::fflush(nullptr);

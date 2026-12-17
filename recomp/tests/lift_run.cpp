@@ -4,6 +4,7 @@
 // from the instructions' definitions in Hitachi's SH-4 manual. Built with
 // QILIN_CHECKED_MEMORY, so a stray access stops instead of corrupting.
 // No game data.
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cinttypes>
@@ -289,23 +290,42 @@ void test_interrupt_poll() {
 void test_idle_wait() {
     namespace rt = qilin::rt;
     using clock = std::chrono::steady_clock;
+    // Each timing is against a control the host delays alike, interleaved with it, the quickest of five of each:
+    // under load (a computer busy with builds) every call can come back hundreds of milliseconds late, so a bound
+    // on the time alone failed; a wait that ignored its bound or a pending interrupt is still slow every time.
+    const auto over_control = [](auto call, auto control) {
+        auto best = clock::duration::max(), best_control = clock::duration::max();
+        for (int i = 0; i < 5; ++i) {
+            auto t0 = clock::now();
+            control();
+            best_control = std::min(best_control, clock::now() - t0);
+            t0 = clock::now();
+            call();
+            best = std::min(best, clock::now() - t0);
+        }
+        const auto over = best > best_control ? best - best_control : clock::duration::zero();
+        std::printf("  (%.3f ms, control %.3f ms)\n", std::chrono::duration<double, std::milli>(best).count(),
+                    std::chrono::duration<double, std::milli>(best_control).count());
+        return over;
+    };
     rt::g_irq_pending.store(false);
-    auto t0 = clock::now();
-    rt::idle_wait();
-    const auto bounded = clock::now() - t0;
+    // Against a plain 2 ms sleep (idle_wait's bound).
+    const auto bounded = over_control([] { rt::idle_wait(); }, [] { std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
     eq("idle_wait returns by its bound", bounded < std::chrono::milliseconds(200) ? 1u : 0u, 1u);
     eq("idle_wait without an interrupt: none pending", rt::g_irq_pending.load() ? 1u : 0u, 0u);
     std::thread raiser([] {
         std::this_thread::sleep_for(std::chrono::microseconds(500));
         rt::request_irq_poll();
     });
-    // Long enough waits that the raise lands in one of them.
-    for (int k = 0; k < 100 && !rt::g_irq_pending.load(); ++k) rt::idle_wait();
+    // Waits until the raise lands in one of them (30 s bounds a hang: 100 waits, about 200 ms, could pass before
+    // the raiser got a core under load).
+    for (const auto until = clock::now() + std::chrono::seconds(30); !rt::g_irq_pending.load() && clock::now() < until;)
+        rt::idle_wait();
     raiser.join();
     eq("request_irq_poll: pending, the sleeper woken", rt::g_irq_pending.load() ? 1u : 0u, 1u);
-    t0 = clock::now();
-    rt::idle_wait();  // pending: no sleep
-    eq("idle_wait with one pending returns at once", clock::now() - t0 < std::chrono::milliseconds(50) ? 1u : 0u, 1u);
+    // Pending: no sleep, against a call that does nothing.
+    const auto at_once = over_control([] { rt::idle_wait(); }, [] {});
+    eq("idle_wait with one pending returns at once", at_once < std::chrono::milliseconds(50) ? 1u : 0u, 1u);
     rt::g_irq_pending.store(false);
 }
 

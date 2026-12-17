@@ -175,6 +175,8 @@ int main(int argc,char** argv) {
         if(bool(disc)!=valid){++failed;std::fprintf(stderr,"FAIL %s: %s\n",name,disc?"accepted":disc.error().c_str());}
     };
     check("plain.gdi",gdi,true);check("plain.cue",cue,true);
+    // A track name that isn't UTF-8 (a sheet saved in a legacy code page): an error, not an exception.
+    check("legacy.cue",std::string(cue).replace(cue.find("three.bin"),9,"thr\xE9" "e.bin"),false);
     {
         std::ofstream audio(root / "pregap.bin", std::ios::binary);
         audio.put(11);

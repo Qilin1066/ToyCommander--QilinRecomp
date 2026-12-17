@@ -10,7 +10,9 @@ To move from a separate release, download this kit manually and copy
 the corresponding game directory from the old data\ directory.
 
 Select the game you want and choose its disc, or drag the file onto the
-launcher. Supported releases: @RELEASE@. A .chd is a single file.
+launcher. Supported releases: @RELEASE@. Another release of either game
+is built unchecked: it may stop early, and its message says what to report.
+A .chd is a single file.
 For .cue and .gdi dumps, keep all tracks beside the descriptor. You can
 set up either game first and add the other later.
 
@@ -21,8 +23,9 @@ and updates. Check for updates fetches the combined release.
 
 Use a controller or the keyboard. F1, Esc, or Back + Start opens
 settings. Alt+Enter or F11 toggles full screen. F9 captures pictures,
-logs and settings for a bug report. The launcher's work directory
-contains build.log, run.log and run-errors.log.
+logs and settings for a bug report. Each game's work folder
+(work\toycommander and work\toyracer, beside the launcher) contains
+build.log, run.log and run-errors.log.
 
 Keyboard controls
   Analog stick: arrow keys

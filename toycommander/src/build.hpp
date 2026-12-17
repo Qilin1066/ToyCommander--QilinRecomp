@@ -2,6 +2,8 @@
 // the shared Shinobi replacements work on are (shinobi/src/shinobi_build.hpp).
 #pragma once
 
+#include <cstdint>
+
 #include "natives.hpp"
 #include "shinobi_build.hpp"
 
@@ -89,3 +91,25 @@ inline constexpr Build kBuild{
 inline void provide_game_natives() { toycommander::provide_natives(); }
 
 }  // namespace shinobi
+
+namespace toycommander {
+
+// Where this build keeps what the port's own parts (game.cpp) read and change.
+struct GamePlaces {
+    uint32_t state;            // the screen mode's state word: 1 widened
+    uint32_t flags;            // the mission loop's flags (bit 1 play, 3 in a mission, 4 pause, 7/8 enter/leave)
+    uint32_t factor;           // the widening the projection reads and new cameras take (float)
+    uint32_t cameras;          // the four camera records
+    uint32_t camera_size;
+    uint32_t always;           // a value the screen mode switch always scales
+    uint32_t sometimes;        // and one it scales while flags' bit 3 is set
+    uint32_t menu;             // the menu system's page bits (0x800: Screen Borders)
+    uint32_t borders_depth;    // the Screen Borders page's frame depth (float)
+};
+inline constexpr GamePlaces kGame{
+    .state = 0x8C0A410Cu, .flags = 0x8C0A4110u, .factor = 0x8C0A4120u,
+    .cameras = 0x8C0D5904u, .camera_size = 0x26Cu, .always = 0x8C0C766Cu, .sometimes = 0x8C0C7408u,
+    .menu = 0x8C0A5A6Cu, .borders_depth = 0x8C028240u,
+};
+
+}  // namespace toycommander

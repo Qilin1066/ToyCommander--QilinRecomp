@@ -41,6 +41,7 @@
 #include "pvr.hpp"
 #include "rtc.hpp"
 #include "sh4.hpp"
+#include "sha256.hpp"
 #include "sound.hpp"
 #include "system.hpp"
 #include "ta.hpp"
@@ -135,6 +136,18 @@ int run(int argc, char** argv) {
         rt::fatal("%s (\"%s\") isn't the disc this program was built from: its %s has SHA-256 %s, the program was built from %s. "
                   "Start the game with the disc it was built from, or build it again from this one (the launcher's \"Choose your disc\").",
                   image, ip->title.c_str(), ip->boot_file.c_str(), boot_file->sha256.c_str(), rt::g_lifted_sha256);
+    // Another build of the game than the port's (qilin lift --unchecked made it): every stop says
+    // what it is and what to report. Shinobi's replacements are this build's (build.hpp), at
+    // addresses another build has other code at, so they aren't registered for it.
+    const bool unchecked = qilin::known_build(boot_file->sha256) == nullptr;
+    if (unchecked) {
+        // IP.BIN: the first 16 sectors of the high-density area (sector 45000).
+        const auto ip_bin = disc->read(45000, 16 * 2048);
+        static const std::string ip_sha256 = ip_bin ? qilin::sha256_hex(*ip_bin) : std::string("(unreadable)");
+        dreamcast::program::set_unchecked({.game = QILIN_APP_TITLE, .title = ip->title, .product = ip->product, .version = ip->version,
+                                           .boot_file = ip->boot_file, .boot_sha256 = boot_file->sha256, .ip_sha256 = ip_sha256,
+                                           .issues = "https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues"});
+    }
 
     // 4 GB of address space, RAM (16 MB) at its sixteen addresses; the game is linked to use the
     // cached view, 0x8C000000, and reaches the others through the bus (bus.cpp).
@@ -146,12 +159,14 @@ int run(int argc, char** argv) {
     rt::g_region_count = 1;
 #endif
     rt::host_fp_setup();
-    shinobi::provide_game_natives();
-    shinobi::provide_library();
-    shinobi::provide_gdrom_bios();
-    shinobi::provide_chain();
-    shinobi::provide_rtc();
-    shinobi::provide_threads();
+    if (!unchecked) {
+        shinobi::provide_game_natives();
+        shinobi::provide_library();
+        shinobi::provide_gdrom_bios();
+        shinobi::provide_chain();
+        shinobi::provide_rtc();
+        shinobi::provide_threads();
+    }
     shinobi::insert_disc(*disc);
     dreamcast::map_pvr();
     dreamcast::ta::map();
@@ -202,7 +217,7 @@ int run(int argc, char** argv) {
         }).detach();
     }
     try {
-        shinobi::boot(c, boot_file->image());
+        shinobi::boot(c, boot_file->image(), unchecked);
     } catch (const rt::Stop& s) {
         if (const rt::Context* t = shinobi::thread_stop_context()) {
             for (std::FILE* out : {stderr, rt::log_file()}) {  // (and into the log file)

@@ -49,8 +49,9 @@ public final class LauncherActivity extends Activity {
         status = new TextView(this); status.setTextSize(18);
         status.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(status);
         TextView instruction = new TextView(this);
-        instruction.setText("Choose your own supported CHD disc image and build the game on this device. "
-            + "Connect a game controller to play.");
+        instruction.setText("Choose your own CHD disc image and build the game on this device. Toy Commander's "
+            + "USA disc and Toy Racer's European one are checked: another release is built unchecked and may "
+            + "stop early. Connect a game controller to play.");
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> {
@@ -75,8 +76,12 @@ public final class LauncherActivity extends Activity {
     private File logFile() {
         File game = new File(getFilesDir(), "qilin/" + getString(R.string.qilin_game)
             + "/" + getString(R.string.qilin_game) + ".log");
+        File build = DeviceBuild.log(this);
+        // A failed disc check or build after the game was played is written to the build log:
+        // the newer of the two is the one the last "See the build log" meant.
+        if (build.isFile() && game.isFile() && build.lastModified() > game.lastModified()) return build;
         return !DeviceBuild.installed(this) || game.isFile() && DeviceBuild.ready(this)
-            ? game : DeviceBuild.log(this);
+            ? game : build;
     }
     private void update() {
         choose.setEnabled(!copying); log.setEnabled(!copying);
@@ -107,6 +112,9 @@ public final class LauncherActivity extends Activity {
         }, "device-build").start();
     }
     private void message(String title, String text) {
+        // A build or copy finishing after this screen was recreated (a font size, display size or
+        // language change) or closed: a dialog on it would crash the app.
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -145,7 +153,7 @@ public final class LauncherActivity extends Activity {
                 }
                 runOnUiThread(() -> { copying = false; update(); });
             } catch (Exception e) {
-                runOnUiThread(() -> { copying = false; update(); message("Could not complete the copy", e.toString()); });
+                runOnUiThread(() -> { copying = false; update(); message("Could not complete the copy", e.getMessage() != null ? e.getMessage() : e.toString()); });
             }
         }, "disc-copy").start();
     }

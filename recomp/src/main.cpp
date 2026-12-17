@@ -330,7 +330,8 @@ int cmd_suspects(const std::string& path) {
     return 0;
 }
 
-int cmd_lift(const std::string& path, const std::string& out_dir, const std::optional<std::string>& range, bool orphans, unsigned files) {
+int cmd_lift(const std::string& path, const std::string& out_dir, const std::optional<std::string>& range, bool orphans, unsigned files,
+             bool unchecked) {
     LiftOptions options;
     // Checked before the (seconds-long) analysis.
     if (range) {
@@ -341,6 +342,20 @@ int cmd_lift(const std::string& path, const std::string& out_dir, const std::opt
         if (options.range->first >= options.range->second) throw Failure{std::format("--range {}: the low end must be below the high end", *range)};
     }
     const BootFile boot = load_boot(path);
+    // Another build of the game (another region's or version's disc) has none of the known builds'
+    // facts (layout.cpp): --unchecked lifts it with the control flow the analysis finds on its own,
+    // and the game made from it stops at the first indirect jump or call to code that wasn't found
+    // (or the first thing the port doesn't do for it), with the disc and its hashes to report.
+    const bool known = known_build(boot.sha256) != nullptr;
+    if (!known && !unchecked)
+        throw Failure{std::format("{}: its boot file (SHA-256 {}) isn't a build this port knows. If it is the game from another "
+                                  "region's or version's disc, `qilin lift --unchecked` lifts it with the control flow found on its own",
+                                  path, boot.sha256)};
+    if (!known)
+        std::println("{}: unchecked: SHA-256 {} is none of the builds this port knows, so it is lifted with the control flow the "
+                     "recompiler finds on its own, without any build's layout, tables or native parts. The game stops at the first "
+                     "indirect jump or call to code it didn't find: please report that message, with this hash and the disc's.",
+                     path, boot.sha256);
     const Cfg cfg = analyse_boot(boot);
     options.orphans = orphans;
     options.files = files;
@@ -351,8 +366,9 @@ int cmd_lift(const std::string& path, const std::string& out_dir, const std::opt
     std::print("{}", sum.report.substr(0, sum.report.find('\n') + 1));
     for (const auto& [why, fns] : sum.failures) std::println("  {:5}  {}", fns.size(), why);
     std::println("{} files written, {} removed ({})", sum.written, sum.removed, out_dir);
-    // A function not lifted would stop the game when reached: the build stops now instead.
-    if (sum.failed != 0) throw Failure{std::format("{} function{} not lifted (above)", sum.failed, sum.failed == 1 ? "" : "s")};
+    // A function not lifted would stop the game when reached: the build stops now instead (an
+    // unchecked build's stops the game where it is reached, which is what it is for).
+    if (sum.failed != 0 && known) throw Failure{std::format("{} function{} not lifted (above)", sum.failed, sum.failed == 1 ? "" : "s")};
     return 0;
 }
 
@@ -496,6 +512,9 @@ int cmd_identify(int argc, char** argv) {
             id.message = std::format("The recompiler failed: {}.", e.what());
         }
     }
+    // An unchecked release: its boot file's and IP.BIN's hashes, to report (kept in the launcher's
+    // work/logs/identify-errors.txt too).
+    if (!id.report.empty()) std::println(stderr, "qilin identify: unchecked release {} ({} {}): {}", id.title, id.id, id.version, id.report);
     std::print("{}", to_json(id));
     std::fflush(stdout);
     return id.code;
@@ -505,7 +524,7 @@ int run(int argc, char** argv) {
     if (argc >= 2 && std::string_view(argv[1]) == "identify") return cmd_identify(argc, argv);
     std::vector<std::string> pos;
     std::optional<std::string> out, json, out_dir, pc;
-    bool list = false, map = false, orphans = true;
+    bool list = false, map = false, orphans = true, unchecked = false;
     std::optional<std::string> range, files;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
@@ -523,6 +542,7 @@ int run(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "--no-orphans") orphans = false;
+        else if (a == "--unchecked") unchecked = true;
         else if (a == "--range") value(range);
         else if (a == "--files") value(files);
         else if (a.starts_with("-")) throw Failure{std::format("unknown option {}", a)};
@@ -556,7 +576,7 @@ int run(int argc, char** argv) {
             if (r.ec != std::errc() || r.ptr != files->data() + files->size() || n == 0 || n > 4096)
                 throw Failure{"--files takes a count from 1 to 4096"};
         }
-        return cmd_lift(input(), *out_dir, range, orphans, n);
+        return cmd_lift(input(), *out_dir, range, orphans, n, unchecked);
     }
     if (command == "disasm") {
         if (pos.size() != 1) throw Failure{"disasm takes no file"};

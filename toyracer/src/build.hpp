@@ -3,6 +3,8 @@
 // (shinobi/src/shinobi_build.hpp).
 #pragma once
 
+#include <cstdint>
+
 #include "natives.hpp"
 #include "shinobi_build.hpp"
 
@@ -90,3 +92,26 @@ inline constexpr Build kBuild{
 inline void provide_game_natives() { toyracer::provide_natives(); }
 
 }  // namespace shinobi
+
+namespace toyracer {
+
+// Where this build keeps what the port's own parts (game.cpp) read and change.
+struct GamePlaces {
+    uint32_t state;            // the screen mode's state word: 1 widened
+    uint32_t flags;            // the game's flags (bit 2 in a race; 0x1008 its menus)
+    uint32_t factor;           // the widening the projection reads and new cameras take (float)
+    uint32_t cameras;          // the camera records (four local players', then the AI racers')
+    uint32_t camera_size;
+    uint32_t sometimes;        // a value the screen mode switch scales while flags' bit 2 is set
+    uint32_t page;             // the menu's page (10: Screen Borders)
+    uint32_t borders_near;     // the Screen Borders page's frame depths (floats)
+    uint32_t borders_far;
+    uint32_t borders;          // the saved insets, four words (for QILIN_TRACE_HUD)
+};
+inline constexpr GamePlaces kGame{
+    .state = 0x8C0ADDBCu, .flags = 0x8C0ADDC0u, .factor = 0x8C0ADDD0u,
+    .cameras = 0x8C109124u, .camera_size = 0x438u, .sometimes = 0x8C1045D0u,
+    .page = 0x8C171F60u, .borders_near = 0x8C0463F8u, .borders_far = 0x8C04640Cu, .borders = 0x8C0FE8F0u,
+};
+
+}  // namespace toyracer
