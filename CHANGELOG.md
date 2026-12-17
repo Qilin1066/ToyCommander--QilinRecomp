@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Android: every release now has two APKs, `-toycommander-android.apk` and `-toyracer-android.apk`, each building its game on the phone or tablet from your own disc, with no PC needed. They're signed with the same key every release, so updates install over them; an earlier preview APK must be uninstalled first. You can choose a CHD file, or a folder holding a GDI or CUE sheet and its track files. The game is now linked without OpenGL ES (it draws with Vulkan), which the phone's build was missing. Android's own rotation of the picture is used, so it's no longer shown sideways and stretched in landscape. CI builds the APKs and runs the on-device toolchain in an Android emulator before each release.
+
 ## [0.19.10] - 2026-12-16
 
 - Take controller and keyboard input in the settings menu every time it is opened, not only the first time (#11).
