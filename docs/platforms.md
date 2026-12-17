@@ -47,9 +47,11 @@ The Linux ARM64 download, built on the Pi itself.
 
 Next steps: on a real Pi, measure a first build on a Pi 4 (4 GB) and a Pi 5 (with zig's own first libc++ build), the peak memory of the largest generated file and the start-up's hashing of the kit (the 170 MB zig program is hashed into the build's identity at every start), then tune the per-compiler allowance; and confirm the Vulkan check's messages, the file chooser and the menu entry on labwc.
 
-## Android: not pursued
+## Android: an APK that builds the game on the phone
 
-The owner, 2026-11-28: "Forget android, those users can sort installation out themselves". No Android build or installer is made here. What was found, for whoever takes it up: an app can't compile and run code on the device (Android 10's execute restrictions); the workable route is a computer building the APK (a fixed template plus the player's native library, signed with a local key) and installing it over adb, which is exempt from Google's coming developer verification. Vulkan 1.3 only (the owner's decision) leaves out the NVIDIA Shield TV (Vulkan 1.1) and Fire TV sticks (Vega OS, or Vulkan 1.1 at best); recent tablets have 1.3. The renderer uses only two 1.3 features (dynamic rendering, synchronization2), in a few places, should a 1.1 path ever be wanted.
+Each release has `-toycommander-android.apk` and `-toyracer-android.apk` (arm64, signed with the project key). The app builds the game on the phone from the player's own disc (a CHD, or a folder with a GDI or CUE sheet and its tracks): it carries the recompiler, zig's compiler and linker (run as the app's own native libraries, which Android lets an app execute) and the runtime, and makes libmain.so in the app's private storage. CI checks every change with an x86_64 self-test APK on an Android emulator (tools/player-kit/android-selftest.sh). Earlier, 2026-11-28, Android wasn't pursued; the owner asked for it on 2026-12-16.
+
+Vulkan 1.3 only (the owner's decision) leaves out the NVIDIA Shield TV (Vulkan 1.1) and Fire TV sticks (Vega OS, or Vulkan 1.1 at best); recent phones and tablets have 1.3. The renderer uses only two 1.3 features (dynamic rendering, synchronization2), in a few places, should a 1.1 path ever be wanted.
 
 ## iPad (and iPhone)
 

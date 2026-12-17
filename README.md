@@ -87,6 +87,16 @@ On Windows, settings (including the F1 menu), saves, logs and caches are kept in
 
 You need 64-bit Windows 10 or 11, a graphics driver with Vulkan 1.3 (any recent NVIDIA, AMD or Intel one), and your own disc dumped as a `.cue` with its `.bin` tracks, a `.gdi` or a `.chd`. The zip's `README.txt` has the controls; **F1** or **Esc** opens the settings menu, and **F9** captures the next pictures for a bug report (with the log and the settings, in one `.tar` in `captures` in the data folder: send it with the report; the log alone is `toycommander.log` or `toyracer.log` there, and `.old.log` the run before). Nothing from the game is in the download, and your game files never leave your PC.
 
+**On Android:**
+
+Each release also has `ToyCommander--QilinRecomp-…-toycommander-android.apk` and `…-toyracer-android.apk`, one app per game, for a 64-bit ARM phone or tablet with Android 13 or later and a Vulkan 1.3 driver. The app builds the game on the device itself; no PC is needed.
+
+1. Download the APK on the device and open it (allow your browser or file manager to install apps when Android asks). If you installed an earlier preview APK, uninstall it first: the release APKs are signed with the project's own key, the same for every release, so later updates install over them.
+2. Open the app and choose your disc: **Choose game (CHD file)** for a `.chd`, or **Choose a GDI or CUE folder** for a folder holding the `.gdi` or `.cue` and its track files. It's copied into the app.
+3. Tap **Build game**: the app recompiles and compiles the game on the device (it takes a while), then **Play**. Connect a game controller to play.
+
+The APKs are built by `.github/workflows/android-apk.yml` (`tools/player-kit/build-android-apk.sh`, the app in `tools/player-kit/android/`), which also runs the on-device toolchain in an Android emulator before each release.
+
 ### From the source
 
 Build the project, then the game's program from your boot file ([Using it](#using-it)). F1 or Esc (Back + Start on a controller) opens the settings menu; F9 captures frames for a bug report.
