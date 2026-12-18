@@ -250,6 +250,12 @@ add_test(NAME qilin_difftest COMMAND qilin_difftest)
 include(host/host.cmake)
 include(dreamcast/dreamcast.cmake)
 include(tools/shared/shared.cmake)  # the shared files' check, a test
+# The shell scripts (the build script, the packaging and checks) parsed by sh and bash: bash once
+# failed to parse a quote inside ${...} that sh took (Simpsons Road Rage's build script).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME qilin_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/shell_syntax_test.py)
+    set_tests_properties(qilin_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # The tests use Toy Commander's host layer and names.
 qilin_dreamcast_tests(toycommander "Toy Commander")
 if(QILIN_HOST)
