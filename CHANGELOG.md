@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-18
+
 - Controllers: neither button of the Back + Start menu shortcut reaches the game any more: the first one pressed is held back for 150 ms in case the other follows (Start alone pressed the game's Start, pausing it, before the menu opened), a lone press still reaches the game (a tap shorter than that too), and the Start that closes the menu isn't passed on either. A stick or trigger bound at the lowest threshold (5%) lets go again at 2.5% instead of only at the very centre, where a drifting stick kept a direction held.
 - Settings: a settings file saved by Notepad as "Unicode" (UTF-16, either byte order) or with an old Mac editor's line ends is read as it is (every line failed, and the file was replaced by the defaults); a setting or section this version doesn't know (a later version's) is kept in the file as written, and said in the log, instead of counting as a mistake and being dropped when the file was written back.
 - Settings menu: keys are shown by the names the keyboard's layout gives them (AZERTY's A key showed as "Q"); the file keeps the layout-independent names.
