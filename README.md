@@ -1,10 +1,10 @@
 # ToyCommander--QilinRecomp
 
-**Plays on Windows, macOS, Linux and iPad / iPhone (iOS).** The Mac download installs it on your iPad or iPhone.
+**Plays on Windows, macOS, Linux, Android and iPad / iPhone (iOS).** The Mac download installs it on your iPad or iPhone.
 
 Static recompilations of **Toy Commander** (No Cliché / Sega, Dreamcast, 1999) and **Toy Racer** (No Cliché / Sega, Dreamcast, 2000) into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 (Mesa 24.3+). Macs run it through MoltenVK.
 
-The two games share an engine and most of this repository's code; each has its own program (`toycommander`, `toyracer`), releases and changelog.
+The two games share an engine and most of this repository's code; each has its own program (`toycommander`, `toyracer`). Since 0.19.9 they share one download, one release and [one changelog](CHANGELOG.md) (Toy Racer's earlier releases: [`toyracer/CHANGELOG.md`](toyracer/CHANGELOG.md)).
 
 > **No game data is included, and none ever will be.** You need your own copy: Toy Commander's USA disc (`MK-57020`, `V1.022`) or Toy Racer's European disc (`MK-5114950`, `V1.050`, its only release), as a Redump-style dump (a `.cue` beside one `.bin` per track), a `.gdi` with its track files, or a `.chd`. The tools read it from a path you give them.
 
@@ -86,6 +86,10 @@ The same launcher includes both games. Each needs its own disc. If you used a se
 On Windows, settings (including the F1 menu), saves, logs and caches are kept in `data/<game>/` beside the launcher (`data/toycommander/` or `data/toyracer/`). The switch from AppData starts fresh once; old AppData files are left alone. Subsequent updates and recompilation preserve the portable data folder. Copy it with the game when moving to another folder; deleting the whole folder also deletes its saves. The `QILIN_SAVE_DIR` override still works.
 
 You need 64-bit Windows 10 or 11, a graphics driver with Vulkan 1.3 (any recent NVIDIA, AMD or Intel one), and your own disc dumped as a `.cue` with its `.bin` tracks, a `.gdi` or a `.chd`. The zip's `README.txt` has the controls; **F1** or **Esc** opens the settings menu, and **F9** captures the next pictures for a bug report (with the log and the settings, in one `.tar` in `captures` in the data folder: send it with the report; the log alone is `toycommander.log` or `toyracer.log` there, and `.old.log` the run before). Nothing from the game is in the download, and your game files never leave your PC.
+
+**On Linux:** download `ToyCommander--QilinRecomp-…-linux-x86_64.tar.gz` (an Intel or AMD PC) or `…-linux-arm64.tar.gz` (64-bit ARM, a Raspberry Pi 4 or 5 included) from [**Releases**](https://github.com/Qilin1066/ToyCommander--QilinRecomp/releases), unpack it and run **`Play Toy Commander and Toy Racer`**; then as step 4 above. The compiler is included; you need a Vulkan 1.3 driver (Mesa 24.3 or later on a Raspberry Pi). Saves and settings are in `~/.local/share/qilin/`; the unpacked folder's `README.txt` has the rest.
+
+**On macOS:** download `ToyCommander--QilinRecomp-…-macos.dmg` (Apple silicon and Intel), open it and drag the app to Applications, then open it; if macOS blocks it, **System Settings → Privacy & Security → Open Anyway**. The launcher offers to install Apple's Command Line Tools if they are missing (it builds with them); then as step 4 above. Saves and settings are in `~/Library/Application Support/qilin/`.
 
 **On Android:**
 
