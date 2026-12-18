@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import zipfile
 
@@ -25,7 +26,10 @@ def package_device_builder(kit, build, compiler, ndk, games, abi="arm64-v8a"):
             raise ValueError(f"Use the unmodified Zig 0.17.1 Linux executable for {abi}.")
     if "Pkg.Revision = 29.0.14206865" not in (ndk / "source.properties").read_text():
         raise ValueError("The device builder requires the Android NDK r29 used for the game runtime.")
-    prebuilt, = (ndk / "toolchains/llvm/prebuilt").iterdir()
+    prebuilts = list((ndk / "toolchains/llvm/prebuilt").iterdir())
+    if len(prebuilts) != 1:
+        raise ValueError(f"The NDK at {ndk} has {len(prebuilts)} host toolchains in toolchains/llvm/prebuilt, not one: use an unmodified NDK r29.")
+    prebuilt = prebuilts[0]
     sysroot = prebuilt / "sysroot"
     clang = prebuilt / "lib/clang/21"
     triple = spec["triple"]
@@ -72,6 +76,8 @@ def package_device_builder(kit, build, compiler, ndk, games, abi="arm64-v8a"):
 
 
 def main():
+    if sys.version_info < (3, 11):
+        sys.exit("package-android: needs Python 3.11 or later (hashlib.file_digest)")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("--sdl", type=Path, required=True)
@@ -102,7 +108,11 @@ def main():
             "zipStoreBase=GRADLE_USER_HOME\nzipStorePath=wrapper/dists\n", encoding="utf-8")
         shutil.copytree(args.licenses, kit / "LICENSES")
         shutil.copy2(root / "LICENSE", kit / "LICENSE.txt")
-        package_device_builder(kit, args.build, args.device_zig, args.ndk, args.games, args.abi)
+        # What is wrong with an input is said in a line, not a traceback.
+        try:
+            package_device_builder(kit, args.build, args.device_zig, args.ndk, args.games, args.abi)
+        except (ValueError, OSError) as e:
+            parser.exit(2, f"package-android: {e}\n")
         kit.rename(args.output)
     print(args.output)
 
