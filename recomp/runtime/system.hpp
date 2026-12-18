@@ -64,6 +64,10 @@ void backtrace(std::FILE* out, const Context& c, uint32_t stack_top, unsigned mo
 // Also given fatal's message, before it ends the program: where nobody sees
 // stderr (an iPad app), the host shows it.
 void on_fatal(void (*show)(const char* message));
+// Run by end() (and so by fatal() and a stop's end) before the program ends, once: the
+// program's saves still being written (a memory card block the game just saved), which
+// a stop right after it lost.
+void on_end(void (*before_end)());
 void log(const char* format, ...) QILIN_PRINTF(1, 2);
 // The log file in the data folder (<game>.log, shinobi/src/main.cpp), open
 // until the process ends: log, fatal and the stop report write to it as well
