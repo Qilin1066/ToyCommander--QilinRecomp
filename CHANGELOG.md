@@ -7,6 +7,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 ## [Unreleased]
 
 - Android: one APK for both games, `ToyCommander--QilinRecomp-<version>-android.apk`, instead of one per game, as the desktop download is (one build per release instead of two). Choose a disc and the app tells which game it is (`qilin identify`, each game's build in turn, as the desktop launcher does); with both discs it holds both games, each with its own build and saves (`files/qilin/toycommander`, `files/qilin/toyracer`). It keeps the Toy Commander app's id (`io.github.qilin1066.toycommander.device`), so it installs over that app and keeps its saves and its disc. The earlier Toy Racer app (`io.github.qilin1066.toyracer.device`) is a separate app and is not replaced: Android keeps its saves private to it, so keep it installed for as long as you want them (uninstalling it deletes them); Toy Racer in the new app starts fresh. README "On Android" says so.
+- Android: starting a game first ends the last game's process if it is still closing (the game runs in a process of its own), so a game's library is never loaded beside the other game's.
 
 ## [0.20.0] - 2026-12-17
 
