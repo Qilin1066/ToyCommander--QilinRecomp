@@ -92,6 +92,44 @@ private:
     const qilin::gdrom::Disc& disc_;
 };
 
+// The dumps a stop asks for, wherever the stack was (a guest thread's stop, a wild r15): only
+// the backtrace and QILIN_STACK need r15 on the main stack. They were made only then, so in
+// just the stops that needed them they did nothing.
+void stop_dumps() {
+    // QILIN_RAM_DUMP=<file>: all 16 MB of RAM at the stop, to compare
+    // with the console's (tools/dcref's --game mode).
+    if (const std::string path = qilin::env_utf8("QILIN_RAM_DUMP"); !path.empty()) {
+        std::FILE* f = qilin::open_utf8(path, "wb");
+        const bool written = f && std::fwrite(rt::g_mem + qilin::kRamBase, 1, qilin::kRamSize, f) == qilin::kRamSize;
+        if ((f && std::fclose(f) != 0) || !written) std::fprintf(stderr, "QILIN_RAM_DUMP: %s couldn't be written\n", path.c_str());
+    }
+    // QILIN_STOP_DUMP=<hex address>,<bytes>: guest memory at the stop. (QILIN_DUMP until the
+    // Dreamcast ports shared QILIN_DUMP, RAM at given pictures: dreamcast/src/video.cpp.)
+    if (const char* d = std::getenv("QILIN_STOP_DUMP")) {
+        char* end = nullptr;
+        const unsigned long long from_value = std::strtoull(d, &end, 16);
+        unsigned long long count_value = 64;
+        bool valid = end != d && (*end == '\0' || *end == ',');
+        if (valid && *end == ',') {
+            const char* const count_text = end + 1;
+            count_value = std::strtoull(count_text, &end, 10);  // (decimal, as documented: base 0 read "0100" as octal)
+            valid = end != count_text && *end == '\0';
+        }
+        // RAM's view only (anything else may be a device whose reads stop the dump, or
+        // run it round the top of the address space).
+        const uint32_t from = static_cast<uint32_t>(from_value), count = static_cast<uint32_t>(count_value);
+        if (!valid || from_value > 0xFFFFFFFFull || count_value > qilin::kRamSize || !rt::in_ram(from & ~3u, (count + (from & 3u) + 15u) & ~15u)) {
+            std::fprintf(stderr, "QILIN_STOP_DUMP=%s: give <hex address>[,<bytes>] inside RAM (8C000000 to 8CFFFFFF)\n", d);
+            d = nullptr;
+        }
+        for (uint32_t a = from & ~3u; d && a < from + count; a += 16) {
+            std::fprintf(stderr, "    %08X:", a);
+            for (uint32_t k = 0; k < 16; k += 4) std::fprintf(stderr, " %08X", rt::ld32(a + k));
+            std::fprintf(stderr, "\n");
+        }
+    }
+}
+
 // The end of a run that stopped, once the report is written. Where nobody sees stderr (an
 // iPad), the stop is also said on screen: without it the app vanished with no word, as it did
 // for a stop in a guest thread.
@@ -112,6 +150,8 @@ int run(int argc, char** argv) {
     dreamcast::program::open_log();
     dreamcast::program::report_crashes();
     dreamcast::program::run_above_background();
+    // A stop or a fatal error right after the game saved: the save is written before the end.
+    rt::on_end([] { (void)dreamcast::finish_saves(); });
     // The host layer's fatal errors (Vulkan, SDL, the sound device) end the game as its own do.
     qilin::host::set_fatal_handler([](const char* message) { rt::fatal("%s", message); });
     dreamcast::set_command_line(argc, argv);  // for the menu's "Restore and restart"
@@ -225,6 +265,7 @@ int run(int argc, char** argv) {
                 std::fprintf(out, "(in a guest thread of bu's thread library)\n");
                 rt::report(out, s, t);
             }
+            stop_dumps();
             stopped();
         }
         if (std::FILE* log = rt::log_file()) {
@@ -232,44 +273,13 @@ int run(int argc, char** argv) {
             if (c.r[15] >= 0x8C00C000u && c.r[15] < 0x8C00F400u) rt::backtrace(log, c, 0x8C00F400u);
         }
         rt::report(stderr, s, &c);
+        stop_dumps();
         if (c.r[15] >= 0x8C00C000u && c.r[15] < 0x8C00F400u) {
             rt::backtrace(stderr, c, 0x8C00F400u);
-            // QILIN_RAM_DUMP=<file>: all 16 MB of RAM at the stop, to compare
-            // with the console's (tools/dcref's --game mode).
-            if (const std::string path = qilin::env_utf8("QILIN_RAM_DUMP"); !path.empty()) {
-                std::FILE* f = qilin::open_utf8(path, "wb");
-                const bool written = f && std::fwrite(rt::g_mem + qilin::kRamBase, 1, qilin::kRamSize, f) == qilin::kRamSize;
-                if ((f && std::fclose(f) != 0) || !written) std::fprintf(stderr, "QILIN_RAM_DUMP: %s couldn't be written\n", path.c_str());
-            }
-            // QILIN_STOP_DUMP=<hex address>,<bytes>: guest memory at the stop. (QILIN_DUMP until the
-            // Dreamcast ports shared QILIN_DUMP, RAM at given pictures: dreamcast/src/video.cpp.)
-            if (const char* d = std::getenv("QILIN_STOP_DUMP")) {
-                char* end = nullptr;
-                const unsigned long long from_value = std::strtoull(d, &end, 16);
-                unsigned long long count_value = 64;
-                bool valid = end != d && (*end == '\0' || *end == ',');
-                if (valid && *end == ',') {
-                    const char* const count_text = end + 1;
-                    count_value = std::strtoull(count_text, &end, 0);
-                    valid = end != count_text && *end == '\0';
-                }
-                // RAM's view only (anything else may be a device whose reads stop the dump, or
-                // run it round the top of the address space).
-                const uint32_t from = static_cast<uint32_t>(from_value), count = static_cast<uint32_t>(count_value);
-                if (!valid || from_value > 0xFFFFFFFFull || count_value > qilin::kRamSize || !rt::in_ram(from & ~3u, (count + (from & 3u) + 15u) & ~15u)) {
-                    std::fprintf(stderr, "QILIN_STOP_DUMP=%s: give <hex address>[,<bytes>] inside RAM (8C000000 to 8CFFFFFF)\n", d);
-                    d = nullptr;
-                }
-                for (uint32_t a = from & ~3u; d && a < from + count; a += 16) {
-                    std::fprintf(stderr, "    %08X:", a);
-                    for (uint32_t k = 0; k < 16; k += 4) std::fprintf(stderr, " %08X", rt::ld32(a + k));
-                    std::fprintf(stderr, "\n");
-                }
-            }
             // The stack from r15 to the main stack's top, when r15 is a word on it: a guest
             // thread's stack is elsewhere, and a wild r15 read outside RAM stopped again (inside
             // this report) or walked gigabytes.
-            if (std::getenv("QILIN_STACK")) {
+            if (const char* stack = std::getenv("QILIN_STACK"); stack && *stack && *stack != '0') {  // (QILIN_STACK=0: off)
                 constexpr uint32_t kTop = 0x8C00F400u;
                 const uint32_t sp = c.r[15];
                 if ((sp & 3u) || sp >= kTop || !rt::in_ram(sp, kTop - sp))

@@ -1672,7 +1672,7 @@ struct Renderer::Impl {
         d.depth = background ? 7u : depth_mode(s.isp);
         d.depth_write = !z_write_off(s.isp);
         d.hud = placement;
-        d.overlay = !background && (placement.frame ||
+        d.overlay = !background && (placement.frame || hud::in_view(src.hud_viewports, s.pcw, s.clip) ||
                                   (src.ui_scene ? !hud::screen_fill(src.width, s, v)
                                                 : (src.widen != 1.0f || placement.player >= 0) && overlay(src, s, v)));
         if (opaque_volumes && !translucent) d.stencil = !background && modified(s) ? Stencil::mark_shadow : Stencil::mark_none;

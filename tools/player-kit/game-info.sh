@@ -1,6 +1,7 @@
 #!/bin/sh
 # Release metadata and CI checks for this repository's combined download.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/../game.conf"

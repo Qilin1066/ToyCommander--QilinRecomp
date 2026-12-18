@@ -9,6 +9,7 @@
 # /usr/bin/clang++ (tools/player-kit/link_check.cpp, the lifted code's
 # stand-in, linked with the kit's library), then runs it.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 [ $# -eq 1 ] || { echo "usage: tools/player-kit/check-macos.sh <download.dmg>" >&2; exit 2; }
 dmg=$1
 here=$(cd "$(dirname "$0")" && pwd)

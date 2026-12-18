@@ -578,6 +578,7 @@ void run_menu() {
 }
 
 void (*g_blank_hook)() = nullptr;
+static void (*g_gameplay_blank_hook)() = nullptr;
 // A debug option: a player's run doesn't fill its errors log (the launcher shows its last lines
 // after a crash) with a progress line every few seconds.
 void on_blank(void (*hook)()) {
@@ -585,6 +586,12 @@ void on_blank(void (*hook)()) {
     g_blank_hook = wanted && *wanted && *wanted != '0' ? hook : nullptr;
 }
 uint64_t pictures_shown() { return g_pictures; }
+
+void on_gameplay_blank(void (*hook)()) { g_gameplay_blank_hook = hook; }
+
+void notify(const std::string& message) {
+    if (g_menu) g_menu->notify(message, 5000);
+}
 
 static void log_presentation() {
     if (!g_display->sdl_window()) return;
@@ -605,6 +612,7 @@ static void log_presentation() {
 
 void vblank() {
     if (g_blank_hook) g_blank_hook();
+    if (g_gameplay_blank_hook) g_gameplay_blank_hook();
     if (!g_renderer) return;
     run_menu();
     measure_screen();
@@ -735,7 +743,9 @@ maple::Controls pad_controls(unsigned port, bool accepts_input) {
     if (!c.connected || !accepts_input) return c;
     if (!g_inputs_ready || (g_menu && g_menu->take_controls_changed())) look_up_controls();
     using namespace qilin::host;
-    const uint32_t held = p.buttons | (p.lt > 0.5f ? uint32_t{kPadLT} : 0u) | (p.rt > 0.5f ? uint32_t{kPadRT} : 0u);
+    // (Back and Start as the game may see them: not while they may be the menu's shortcut.)
+    const uint32_t buttons = g_menu ? g_menu->game_pad_buttons(p.controller_instance, p.buttons) : p.buttons;
+    const uint32_t held = buttons | (p.lt > 0.5f ? uint32_t{kPadLT} : 0u) | (p.rt > 0.5f ? uint32_t{kPadRT} : 0u);
     bool on[kControlCount] = {};
     const float source_pressure[] = {p.lt, p.rt};
     float pressure[2] = {};

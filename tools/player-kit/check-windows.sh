@@ -6,6 +6,7 @@
 # kit/files.txt naming every file and nothing else, and game.txt's names for
 # this game's releases.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 [ $# -eq 2 ] || { echo "usage: tools/player-kit/check-windows.sh <download.zip> <version>" >&2; exit 2; }
 zip=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 version=$2

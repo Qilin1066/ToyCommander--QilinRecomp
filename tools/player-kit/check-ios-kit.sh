@@ -11,6 +11,7 @@
 # "no disc" message (and log game.conf's IOS_SELFTEST_LINES), then open its
 # window and draw with MoltenVK.
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 [ $# -ge 1 ] && [ $# -le 2 ] || { echo "usage: check-ios-kit.sh <ios-kit> [simulator-kit]" >&2; exit 2; }
 kit=$(cd "$1" && pwd)
 sim=

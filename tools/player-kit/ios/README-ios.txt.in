@@ -61,8 +61,9 @@ Building and installing
 On the iPad
 -----------
 Documents/qilin/<game> is the game's data folder (settings, the memory card,
-the saves' history, texture packs) and log.txt, the log of the last start
-(the launch environment's QILIN_LOG=console keeps it on stderr instead).
+the saves' history, texture packs) and log.txt, the log of the last start,
+with log.old.txt the one before it (send both after a crash; the launch
+environment's QILIN_LOG=console keeps the log on stderr instead).
 The game is played with a controller (MFi, Xbox, PlayStation); Back and
 Start together (or Esc on a keyboard) open the settings. It pauses when the
 app goes to the background.
