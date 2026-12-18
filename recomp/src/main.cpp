@@ -492,15 +492,20 @@ int cmd_identify(int argc, char** argv) {
     std::optional<std::string> path, build;
     bool json = false;
     std::string problem;
+    // The first problem is said (a later, more general one hid it: "identify a b" said only "needs --json").
+    const auto say = [&](std::string text) {
+        if (problem.empty()) problem = std::move(text);
+    };
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--build" && i + 1 < argc) build = argv[++i];
+        else if (a == "--build") say("identify: --build needs a build's name");
         else if (!a.starts_with("-") && !path) path = std::string(a);
-        else problem = std::format("identify: unexpected argument {}", a);
+        else say(std::format("identify: unexpected argument {}", a));
     }
-    if (!path) problem = "identify takes one file";
-    if (!json) problem = "identify needs --json";
+    if (!path) say("identify takes one file");
+    if (!json) say("identify needs --json");
     Identity id;
     if (!problem.empty()) {
         id.message = problem;
@@ -526,12 +531,16 @@ int run(int argc, char** argv) {
     std::optional<std::string> out, json, out_dir, pc;
     bool list = false, map = false, orphans = true, unchecked = false;
     std::optional<std::string> range, files;
+    std::vector<std::string_view> given;  // the options, for the command's check below
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         const auto value = [&](std::optional<std::string>& into) {
-            if (++i >= argc) throw Failure{std::format("{} needs a value", a)};
+            // An option where the value should be ("--out --unchecked") is a value forgotten: it
+            // lifted into a folder named --unchecked, unchecked not taken.
+            if (++i >= argc || std::string_view(argv[i]).starts_with("--")) throw Failure{std::format("{} needs a value", a)};
             into = argv[i];
         };
+        if (a.starts_with("-") && a != "--version") given.push_back(a);
         if (a == "--version") {
             std::println("qilin " QILIN_VERSION);
             return 0;
@@ -550,6 +559,16 @@ int run(int argc, char** argv) {
     }
     if (pos.empty()) return usage();
     const std::string& command = pos[0];
+    // Each command's options: one it doesn't use is refused, not ignored ("insns --json x.json" wrote
+    // nothing and exited 0).
+    static const std::map<std::string_view, std::vector<std::string_view>, std::less<>> kOptions = {
+        {"disc", {}}, {"extract", {"--out"}}, {"info", {"--json"}}, {"insns", {"-o"}}, {"profile", {}}, {"cfg", {"--json"}},
+        {"coverage", {"--list", "--map"}}, {"suspects", {}}, {"hwaccess", {"--json"}}, {"fpmode", {"--list", "--json"}},
+        {"lift", {"--out", "--range", "--no-orphans", "--unchecked", "--files"}}, {"disasm", {"--pc", "-o"}}};
+    if (const auto known = kOptions.find(command); known != kOptions.end())
+        for (const std::string_view option : given)
+            if (std::ranges::find(known->second, option) == known->second.end())
+                throw Failure{std::format("{} doesn't take {}", command, option)};
     const auto input = [&]() -> const std::string& {
         if (pos.size() != 2) throw Failure{std::format("{} takes one file", command)};
         return pos[1];
@@ -590,9 +609,11 @@ int run(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const qilin::CommandLine command_line(argc, argv);
-    argc = command_line.count(); argv = command_line.values();
     try {
+        // (In the try: a Windows command line that isn't valid UTF-16, a file name with a lone
+        // surrogate, ended qilin in std::terminate with no word.)
+        const qilin::CommandLine command_line(argc, argv);
+        argc = command_line.count(); argv = command_line.values();
         return run(argc, argv);
     } catch (const Failure& f) {
         std::println(stderr, "qilin: {}", f.message);

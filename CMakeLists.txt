@@ -163,6 +163,15 @@ set_tests_properties(qilin_range_order_test PROPERTIES PASS_REGULAR_EXPRESSION "
 # A mistyped command is named.
 add_test(NAME qilin_unknown_command_test COMMAND qilin lfit x)
 set_tests_properties(qilin_unknown_command_test PROPERTIES PASS_REGULAR_EXPRESSION "unknown command lfit")
+# An option the command doesn't use is refused, not ignored (insns wrote no JSON and exited 0).
+add_test(NAME qilin_foreign_option_test COMMAND qilin insns no-such-boot-file.bin --json unused.json)
+set_tests_properties(qilin_foreign_option_test PROPERTIES PASS_REGULAR_EXPRESSION "insns doesn't take --json")
+# An option where a value belongs is a value left out (it lifted into a folder named --unchecked).
+add_test(NAME qilin_option_as_value_test COMMAND qilin lift no-such-boot-file.bin --out --unchecked)
+set_tests_properties(qilin_option_as_value_test PROPERTIES PASS_REGULAR_EXPRESSION "--out needs a value")
+# identify says its first problem (two files: not "needs --json"), as JSON, exit 2.
+add_test(NAME qilin_identify_first_problem_test COMMAND qilin identify a.cue b.cue)
+set_tests_properties(qilin_identify_first_problem_test PROPERTIES PASS_REGULAR_EXPRESSION "unexpected argument b.cue")
 
 # The downloads' launcher (tools/player-kit/launcher, the same files in every
 # project: ADOPTING.md there): its core and tests here, its program further

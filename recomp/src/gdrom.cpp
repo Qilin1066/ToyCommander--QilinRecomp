@@ -735,7 +735,14 @@ std::expected<void, std::string> DataReader::read(uint32_t sector, uint32_t coun
 
 std::expected<Bootstrap, std::string> parse_bootstrap(const std::vector<uint8_t>& ip) {
     if (ip.size() < 256) return fail("the bootstrap is shorter than its 256-byte header");
-    const auto field = [&](size_t at, size_t n) { return trimmed(std::string_view(reinterpret_cast<const char*>(ip.data()) + at, n)); };
+    // Space-padded on Sega's discs; a homebrew or modified bootstrap pads with NULs, which
+    // stayed in the boot file's name, so no file on the disc matched it.
+    const auto field = [&](size_t at, size_t n) {
+        constexpr std::string_view pad(" \t\r\n\0", 5);
+        const std::string_view text(reinterpret_cast<const char*>(ip.data()) + at, n);
+        const size_t a = text.find_first_not_of(pad);
+        return a == std::string_view::npos ? std::string() : std::string(text.substr(a, text.find_last_not_of(pad) - a + 1));
+    };
     Bootstrap b;
     b.hardware = field(0, 16);
     if (b.hardware != "SEGA SEGAKATANA") return fail("not a Dreamcast bootstrap: it doesn't start with 'SEGA SEGAKATANA'");

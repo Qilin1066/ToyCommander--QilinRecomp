@@ -105,10 +105,39 @@ Identity answer(int code, std::string message) {
     return i;
 }
 
+// The length of the well-formed UTF-8 sequence at the start of `s` (overlong forms, surrogates
+// and code points past U+10FFFF refused, as the launcher's JSON reader refuses them), 0 if none.
+std::size_t utf8_sequence(std::string_view s) {
+    const auto lead = static_cast<unsigned char>(s[0]);
+    const std::size_t length = lead >= 0xC2 && lead <= 0xDF ? 2 : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+    if (!length || length > s.size()) return 0;
+    uint32_t cp = lead & (0x7Fu >> length);
+    for (std::size_t i = 1; i < length; ++i) {
+        const auto next = static_cast<unsigned char>(s[i]);
+        if ((next & 0xC0) != 0x80) return 0;
+        cp = cp << 6 | (next & 0x3Fu);
+    }
+    if ((length == 3 && cp < 0x800) || (length == 4 && cp < 0x10000) || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) return 0;
+    return length;
+}
+
 std::string json_string(std::string_view s) {
     std::string out = "\"";
-    for (const char c : s) {
+    for (std::size_t at = 0; at < s.size(); ++at) {
+        const char c = s[at];
         const auto u = static_cast<unsigned char>(c);
+        if (u >= 0x80) {
+            // A disc's bootstrap is bytes, not always UTF-8 (a Japanese disc's Shift-JIS title, a
+            // damaged IP.BIN), and so is a Linux file name: a byte that isn't UTF-8 is U+FFFD, so
+            // the answer stays JSON the launcher reads (it refused the whole answer).
+            if (const std::size_t length = utf8_sequence(s.substr(at))) {
+                out.append(s.substr(at, length));
+                at += length - 1;
+            } else {
+                out += "\\ufffd";
+            }
+            continue;
+        }
         if (c == '"' || c == '\\') {
             out += '\\';
             out += c;

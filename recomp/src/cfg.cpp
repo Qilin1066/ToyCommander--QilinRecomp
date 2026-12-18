@@ -119,6 +119,13 @@ bool track_stack(const Insn& i, Regs& r) {
             if (r.sp && o == at_disp_N4) at = *r.sp + int32_t(i.disp4() * 4);
             store_at(at, size);
         }
+        // mov.b and mov.w r0,@(disp,rm): the base is the m field. A byte or word stored over the
+        // saved PR's slot went unnoticed, and the lds.l @r15+,pr after it was taken for a return.
+        if ((s.flags & sh4::kStore) && i.m() == 15 && (o == at_disp_M1 || o == at_disp_M2)) {
+            std::optional<int32_t> at;
+            if (r.sp) at = *r.sp + int32_t(i.disp4() * (o == at_disp_M2 ? 2 : 1));
+            store_at(at, size);
+        }
     }
     if (i.op == Op::add_imm && i.n() == 15) {
         if (r.sp) *r.sp += i.imm_s();

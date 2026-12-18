@@ -733,6 +733,14 @@ void test_cfg_pr() {
         CHECK(h.jmp_returns.empty());
         CHECK(h.indirect_jumps == std::vector<uint32_t>({kB + 0x0C}));
     }
+    // A byte or word store over it (mov.b/mov.w r0,@(disp,r15): the base is the m field) does too.
+    for (const uint16_t overwrite : {uint16_t{0x81F1}, uint16_t{0x80F3}}) {  // mov.w r0,@(2,r15) ; mov.b r0,@(3,r15)
+        const BootFile b = popped(overwrite);
+        const Cfg cb = analyse(b);
+        const Function& h = cb.functions.at(kB);
+        CHECK(h.jmp_returns.empty());
+        CHECK(h.indirect_jumps == std::vector<uint32_t>({kB + 0x0C}));
+    }
 
     // A call by bra with PR loaded by hand (0x8C061AB4), back into a pop of
     // the pushed entry PR and a return through a copy:
@@ -1420,6 +1428,18 @@ void test_gdrom() {
 
     CHECK(!parse_bootstrap(std::vector<uint8_t>(100)).has_value());
     CHECK(!parse_bootstrap(std::vector<uint8_t>(2048, ' ')).has_value());
+    {
+        // A bootstrap padded with NULs: the fields end where the text does.
+        std::vector<uint8_t> ip(2048, ' ');
+        const auto put = [&](size_t at, std::string_view text) { std::copy(text.begin(), text.end(), ip.begin() + static_cast<std::ptrdiff_t>(at)); };
+        put(0, "SEGA SEGAKATANA");
+        std::fill(ip.begin() + 96, ip.begin() + 112, uint8_t{0});
+        put(96, "1ST_READ.BIN");
+        std::fill(ip.begin() + 128, ip.begin() + 256, uint8_t{0});
+        put(128, "HOMEBREW");
+        const auto b = parse_bootstrap(ip);
+        CHECK(b && b->boot_file == "1ST_READ.BIN" && b->title == "HOMEBREW");
+    }
 }
 
 }  // namespace
@@ -1502,6 +1522,10 @@ void test_identify() {
         CHECK(to_json(quoted) == "{\"ok\": true, \"title\": \"Fixture (World)\", \"id\": \"T-00000\", \"version\": \"1.000\", "
                                  "\"message\": \"a \\\"quote\\\"\\\\ and\\na line\", \"checked\": true}\n");
         CHECK(to_json(Identity{}).starts_with("{\"ok\": false, "));
+        // A bootstrap's bytes that aren't UTF-8 (Shift-JIS, a damaged IP.BIN) become U+FFFD; UTF-8 stays as it is.
+        Identity bytes = right;
+        bytes.title = "A\x93\xFA\x96\x7B \xC3\xA9 \xC0\x80 \xED\xA0\x80";
+        CHECK(to_json(bytes).contains("\"title\": \"A\\ufffd\\ufffd\\ufffd{ \xC3\xA9 \\ufffd\\ufffd \\ufffd\\ufffd\\ufffd\""));
     }
     {
         // Unreadable: the boot file runs into an audio track; a damaged
