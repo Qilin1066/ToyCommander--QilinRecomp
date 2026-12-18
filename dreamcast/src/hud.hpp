@@ -27,6 +27,8 @@ struct Viewports {
     // no group: a mirror or a prompt between the corners would otherwise join
     // them into one group in the middle. Empty rectangles are unused.
     std::array<Rect, 4> centred{};
+    // Tile-aligned scene views that keep their original position with the HUD.
+    std::array<Rect, 4> views{};
 };
 struct Placement {
     float x = 0, y = 0;  // translation from the original centred overlay
@@ -40,6 +42,7 @@ struct Placement {
 bool overlay(unsigned width, const ta::Strip& strip, const ta::Vertex* vertices);
 bool screen_fill(unsigned width, const ta::Strip& strip, const ta::Vertex* vertices);
 bool player_fill(const Viewports& viewports, const ta::Strip& strip, const ta::Vertex* vertices);
+bool in_view(const Viewports& viewports, uint32_t pcw, const uint8_t (&clip)[4]);
 // Connected HUD pieces move together: a label and its icon cannot acquire
 // different anchors. Central messages/crosshairs use their own player’s centre;
 // full-screen/player fills remain world-sized.

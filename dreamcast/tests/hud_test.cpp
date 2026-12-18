@@ -242,6 +242,12 @@ int main() {
         const auto joined = hud::place(cab, views, 640, 480, wide);
         check(joined.size() == 3 && near(joined[0].x, joined[2].x), "without a centred rectangle the mirror joins both panels into one group");
         views.centred[0] = {160, 0, 320, 96};
+        views.views[0] = views.centred[0];
+        const uint8_t mirror_clip[]{5, 0, 14, 2};
+        const uint8_t full_clip[]{0, 0, 19, 14};
+        check(hud::in_view(views, 2u << 16, mirror_clip), "an inside clip exactly masks the tiled mirror");
+        check(!hud::in_view(views, 3u << 16, mirror_clip) && !hud::in_view(views, 2u << 16, full_clip),
+              "world strips and strips outside the mirror keep their original transform");
         const auto apart = hud::place(cab, views, 640, 480, wide);
         const float reach = (wide - 1.0f) * 320.0f;
         check(apart.size() == 3 && near(apart[0].x, -reach) && near(apart[2].x, reach) && apart[1].player < 0,

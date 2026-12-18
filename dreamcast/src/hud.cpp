@@ -76,6 +76,13 @@ bool screen_fill(unsigned width, const ta::Strip& strip, const ta::Vertex* verti
     return b && b->x0 <= 1.0f && b->x1 >= float(width) - 1.0f;
 }
 
+bool in_view(const Viewports& viewports, uint32_t pcw, const uint8_t (&clip)[4]) {
+    if ((pcw >> 16 & 3u) != 2u || clip[0] > clip[2] || clip[1] > clip[3]) return false;
+    const Rect bounds{clip[0] * 32.0f, clip[1] * 32.0f,
+                      (clip[2] - clip[0] + 1) * 32.0f, (clip[3] - clip[1] + 1) * 32.0f};
+    return std::ranges::find(viewports.views, bounds) != viewports.views.end();
+}
+
 bool player_fill(const Viewports& viewports, const ta::Strip& strip, const ta::Vertex* vertices) {
     if (strip.textured || strip.count < 3) return false;
     const auto b = bounds(strip, vertices);
