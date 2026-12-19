@@ -6,6 +6,7 @@
 // rendering. Depth, its write and its compare are dynamic state.
 #include "renderer.hpp"
 #include "aspect.hpp"
+#include "volume_tree.hpp"
 
 #include <algorithm>
 #include <new>
@@ -1792,20 +1793,22 @@ struct Renderer::Impl {
     // The translucent modifier volumes, for pvr.frag: a header (the volume
     // count, the shadow's factor, the depth scale, the picture's pixels per
     // scene pixel), then per volume its
-    // bounds on screen and its triangles' range, then the triangles (three
-    // vec4s each: x, y, z). False if there are none.
+    // bounds on screen and its triangles' range, then the triangles (a vec4
+    // of conservative xy bounds followed by three x/y/z/clip vec4s).
+    // False if there are none.
     bool volumes_dropped_logged = false;  // collect_translucent_volumes said once that a scene had too many
+    bool volume_bounds = true;
     bool collect_translucent_volumes(const Source& src, const ta::Scene& scene) {
         volume_data.assign(kTrianglesAt, 0.0f);
         uint32_t volumes = 0, first = 0;
         float box[4] = {1e30f, 1e30f, -1e30f, -1e30f};
         const auto end_volume = [&] {
-            const uint32_t count = uint32_t((volume_data.size() - kTrianglesAt) / 12) - first;
+            const uint32_t count = uint32_t((volume_data.size() - kTrianglesAt) / 16) - first;
             if (count == 0) return;
             if (volumes == kMaxVolumes) {
                 // More than pvr.frag holds: the rest are left out (their polygons drawn as outside
                 // every volume, unshadowed) rather than ending the game over a busy scene.
-                volume_data.resize(kTrianglesAt + size_t{first} * 12);
+                volume_data.resize(kTrianglesAt + size_t{first} * 16);
                 box[0] = box[1] = 1e30f, box[2] = box[3] = -1e30f;
                 if (!volumes_dropped_logged) {
                     volumes_dropped_logged = true;
@@ -1833,6 +1836,14 @@ struct Renderer::Impl {
             std::memcpy(&clip_bits, &clip_word, 4);
             for (uint32_t t = m.first; t < m.first + m.count; ++t) {
                 const float* f = scene.modifier_triangles.data() + size_t{t} * 9;
+                const float left = std::min({f[0], f[3], f[6]}), top = std::min({f[1], f[4], f[7]});
+                const float right = std::max({f[0], f[3], f[6]}), bottom = std::max({f[1], f[4], f[7]});
+                // Leave a native pixel around each face for floating-point
+                // edge rounding; exact coverage/depth/clip tests stay in GLSL.
+                if (volume_bounds)
+                    volume_data.insert(volume_data.end(), {left - 1.0f, top - 1.0f, right + 1.0f, bottom + 1.0f});
+                else
+                    volume_data.insert(volume_data.end(), {-1e30f, -1e30f, 1e30f, 1e30f});
                 for (int k = 0; k < 3; ++k) {
                     const float x = f[3 * k], y = f[3 * k + 1];
                     volume_data.insert(volume_data.end(), {x, y, clean_z(f[3 * k + 2]), k == 0 ? clip_bits : 0.0f});
@@ -1845,6 +1856,28 @@ struct Renderer::Impl {
         if (volumes == 0) {
             volume_data.resize(kTrianglesAt);
             return false;
+        }
+        // Build each volume independently: parity is XOR within a volume,
+        // while different volumes are combined with OR in the shader.
+        for (uint32_t v = 0; v < volumes; ++v) {
+            uint32_t range[4]{};
+            std::memcpy(range, volume_data.data() + kVolumesAt + v * 8 + 4, sizeof range);
+            std::vector<volume_tree::Triangle> triangles(range[1]);
+            std::memcpy(triangles.data(), volume_data.data() + kTrianglesAt + size_t{range[0]} * 16,
+                        triangles.size() * sizeof triangles[0]);
+            auto tree = volume_tree::build(triangles);
+            std::memcpy(volume_data.data() + kTrianglesAt + size_t{range[0]} * 16, triangles.data(),
+                        triangles.size() * sizeof triangles[0]);
+            range[2] = uint32_t((volume_data.size() - kTrianglesAt) / 4);
+            range[3] = range[2] + uint32_t(tree.size()) * 2;
+            for (auto& node : tree) {
+                node.escape = range[2] + node.escape * 2;
+                node.first += range[0];
+                const size_t at = volume_data.size();
+                volume_data.resize(at + 8);
+                std::memcpy(volume_data.data() + at, &node, sizeof node);
+            }
+            std::memcpy(volume_data.data() + kVolumesAt + v * 8 + 4, range, sizeof range);
         }
         const uint32_t head[2] = {volumes, 0};
         std::memcpy(volume_data.data(), head, sizeof head);
@@ -2226,6 +2259,10 @@ struct Renderer::Impl {
 
         // The frame's buffer: the volumes (if any) and the table fog's registers, every frame.
         if (!translucent_volumes) volume_data.assign(kTrianglesAt, 0.0f);
+        // Diagnostic only: isolate the fragment shader's volume-triangle
+        // tests without changing the opaque stencil shadows or sort mode.
+        static const bool skip_volume_tests = std::getenv("QILIN_SKIP_VOLUME_TESTS") != nullptr;
+        if (skip_volume_tests) volume_data[0] = 0.0f;
         volume_data[3] = push.screen[2];  // the depth scale, for the volumes' z
         volume_data[4] = pixel_y;
         volume_data[6] = pixel_x;
@@ -2559,7 +2596,32 @@ struct Renderer::Impl {
 
 Renderer::Renderer(Gpu& gpu, uint32_t scale) : impl_(std::make_unique<Impl>(gpu, std::max(scale, 1u))) { impl_->create(); }
 Renderer::~Renderer() { impl_->destroy(); }
-Picture Renderer::draw(const Source& source) { return impl_->draw(source); }
+Picture Renderer::draw(const Source& source) {
+    auto picture = impl_->draw(source);
+    // Opt-in real-scene check, outside normal play: redraw an identical scene
+    // with and without triangle rejection and compare every output byte.
+    static const uint64_t verify_from = [] {
+        const char* value = std::getenv("QILIN_VERIFY_VOLUME_BOUNDS");
+        return value ? std::strtoull(value, nullptr, 10) : 0ull;
+    }();
+    static unsigned verified = 0;
+    static uint64_t next_verify = verify_from;
+    if (verify_from && verified < 8 && impl_->frame >= next_verify &&
+        !source.scene->modifiers(ta::kTranslucentModifier).empty()) {
+        if (impl_->loader) impl_->loader->wait_idle();
+        picture = impl_->draw(source);  // replacement images are now ready
+        const auto bounded = impl_->read_back(picture);
+        impl_->volume_bounds = false;
+        picture = impl_->draw(source);
+        const auto reference = impl_->read_back(picture);
+        impl_->volume_bounds = true;
+        if (bounded != reference) rt::fatal("volume bounds changed output at render %llu", static_cast<unsigned long long>(impl_->frame));
+        rt::log("volume bounds: identical output at render %llu (%zu bytes)", static_cast<unsigned long long>(impl_->frame), bounded.size());
+        ++verified;
+        next_verify = impl_->frame + 60;
+    }
+    return picture;
+}
 void Renderer::set_anisotropy(unsigned level) { impl_->set_anisotropy(level); }
 void Renderer::set_msaa(unsigned samples) { impl_->set_msaa(samples); }
 void Renderer::set_scale(uint32_t scale) { impl_->scale = std::max(scale, 1u); }

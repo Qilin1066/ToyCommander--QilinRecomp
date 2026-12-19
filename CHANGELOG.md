@@ -6,6 +6,9 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Cull translucent modifier-volume faces with a spatial tree before the existing coverage/depth tests.
+  Include traversal checks and opt-in identical-scene verification; retain shadow parity and clipping.
+
 ## [0.20.2] - 2026-12-18
 
 - Controllers: neither button of the Back + Start menu shortcut reaches the game any more: the first one pressed is held back for 150 ms in case the other follows (Start alone pressed the game's Start, pausing it, before the menu opened), a lone press still reaches the game (a tap shorter than that too), and the Start that closes the menu isn't passed on either. A stick or trigger bound at the lowest threshold (5%) lets go again at 2.5% instead of only at the very centre, where a drifting stick kept a direction held.

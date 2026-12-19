@@ -35,6 +35,11 @@ function(qilin_dreamcast_menu game version)
 endfunction()
 
 function(qilin_dreamcast_tests game title)
+    add_executable(dreamcast_volume_tree_test dreamcast/tests/volume_tree_test.cpp)
+    target_include_directories(dreamcast_volume_tree_test PRIVATE dreamcast/src)
+    target_link_libraries(dreamcast_volume_tree_test PRIVATE qilin_warnings)
+    add_test(NAME dreamcast_volume_tree_test COMMAND dreamcast_volume_tree_test)
+
     # HUD placement on wide screens (hud.cpp): no Vulkan, no game.
     add_executable(dreamcast_hud_test dreamcast/tests/hud_test.cpp dreamcast/src/hud.cpp)
     target_include_directories(dreamcast_hud_test PRIVATE dreamcast/src)
