@@ -35,6 +35,11 @@ function(qilin_dreamcast_menu game version)
 endfunction()
 
 function(qilin_dreamcast_tests game title)
+    add_executable(dreamcast_interrupt_fairness_test dreamcast/tests/interrupt_fairness_test.cpp dreamcast/src/interrupts.cpp)
+    target_include_directories(dreamcast_interrupt_fairness_test PRIVATE dreamcast/src recomp/runtime)
+    target_link_libraries(dreamcast_interrupt_fairness_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME dreamcast_interrupt_fairness_test COMMAND dreamcast_interrupt_fairness_test)
+
     # HUD placement on wide screens (hud.cpp): no Vulkan, no game.
     add_executable(dreamcast_hud_test dreamcast/tests/hud_test.cpp dreamcast/src/hud.cpp)
     target_include_directories(dreamcast_hud_test PRIVATE dreamcast/src)
