@@ -121,12 +121,14 @@ size_t strip_number(const ta::Scene& scene, ta::List list, size_t index) {
     return before + index;
 }
 
-bool adjustment_frame(const ta::Scene& scene, const Rect& safe, float tile) {
+bool adjustment_frame(const ta::Scene& scene, const Rect& safe, float tile, float minimum_depth) {
     if (!(safe.width > 0 && safe.height > 0)) return false;
     unsigned edges = 0;
     for_each_strip(scene, [&](size_t, const ta::Strip& s) {
         if (s.count < 3 || size_t(s.first) + s.count > scene.vertices.size()) return;
-        const auto b = bounds(s, scene.vertices.data() + s.first);
+        const ta::Vertex* vertices = scene.vertices.data() + s.first;
+        if (!(vertices[0].z >= minimum_depth)) return;
+        const auto b = bounds(s, vertices);
         if (!b) return;
         if (tile > 0) {
             const unsigned patch = frame_slice(*b, safe, tile);
@@ -166,7 +168,7 @@ std::optional<Rect> adjustment_frame_bounds(const ta::Scene& scene, const Rect& 
         }
     });
     const Rect safe{frame.x0, frame.y0, frame.x1 - frame.x0, frame.y1 - frame.y0};
-    if (!adjustment_frame(scene, safe)) return std::nullopt;
+    if (!adjustment_frame(scene, safe, 0, minimum_depth)) return std::nullopt;
     return safe;
 }
 
