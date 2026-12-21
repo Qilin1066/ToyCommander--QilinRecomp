@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds a game's iOS kit (iPadOS and iOS), which the macOS download carries
+# Builds the combined iOS kit (iPadOS and iOS), which the macOS download carries
 # in its app as Contents/Resources/ios-kit (package-macos.sh):
-#   tools/player-kit/package-ios-kit.sh <game> <version> <out folder> [device|simulator]
-# (<game>: one of tools/game.conf's GAMES.)
+#   tools/player-kit/package-ios-kit.sh <version> <out folder> [device|simulator]
 #
 # On a Mac with Xcode 16 or newer (the iOS SDK), arm64, iOS 16 and later:
-#   <out>/lib/lib<game>_ios_kit.a   everything but the lifted code, MoltenVK too
+#   <out>/lib/libqilin_runtime.a   the shared runtime and MoltenVK
+#        lib/lib<game>_ios.a       each game's runner
 #        include/                   the runtime's headers
 #        build-flags.txt            sdk, cxxflags ($kit: the ios-kit folder)
 #        xcode/                     QilinGame.xcodeproj, Info.plist, Game.xcconfig,
@@ -22,15 +22,31 @@
 #   BUILD_DIR               where to build (default build-ios-kit-<device|simulator>)
 #   CMAKE_EXTRA             more cmake arguments (e.g. -DFETCHCONTENT_SOURCE_DIR_IMGUI=...)
 set -eu
-game=$1
-version=$2
-mkdir -p "$3"
-out=$(cd "$3" && pwd)
-sdk=${4:-device}
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -ge 2 ] && [ $# -le 3 ] || { echo "usage: package-ios-kit.sh <version> <out folder> [device|simulator]" >&2; exit 2; }
+version=$1
+destination_arg=$2
+destination_parent=$(dirname "$destination_arg")
+destination_name=$(basename "$destination_arg")
+case "$destination_name" in .|..|/) echo "Choose a named output directory" >&2; exit 2 ;; esac
+mkdir -p "$destination_parent"
+destination=$(cd "$destination_parent" && pwd -P)/$destination_name
+if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -d "$destination" ]; }; then
+    echo "Kit output must be a directory: $destination" >&2
+    exit 2
+fi
+if [ -d "$destination" ] && { [ ! -f "$destination/README-ios.txt" ] || [ ! -f "$destination/build-flags.txt" ] || [ ! -f "$destination/VERSION" ]; }; then
+    for entry in "$destination"/* "$destination"/.[!.]* "$destination"/..?*; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            echo "Kit output already contains other files: $destination" >&2
+            exit 2
+        fi
+    done
+fi
+sdk=${3:-device}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
-EXE=${EXE%.exe}
 case "$sdk" in
 device) sysroot=iphoneos; moltenvk=${MOLTENVK_IOS_LIB:?set MOLTENVK_IOS_LIB to MoltenVK-ios.tar static ios-arm64/libMoltenVK.a} ;;
 simulator) sysroot=iphonesimulator; moltenvk=${MOLTENVK_SIMULATOR_LIB:?set MOLTENVK_SIMULATOR_LIB to MoltenVK-all.tar static ios-arm64_x86_64-simulator/libMoltenVK.a} ;;
@@ -49,12 +65,28 @@ fi
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sysroot" \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 "-DQILIN_MOLTENVK_STATIC=$moltenvk" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
-cmake --build "$build" --target "${game}_ios_kit" --parallel
+set -- qilin_kit_runtime
+for g in $GAMES; do set -- "$@" "${g}_ios_kit"; done
+cmake --build "$build" --target "$@" --parallel
 
-rm -rf "$out"
+# Put the kit together beside its destination before touching the previous copy.
+stage=$(mktemp -d "$(dirname "$destination")/.qilin-ios-kit.XXXXXXXX")
+out="$stage/kit"
+published=no
+cleanup() {
+    if [ "$published" = no ] && [ -d "$stage/previous" ]; then
+        if [ -e "$destination" ] || [ -L "$destination" ] || ! mv "$stage/previous" "$destination"; then
+            echo "Previous kit preserved at $stage/previous" >&2
+            return
+        fi
+    fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 mkdir -p "$out/lib" "$out/include" "$out/xcode"
-cp "$build/ios-kit/$game/lib/lib${game}_ios_kit.a" "$out/lib/"
-cp "$build/ios-kit/$game/build-flags.txt" "$out/"
+cp "$build/ios-kit/lib/libqilin_runtime.a" "$out/lib/"
+for g in $GAMES; do cp "$build/ios-kit/lib/lib${g}_ios.a" "$out/lib/"; done
+cp "$build/ios-kit/build-flags.txt" "$out/"
 cp "$root"/recomp/runtime/*.hpp "$out/include/"
 cp -R "$here/ios/QilinGame.xcodeproj" "$here/ios/Assets.xcassets" "$here/ios/Info.plist" "$here/ios/QilinGame.xcconfig" \
       "$here/ios/app.c" "$out/xcode/"
@@ -65,6 +97,8 @@ plutil -lint "$out/xcode/Info.plist"
 # text starts with the last tag's).
 short=$(printf '%s\n' "$version" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
 [ -n "$short" ] || short=0.0.0
+game=${GAMES%% *}
+game_details "$game"
 cat > "$out/xcode/Game.xcconfig" <<EOF
 // $TITLE's defaults (tools/player-kit/package-ios-kit.sh): xcodebuild's
 // command line sets PRODUCT_NAME, PRODUCT_BUNDLE_IDENTIFIER, DEVELOPMENT_TEAM,
@@ -72,7 +106,7 @@ cat > "$out/xcode/Game.xcconfig" <<EOF
 #include "QilinGame.xcconfig"
 
 QILIN_GAME = $game
-QILIN_DISPLAY_NAME = $TITLE
+QILIN_DISPLAY_NAME = $GAME_TITLE
 PRODUCT_NAME = $EXE
 PRODUCT_BUNDLE_IDENTIFIER = io.github.qilin1066.$game-qilinrecomp
 MARKETING_VERSION = $short
@@ -80,4 +114,7 @@ CURRENT_PROJECT_VERSION = $short
 EOF
 fill "$here/ios/README-ios.txt.in" > "$out/README-ios.txt"
 printf '%s\n' "$version" > "$out/VERSION"
-echo "Packaged the $sdk iOS kit in $out ($(du -sh "$out" | cut -f1))"
+if [ -d "$destination" ]; then mv "$destination" "$stage/previous"; fi
+mv "$out" "$destination"
+published=yes
+echo "Packaged the $sdk iOS kit in $destination ($(du -sh "$destination" | cut -f1))"

@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "lifter.hpp"
+#include "path.hpp"
 
 namespace qilin {
 
@@ -26,7 +27,8 @@ bool update_file(const std::filesystem::path& path, const std::string& content) 
     }
     std::ofstream out(path, std::ios::binary);
     out.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!out.flush()) throw std::runtime_error(std::format("cannot write {}", path.string()));
+    // (As UTF-8: path::string() is the ANSI code page on Windows, and throws for a folder named in other letters.)
+    if (!out.flush()) throw std::runtime_error(std::format("cannot write {}", utf8_path(path)));
     return true;
 }
 
@@ -74,7 +76,9 @@ LiftSummary write_lifted(const BootFile& boot, const Cfg& cfg, std::span<const R
     // Each idle loop must be one the lifted code has (an address that isn't
     // a lifted backward branch would quietly do nothing).
     for (const IdleLoop& l : options.idle) {
-        const std::string mark = std::format("0x{:X}u);", l.branch);
+        // (The idle wait itself, QILIN_IDLE(r15, <loop>, <branch>): "0x...u);" alone was also every
+        // QILIN_PC, call and prefetch at that address, so a mistyped branch passed.)
+        const std::string mark = std::format(", 0x{:X}u); goto ", l.branch);
         if (!std::ranges::any_of(lifted, [&](const auto& kv) { return kv.second.code.find(mark) != std::string::npos; }))
             throw std::runtime_error(std::format("idle loop {:08X} ({}) isn't a backward branch of lifted code", l.branch, l.why));
     }
@@ -157,7 +161,9 @@ LiftSummary write_lifted(const BootFile& boot, const Cfg& cfg, std::span<const R
                                                    "}  // namespace qilin::gen\n");
     }
     for (const auto& e : std::filesystem::directory_iterator(dir)) {  // chunks left by an earlier run over more functions
-        const std::string name = e.path().filename().string();
+        // (UTF-8: string() is the ANSI code page on Windows, and threw for another file there named
+        // in other letters, after every file was written.)
+        const std::string name = utf8_path(e.path().filename());
         if (name.starts_with("lifted_") && name.ends_with(".cpp") && !names.contains(name)) {
             std::filesystem::remove(e.path());
             ++sum.removed;

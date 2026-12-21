@@ -12,12 +12,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 16.0 CACHE STRING "oldest iOS the runtime runs on")
 endif()
 # The single source of the version number (see CHANGELOG.md for the scheme).
-project(ToyCommanderQilinRecomp VERSION 0.19.0 LANGUAGES C CXX)
-# Each game is released on its own (tags toycommander-vX.Y.Z and
-# toyracer-vX.Y.Z, its own CHANGELOG): its version is here. The project's
-# (the recompiler's, qilin --version) is Toy Commander's.
-set(QILIN_TOYCOMMANDER_VERSION ${PROJECT_VERSION})
-set(QILIN_TOYRACER_VERSION 0.11.0)
+project(ToyCommanderQilinRecomp VERSION 0.20.2 LANGUAGES C CXX)
 
 # ---- Language: C++23 everywhere (recompiler, runtime, generated code) ----
 set(CMAKE_CXX_STANDARD 23)
@@ -159,6 +154,24 @@ add_executable(qilin_tests recomp/tests/tests.cpp)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_tests)
 add_test(NAME qilin_tests COMMAND qilin_tests)
+# `qilin lift --files` takes a whole count (strtoul read "8x" as 8): checked before any file is read.
+add_test(NAME qilin_files_count_test COMMAND qilin lift no-such-boot-file.bin --out unused --files 8x)
+set_tests_properties(qilin_files_count_test PROPERTIES PASS_REGULAR_EXPRESSION "--files takes a count from 1 to 4096")
+# `--range` with its ends the wrong way round, refused before any file is read (it lifted nothing).
+add_test(NAME qilin_range_order_test COMMAND qilin lift no-such-boot-file.bin --out unused --range 8C020000-8C010000)
+set_tests_properties(qilin_range_order_test PROPERTIES PASS_REGULAR_EXPRESSION "the low end must be below the high end")
+# A mistyped command is named.
+add_test(NAME qilin_unknown_command_test COMMAND qilin lfit x)
+set_tests_properties(qilin_unknown_command_test PROPERTIES PASS_REGULAR_EXPRESSION "unknown command lfit")
+# An option the command doesn't use is refused, not ignored (insns wrote no JSON and exited 0).
+add_test(NAME qilin_foreign_option_test COMMAND qilin insns no-such-boot-file.bin --json unused.json)
+set_tests_properties(qilin_foreign_option_test PROPERTIES PASS_REGULAR_EXPRESSION "insns doesn't take --json")
+# An option where a value belongs is a value left out (it lifted into a folder named --unchecked).
+add_test(NAME qilin_option_as_value_test COMMAND qilin lift no-such-boot-file.bin --out --unchecked)
+set_tests_properties(qilin_option_as_value_test PROPERTIES PASS_REGULAR_EXPRESSION "--out needs a value")
+# identify says its first problem (two files: not "needs --json"), as JSON, exit 2.
+add_test(NAME qilin_identify_first_problem_test COMMAND qilin identify a.cue b.cue)
+set_tests_properties(qilin_identify_first_problem_test PROPERTIES PASS_REGULAR_EXPRESSION "unexpected argument b.cue")
 
 # The downloads' launcher (tools/player-kit/launcher, the same files in every
 # project: ADOPTING.md there): its core and tests here, its program further
@@ -237,15 +250,21 @@ add_test(NAME qilin_difftest COMMAND qilin_difftest)
 include(host/host.cmake)
 include(dreamcast/dreamcast.cmake)
 include(tools/shared/shared.cmake)  # the shared files' check, a test
+# The shell scripts (the build script, the packaging and checks) parsed by sh and bash: bash once
+# failed to parse a quote inside ${...} that sh took (Simpsons Road Rage's build script).
+if(Python3_Interpreter_FOUND)
+    add_test(NAME qilin_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/shell_syntax_test.py)
+    set_tests_properties(qilin_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 # The tests use Toy Commander's host layer and names.
 qilin_dreamcast_tests(toycommander "Toy Commander")
 if(QILIN_HOST)
     # The host layer and the settings menu, once per game: the game's name in
     # messages, the window's title, the data folder and the settings file.
     qilin_host_library(toycommander "Toy Commander" DATA_BESIDE)
-    qilin_dreamcast_menu(toycommander ${QILIN_TOYCOMMANDER_VERSION})
+    qilin_dreamcast_menu(toycommander ${PROJECT_VERSION})
     qilin_host_library(toyracer "Toy Racer" DATA_BESIDE)
-    qilin_dreamcast_menu(toyracer ${QILIN_TOYRACER_VERSION})
+    qilin_dreamcast_menu(toyracer ${PROJECT_VERSION})
     qilin_host_tests(toycommander DATA_BESIDE)
 
     # The downloads' launcher, `Play <Title>` (Windows: .exe; macOS: the app's
@@ -282,6 +301,10 @@ include(tools/player-kit/player-kit.cmake)
 set(QILIN_TOYCOMMANDER_BOOT "" CACHE FILEPATH "Toy Commander (USA, MK-57020, V1.022) 1GUTH.BIN or the disc's .cue: builds toycommander")
 set(QILIN_TOYRACER_BOOT "" CACHE FILEPATH "Toy Racer (Europe, MK-5114950, V1.050) 1TOYRACE.BIN or the disc's .cue: builds toyracer")
 option(QILIN_RUN_CHECKED "the games check every guest memory access (bring-up; off for the player kit)" ON)
+# Another region's or version's disc of either game (the boot file no known build): lifted with
+# `qilin lift --unchecked`, the control flow the recompiler finds on its own (docs: the game stops at
+# the first indirect jump it can't follow, naming the disc and its hashes).
+option(QILIN_LIFT_UNCHECKED "lift boot files no known build is, with qilin lift --unchecked" OFF)
 option(QILIN_PLAYER_KIT "Build the player kits (tools/player-kit): each game's library as one archive, for the Windows and Linux downloads" OFF)
 set(QILIN_RT_SOURCES recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp)
 # (QILIN_DREAMCAST_SOURCES: dreamcast/dreamcast.cmake.)
@@ -330,7 +353,7 @@ function(qilin_game game title boot version)
     endif()
     # The program linked without the lifted code: the library is complete.
     # (iOS: an app, linked by the iOS kit's Xcode project, tools/player-kit/check-ios-kit.sh.)
-    if(NOT QILIN_IOS)
+    if(NOT QILIN_IOS AND NOT ANDROID)
         add_executable(${game}_link_check tools/player-kit/link_check.cpp)
         target_link_libraries(${game}_link_check PRIVATE ${game}_game)
         # The shared Shinobi replacements' tests (shinobi/tests), at this game's addresses: the
@@ -338,17 +361,13 @@ function(qilin_game game title boot version)
         add_executable(${game}_shinobi_test shinobi/tests/shinobi_test.cpp)
         target_link_libraries(${game}_shinobi_test PRIVATE ${game}_game qilin_warnings)
         add_test(NAME ${game}_shinobi_test COMMAND ${game}_shinobi_test)
+        # Again on a fixed clock (QILIN_CLOCK), where the date, weekday and moon's age are known.
+        add_test(NAME ${game}_shinobi_fixed_clock_test COMMAND ${game}_shinobi_test)
+        set_tests_properties(${game}_shinobi_fixed_clock_test PROPERTIES ENVIRONMENT "QILIN_CLOCK=2000-11-30T12:00:00")
     endif()
 
     if(QILIN_PLAYER_KIT)
-        # The downloads (tools/player-kit/player-kit.cmake, as Punch-Out's):
-        # the game's library and all it links, the lifted code's flags, and
-        # the stack lifted calls need (they nest as deeply as the guest's).
-        qilin_player_kit(${game}
-            LIBRARIES ${game}_game qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} dreamcast_menu_${game} qilin_host_${game}
-                      qilin_imgui qilin_volk SDL3-static
-            CXXFLAGS ${QILIN_LIFTED_OPTIONS}
-            STACK 16777216)
+        qilin_player_kit(${game} ${game}_game dreamcast_menu_${game} qilin_host_${game})
     endif()
     if(NOT boot)
         return()
@@ -369,9 +388,13 @@ function(qilin_game game title boot version)
         endif()
         list(APPEND gen_sources ${gen}/lifted_${i}.cpp)
     endforeach()
+    set(unchecked)
+    if(QILIN_LIFT_UNCHECKED)
+        set(unchecked --unchecked)
+    endif()
     add_custom_command(
         OUTPUT ${gen}/functions.hpp ${gen_sources}
-        COMMAND qilin lift ${boot} --out ${gen} --files ${QILIN_LIFT_FILES}
+        COMMAND qilin lift ${boot} --out ${gen} --files ${QILIN_LIFT_FILES} ${unchecked}
         DEPENDS qilin ${boot}
         COMMENT "Lifting ${title}'s boot file to C++"
         VERBATIM)  # quoted for the shell: a Redump dump's name has parentheses and commas
@@ -391,8 +414,11 @@ endif()
 if(QILIN_PLAYER_KIT AND QILIN_SANITIZE)
     message(FATAL_ERROR "the player kit is a release build: configure it without QILIN_SANITIZE")
 endif()
-qilin_game(toycommander "Toy Commander" "${QILIN_TOYCOMMANDER_BOOT}" ${QILIN_TOYCOMMANDER_VERSION})
-qilin_game(toyracer "Toy Racer" "${QILIN_TOYRACER_BOOT}" ${QILIN_TOYRACER_VERSION})
+if(QILIN_PLAYER_KIT)
+    qilin_kit_runtime(qilin_file_store qilin_disc ${QILIN_CHDR_LIBRARIES} qilin_imgui qilin_volk SDL3-static)
+endif()
+qilin_game(toycommander "Toy Commander" "${QILIN_TOYCOMMANDER_BOOT}" ${PROJECT_VERSION})
+qilin_game(toyracer "Toy Racer" "${QILIN_TOYRACER_BOOT}" ${PROJECT_VERSION})
 
 # ---- qilin_dcref: the FPU's approximate instructions against a Dreamcast emulator ----
 # A developer tool, not built by default and not in CI: it runs Flycast's

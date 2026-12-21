@@ -20,11 +20,13 @@
 // guessed. Runtime code: no std::format (see CMakeLists.txt).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,14 +42,28 @@ struct Track {
     bool audio = false;
     bool high_density = false;
     std::filesystem::path file;
-    uint64_t file_offset = 0; // .gdi: where the track's first sector is in its file (two tracks may share one)
+    uint64_t file_offset = 0; // byte offset of the first stored sector within the file
     uint32_t file_start = 0;  // disc sector of the file's first sector (its pregap, if it has one)
     uint32_t start = 0;       // disc sector of the track's index 1
     uint32_t sectors = 0;     // in the file, pregap included
     uint32_t sector_bytes = kRawSector;  // as stored: 2352, or 2048 for a cooked data track (.gdi, .chd)
     uint32_t chd_frame = 0;   // .chd: the frame holding file_start
     bool swapped = false;     // audio samples stored big-endian (.chd)
+    uint32_t silent_pregap = 0;  // unstored sectors before the audio file begins
+    uint32_t postgap = 0;        // unstored sectors after the track's file
+    uint32_t postgap_padding = 0; // CHD padding before the declared postgap
+
     uint32_t end() const { return file_start + sectors; }
+    uint32_t postgap_start() const { return end() + postgap_padding; }
+    uint32_t end_with_postgap() const { return postgap_start() + postgap; }
+
+    // CUE indexes 02 and later, as offsets in sectors from the file's start.
+    std::vector<uint32_t> sub_indexes;
+    unsigned index_at(uint32_t sector) const {
+        if (sector < start) return 0;
+        const auto next = std::upper_bound(sub_indexes.begin(), sub_indexes.end(), sector - file_start);
+        return 1u + static_cast<unsigned>(next - sub_indexes.begin());
+    }
 };
 
 class Disc;
@@ -60,8 +76,8 @@ public:
     ~SectorStream();
     SectorStream(SectorStream&&) noexcept;
     SectorStream& operator=(SectorStream&&) noexcept;
-    // Sector `sector` of `t` as stored (t.sector_bytes of it) into `out`.
-    std::expected<void, std::string> read(const Disc& disc, const Track& t, uint32_t sector, uint8_t* out);
+    // Read up to count stored sectors of t into out. CHD runs stop at the end of the current hunk.
+    std::expected<uint32_t, std::string> read(const Disc& disc, const Track& t, uint32_t sector, uint32_t count, uint8_t* out);
     void close();
 
 private:
@@ -82,6 +98,8 @@ struct File {
     uint32_t sector = 0;
     uint32_t size = 0;
 };
+
+const File* boot_entry(std::span<const File> files, std::string_view name);
 
 class Disc {
 public:
@@ -141,9 +159,9 @@ private:
 class DataReader {
 public:
     explicit DataReader(const Disc& disc) : disc_(&disc) {}
-    // `count` sectors' 2048 bytes each from `sector` to `out`, which has room
-    // for them. On an error, what `out` holds is unspecified.
-    std::expected<void, std::string> read(uint32_t sector, uint32_t count, uint8_t* out);
+    // Read `count` sectors from `sector` into exactly count * 2048 bytes.
+    // If a sector read fails, `out` may contain earlier sectors of the request.
+    std::expected<void, std::string> read(uint32_t sector, uint32_t count, std::span<uint8_t> out);
 
 private:
     const Disc* disc_;

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "sort_node.glsl"
 #ifdef POST_DEPTH_COVERAGE
 #extension GL_ARB_post_depth_coverage : require
 layout(post_depth_coverage) in;
@@ -23,7 +25,7 @@ layout(set = 0, binding = 0) uniform sampler2D tex;
 // the first corner's fourth word the triangle's user tile clip.
 struct Volume {
     vec4 box;     // x0, y0, x1, y1
-    uvec4 range;  // first triangle, count
+    uvec4 range;  // first triangle, count, tree root/end (vec4 offsets)
 };
 layout(std430, set = 1, binding = 0) readonly buffer Volumes {
     uint count;
@@ -42,6 +44,7 @@ layout(std430, set = 1, binding = 0) readonly buffer Volumes {
     float unused3[3];
     uint fog_table[128];
     Volume volume[64];
+    // Each triangle: conservative xy bounds, then the original three corners.
     vec4 corner[];
 } volumes;
 
@@ -53,25 +56,40 @@ bool in_volume(vec2 p, float depth) {
         const vec4 b = volumes.volume[v].box;
         if (p.x < b.x || p.y < b.y || p.x > b.z || p.y > b.w) continue;
         bool inside = false;
-        const uint first = volumes.volume[v].range.x, n = volumes.volume[v].range.y;
-        for (uint t = first; t < first + n; ++t) {
-            // The triangle's user tile clip (renderer.cpp): it counts only inside (2) or outside (3) it.
-            const uint clip = floatBitsToUint(volumes.corner[3u * t].w);
-            if ((clip >> 20) >= 2u) {
-                const vec2 lo = vec2(float(clip >> 14 & 63u), float(clip >> 10 & 15u)) * 32.0;
-                const vec2 hi = vec2(float((clip >> 4 & 63u) + 1u), float((clip & 15u) + 1u)) * 32.0;
-                const bool in_clip = p.x >= lo.x && p.y >= lo.y && p.x < hi.x && p.y < hi.y;
-                if (in_clip != ((clip >> 20) == 2u)) continue;
+        uint node = volumes.volume[v].range.z;
+        const uint end = volumes.volume[v].range.w;
+        while (node < end) {
+            const vec4 box = volumes.corner[node];
+            const uvec4 branch = floatBitsToUint(volumes.corner[node + 1u]);
+            if (p.x < box.x || p.y < box.y || p.x > box.z || p.y > box.w) {
+                node = branch.x;
+                continue;
             }
-            const vec3 a = volumes.corner[3u * t].xyz, b1 = volumes.corner[3u * t + 1u].xyz, c = volumes.corner[3u * t + 2u].xyz;
-            const float area = (b1.x - a.x) * (c.y - a.y) - (b1.y - a.y) * (c.x - a.x);
-            if (area == 0.0) continue;
-            const float w0 = ((b1.x - p.x) * (c.y - p.y) - (b1.y - p.y) * (c.x - p.x)) / area;
-            const float w1 = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / area;
-            const float w2 = 1.0 - w0 - w1;
-            if (w0 < 0.0 || w1 < 0.0 || w2 < 0.0) continue;
-            const float z = (w0 * a.z + w1 * b1.z + w2 * c.z) * volumes.depth_scale;
-            if (z > depth) inside = !inside;
+            node = branch.z == 0u ? node + 2u : branch.x;
+            const uint first = branch.y, n = branch.z;
+            for (uint t = first; t < first + n; ++t) {
+                // Most faces in a volume do not cover this pixel. Reject them
+                // before loading three corners and evaluating barycentrics.
+                const vec4 bounds = volumes.corner[4u * t];
+                if (p.x < bounds.x || p.y < bounds.y || p.x > bounds.z || p.y > bounds.w) continue;
+                // The triangle's user tile clip (renderer.cpp): it counts only inside (2) or outside (3) it.
+                const uint clip = floatBitsToUint(volumes.corner[4u * t + 1u].w);
+                if ((clip >> 20) >= 2u) {
+                    const vec2 lo = vec2(float(clip >> 14 & 63u), float(clip >> 10 & 15u)) * 32.0;
+                    const vec2 hi = vec2(float((clip >> 4 & 63u) + 1u), float((clip & 15u) + 1u)) * 32.0;
+                    const bool in_clip = p.x >= lo.x && p.y >= lo.y && p.x < hi.x && p.y < hi.y;
+                    if (in_clip != ((clip >> 20) == 2u)) continue;
+                }
+                const vec3 a = volumes.corner[4u * t + 1u].xyz, b1 = volumes.corner[4u * t + 2u].xyz, c = volumes.corner[4u * t + 3u].xyz;
+                const float area = (b1.x - a.x) * (c.y - a.y) - (b1.y - a.y) * (c.x - a.x);
+                if (area == 0.0) continue;
+                const float w0 = ((b1.x - p.x) * (c.y - p.y) - (b1.y - p.y) * (c.x - p.x)) / area;
+                const float w1 = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / area;
+                const float w2 = 1.0 - w0 - w1;
+                if (w0 < 0.0 || w1 < 0.0 || w2 < 0.0) continue;
+                const float z = (w0 * a.z + w1 * b1.z + w2 * c.z) * volumes.depth_scale;
+                if (z > depth) inside = !inside;
+            }
         }
         if (inside) return true;
     }
@@ -115,7 +133,7 @@ layout(std430, set = 1, binding = 2) coherent buffer Nodes {
     uvec2 origin;
     uint first_slots;
     uint padding;
-    uvec4 node[];
+    SortNode node[];
 } nodes;
 #endif
 
@@ -192,7 +210,9 @@ void main() {
     }
     // No fragment reads another fragment's node. The render-to-compute
     // barrier publishes the node contents before sort.comp follows the links.
-    nodes.node[n] = uvec4(packUnorm4x8(c), floatBitsToUint(gl_FragCoord.z), push.sort_word | (coverage << 18), next);
+    const vec4 source = clamp(c, 0.0, 1.0);
+    nodes.node[n] = SortNode(packHalf2x16(source.rg), packHalf2x16(source.ba),
+                             gl_FragCoord.z, push.sort_word | (coverage << 18), next);
     colour = vec4(0.0);  // not written (the pipeline's mask)
 #else
     colour = c;

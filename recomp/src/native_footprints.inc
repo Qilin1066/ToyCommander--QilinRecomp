@@ -2,12 +2,14 @@
 // Each native whose registers are known: its entry, the registers it can read or change in the
 // context (lifter.hpp's RegSet, PR included), and its name. The others aren't here: every register.
 
-// Toy Commander (USA): 50 of 61 natives.
+// Toy Commander (USA): 52 of 63 natives.
 constexpr NativeFootprint kToyCommanderFootprints[] = {
     {0x8C018F42u, 0x20000ull, "screen_mode_switch"},  // pr
+    {0x8C04C050u, 0x20011ull, "wait_vsync_count"},  // r0 r4 pr
     {0x8C04EDF4u, 0x301020171ull, "memset"},  // r0 r4 r5 r6 r8 pr fpul fr0 fr1
     {0x8C04EEE0u, 0x300020031ull, "memclr"},  // r0 r4 r5 pr fr0 fr1
     {0x8C04F0D0u, 0x20000ull, "read_dbr"},  // pr
+    {0x8C058368u, 0x2C6F1ull, "submit_colour_vertex"},  // r0 r4 r5 r6 r7 r9 r10 r14 r15 pr
     {0x8C085E16u, 0x20010ull, "kamui_install_interrupt_handler"},  // r4 pr
     {0x8C085ED4u, 0x20000ull, "kamui_remove_interrupt_handler"},  // pr
     {0x8C099470u, 0x20000ull, "debug_break"},  // pr

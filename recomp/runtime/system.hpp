@@ -64,11 +64,26 @@ void backtrace(std::FILE* out, const Context& c, uint32_t stack_top, unsigned mo
 // Also given fatal's message, before it ends the program: where nobody sees
 // stderr (an iPad app), the host shows it.
 void on_fatal(void (*show)(const char* message));
+// Run by end() (and so by fatal() and a stop's end) before the program ends, once: the
+// program's saves still being written (a memory card block the game just saved), which
+// a stop right after it lost.
+void on_end(void (*before_end)());
 void log(const char* format, ...) QILIN_PRINTF(1, 2);
 // The log file in the data folder (<game>.log, shinobi/src/main.cpp), open
 // until the process ends: log, fatal and the stop report write to it as well
 // as to stderr. Null until set (and on iPadOS, where stderr is the log).
 void set_log_file(std::FILE* file);
 std::FILE* log_file();
+// The build, "<title> QilinRecomp <version> (<system> <processor>)", which
+// the log starts with (dreamcast/src/program.cpp): the stop report and fatal
+// write it first, so a report pasted on its own still says which build it
+// came from. Set once, before the game starts; nothing until then.
+void set_build_line(const char* line);
+void write_build_line(std::FILE* out);
+// A note every stop report and fatal error ends with, after the rest: for a build of the game this
+// port has never been checked with (dreamcast::program::set_unchecked), what it is and what to
+// report. Set once, before the game starts; nothing until then.
+void set_report_note(const char* note);
+void write_report_note(std::FILE* out);
 
 }  // namespace qilin::rt

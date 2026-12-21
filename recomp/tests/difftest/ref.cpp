@@ -1,5 +1,6 @@
 #include "ref.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -175,11 +176,27 @@ struct Cpu {
             const bool l = i.op == Op::mac_l;
             const unsigned size = l ? 4 : 2;
             const int64_t a = l ? int32_t(load(r[n], 4)) : int16_t(load(r[n], 2));
+            r[n] += size;
             const int64_t b = l ? int32_t(load(r[mm], 4)) : int16_t(load(r[mm], 2));
-            r[n] += size, r[mm] += size;
-            if (s.s) stop(Outcome::unsupported, pc, 0);
-            const uint64_t acc = (uint64_t(s.mach) << 32 | s.macl) + static_cast<uint64_t>(a * b);
-            s.mach = static_cast<uint32_t>(acc >> 32), s.macl = static_cast<uint32_t>(acc);
+            r[mm] += size;
+            const int64_t product = a * b;
+            if (s.s && !l) {
+                const int64_t sum = int64_t(int32_t(s.macl)) + product;
+                if (sum > INT32_MAX || sum < INT32_MIN) s.mach = 1;
+                s.macl = static_cast<uint32_t>(std::clamp(sum, int64_t(INT32_MIN), int64_t(INT32_MAX)));
+            } else {
+                const uint64_t acc = uint64_t(s.mach) << 32 | s.macl;
+                uint64_t result = acc + static_cast<uint64_t>(product);
+                if (s.s) {
+                    constexpr int64_t lo = -(1ll << 47), hi = (1ll << 47) - 1;
+                    const int64_t signed_acc = std::bit_cast<int64_t>(acc);
+                    int64_t sum = std::bit_cast<int64_t>(result);
+                    if (signed_acc < 0 && product < 0 && sum >= 0) sum = lo;
+                    if (signed_acc >= 0 && product >= 0 && sum < 0) sum = hi;
+                    result = static_cast<uint64_t>(std::clamp(sum, lo, hi));
+                }
+                s.mach = static_cast<uint32_t>(result >> 32), s.macl = static_cast<uint32_t>(result);
+            }
             break;
         }
         case Op::mul_l: s.macl = r[n] * r[mm]; break;

@@ -43,7 +43,7 @@ void init_sections() {
 
 }  // namespace
 
-void boot(rt::Context& c, std::span<const uint8_t> boot_file) {
+void boot(rt::Context& c, std::span<const uint8_t> boot_file, bool unchecked) {
     // (rt::check is a no-op outside checked builds: the copy writes host memory directly, so the
     // file must fit in RAM's view whatever the build.)
     if (boot_file.size() > rt::kRamBytes || !rt::in_ram(qilin::kBootFileBase, static_cast<uint32_t>(boot_file.size())))
@@ -53,6 +53,13 @@ void boot(rt::Context& c, std::span<const uint8_t> boot_file) {
     c = rt::Context{};
     c.r[15] = 0x8C00F400u;  // the top of the stack the start-up fills
     for (uint32_t a = 0x8C00C000u; a < 0x8C00F400u; a += 4) rt::st32(a, 0x41474553u);
+    // Another build: its sections and Shinobi's entries are at addresses only its own build
+    // description would say, so it starts as the console starts it, at its first byte, and runs
+    // its own start-up, lifted, until it reaches something the port doesn't do for it.
+    if (unchecked) {
+        rt::call_guest(c, qilin::kBootFileBase);
+        return;
+    }
     init_sections();
     c.r[4] = peek32(kBuild.shinobi_sections - 0x10u);
     rt::call_guest(c, kBuild.shinobi_init);

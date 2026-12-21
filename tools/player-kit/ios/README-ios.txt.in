@@ -1,19 +1,14 @@
 @TITLE@ iOS kit (iPadOS and iOS, arm64 devices, iOS 16 or newer)
 =================================================================
 
-What the Mac app's "Play on iPad" builds the game's iPad (or iPhone) app
+What the Mac app's "Play on iPad" builds the selected game's iPad (or iPhone) app
 from. $kit below is this folder (Contents/Resources/ios-kit). The app's own
 copy is read-only (sealed with the app): build in a folder of your own.
 
 What's here
 -----------
-lib/lib@GAME@_ios_kit.a  Everything but the lifted code, one static archive
-                         for arm64 devices (iphoneos SDK): the game's
-                         library and runtime, SDL3, Dear ImGui, volk,
-                         @EXTRA_COMPONENTS@AMD FidelityFX FSR 1, SMAA,
-                         libchdr (with LZMA, miniz, zstd's decompressor,
-                         dr_flac) and MoltenVK (its release's static
-                         library, App Store build: no private API).
+lib/libqilin_runtime.a   The runtime shared by both games, with MoltenVK.
+lib/lib<game>_ios.a       The runner for toycommander or toyracer.
 include/                 The runtime's headers, which the lifted code
                          includes (as the desktop kit's include/).
 build-flags.txt          `name = value` lines, $kit this folder:
@@ -29,34 +24,29 @@ VERSION                  The release this kit is from.
 
 Building and installing
 -----------------------
-@IF RECOMPILES=program-and-driver@
-1. Compile each lifted .cpp (qilin lift's and qilin armlift's output, the
-   game's and its sound driver's, as for the Mac):
-@ELSE@
-1. Compile each lifted .cpp (the steps' output in work/gen, as for the Mac):
-@END@
+1. Compile every lifted .cpp in the selected game's work/gen folder.
      xcrun --sdk iphoneos clang++ <cxxflags, $kit replaced> -c <file>.cpp -o <file>.o
 2. Put them in one static library:
-     xcrun --sdk iphoneos libtool -static -o <work>/liblifted.a <the .o files>
+     xcrun --sdk iphoneos libtool -static -o <work>/liblifted.a \
+       <the .o files> "$kit/lib/lib<game>_ios.a"
 3. Copy $kit/xcode to a folder you can write to, <work>/xcode, and build:
      xcodebuild -project <work>/xcode/QilinGame.xcodeproj -scheme QilinGame \
        -configuration Release -destination generic/platform=iOS \
        -derivedDataPath <work>/derived -allowProvisioningUpdates \
        DEVELOPMENT_TEAM=<the player's team ID> \
        PRODUCT_BUNDLE_IDENTIFIER=<an identifier made once per player> \
-       PRODUCT_NAME=@EXE@ \
+       QILIN_GAME=<game> QILIN_DISPLAY_NAME="<game title>" PRODUCT_NAME="<app name>" \
        QILIN_LIFTED_LIB=<work>/liblifted.a \
-       QILIN_KIT_LIB=$kit/lib/lib@GAME@_ios_kit.a \
+       QILIN_KIT_LIB=$kit/lib/libqilin_runtime.a \
        QILIN_IOS_KIT=$kit \
        build
-   The app is <work>/derived/Build/Products/Release-iphoneos/@EXE@.app
+   The app is <work>/derived/Build/Products/Release-iphoneos/<app name>.app
    (PRODUCT_NAME.app). `archive` works too (-archivePath <path>), but
    `build` is enough for a development install. Paths may have spaces.
    The project reaches into the kit only through QILIN_IOS_KIT (its
    default, the folder above the project, holds only for the kit's own
    copy); everything else it needs is inside xcode/.
-   Optional settings: QILIN_DISPLAY_NAME (the name under the icon and in
-   the Files app; default "@TITLE@"), MARKETING_VERSION and
+   Optional settings: MARKETING_VERSION and
    CURRENT_PROJECT_VERSION (default this kit's version).
 4. Install it: xcrun devicectl device install app --device <device> <the .app>
 5. Copy the player's disc image into the app's Documents folder (devicectl
@@ -66,13 +56,14 @@ Building and installing
    image while it plays, so the image stays there, every track of it.
    With none, or more than one, the game says so and waits ("Check
    again"). The player can also copy it with the Files app: On My iPad,
-   @TITLE@.
+   the app directory for the selected game.
 
 On the iPad
 -----------
-Documents/qilin/@GAME@ is the game's data folder (settings, the memory card,
-the saves' history, texture packs) and log.txt, the log of the last start
-(the launch environment's QILIN_LOG=console keeps it on stderr instead).
+Documents/qilin/<game> is the game's data folder (settings, the memory card,
+the saves' history, texture packs) and log.txt, the log of the last start,
+with log.old.txt the one before it (send both after a crash; the launch
+environment's QILIN_LOG=console keeps the log on stderr instead).
 The game is played with a controller (MFi, Xbox, PlayStation); Back and
 Start together (or Esc on a keyboard) open the settings. It pauses when the
 app goes to the background.

@@ -133,6 +133,9 @@ inline Programs build() {
     a.b12(0xB000, "sdiv"), a.word(kNop);
     a.b12(0xB000, "bits"), a.word(kNop);
     a.b12(0xB000, "mul"), a.word(kNop);
+    a.b12(0xB000, "mac_l_alias"), a.word(kNop);
+    a.b12(0xB000, "mac_w_alias"), a.word(kNop);
+    a.b12(0xB000, "load_alias"), a.word(kNop);
     a.b12(0xB000, "loop"), a.word(kNop);
     a.b12(0xB000, "sw"), a.word(kNop);
     a.b12(0xB000, "calls"), a.word(kNop);
@@ -199,6 +202,13 @@ inline Programs build() {
     a.word(nm(0x0007, 4, 5)), a.word(n_(0x001A, 6));
     a.word(nm(0x200F, 4, 5)), a.word(n_(0x001A, 7));
     a.word(nm(0x200E, 4, 5)), a.word(kRts), a.word(n_(0x001A, 8));
+    a.label("mac_l_alias");
+    a.word(nm(0x000F, 4, 4)), a.word(kRts), a.word(kNop);
+    a.label("mac_w_alias");
+    a.word(nm(0x400F, 4, 4)), a.word(kRts), a.word(kNop);
+    a.label("load_alias");
+    a.word(nm(0x6004, 4, 4)), a.word(nm(0x6005, 5, 5)), a.word(nm(0x6006, 6, 6));
+    a.word(kRts), a.word(kNop);
     // loop: r0 = r4 + (r4-1) + ... + 1, with dt and bf/s
     a.label("loop");
     a.word(imm(0xE000, 0, 0));
@@ -463,7 +473,7 @@ inline Programs build() {
     for (int k = 0; k < 252; ++k) a.word(0);
     p.image = a.finish();
     p.data = a.at("data");
-    for (const char* name : {"add64", "sub64", "neg64", "udiv", "sdiv", "bits", "mul", "loop", "sw", "calls", "indirect", "prcall", "prbra", "farjmp", "hang", "patch", "badjump",
+    for (const char* name : {"add64", "sub64", "neg64", "udiv", "sdiv", "bits", "mul", "mac_l_alias", "mac_w_alias", "load_alias", "loop", "sw", "calls", "indirect", "prcall", "prbra", "farjmp", "hang", "patch", "badjump",
                              "fpu", "memory", "farith", "ftrc", "ftrc_double", "fpair", "fdouble", "fmac", "fsrra", "fipr", "ftrv", "fsca", "call_native", "native_me", "call_checked", "native_checked", "native_bad", "inc", "dbl", "tail", "keep"})
         p.entry[name] = a.at(name);
     // Fill the switch table: offsets from the braf's address + 4.

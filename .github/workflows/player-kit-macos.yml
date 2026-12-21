@@ -1,21 +1,11 @@
 name: macOS downloads
 
-# Builds each game's macOS download (tools/player-kit/package-macos.sh): one
-# universal disk image, <Package>-X.Y.Z-macos.dmg, for Apple silicon and
-# Intel Macs, whose app carries the iOS kit for "Play on iPad"
-# (tools/player-kit/package-ios-kit.sh; checked by check-ios-kit.sh: an app
-# linked from it for a device, and for the Simulator, run there). On every
-# push, as artifacts to check, each one checked on both kinds of Mac
-# (tools/player-kit/check-macos.sh); on a game's release tag (tools/game.conf's
-# TAG_PREFIX and X.Y.Z), attached to that tag's GitHub Release. No game data
-# is used or included: players lift the game's program from their own disc
-# image, and compile it with Apple's clang (the Command Line Tools), which the
-# launcher offers to install. The same file in every project: the games are
-# tools/game.conf's (tools/player-kit/game-info.sh).
+# One download for both games per platform and architecture.
+
 on:
   push:
     branches: ['**']
-    tags: ['v[0-9]*', '*-v[0-9]*']
+    tags: ['v[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -42,46 +32,24 @@ env:
   CEREAL_LICENSE_SHA256: 58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb
   ZSTD_LICENSE_SHA256: 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8   # zstd v1.5.7 LICENSE (BSD), for libchdr's bundled decompressor
 
-# A newer push to a branch replaces the run before it. A tag's run (a release) and main's are
-# never cancelled or dropped: each has a group of its own (in a shared group a waiting run is
-# dropped when a newer one arrives, even without cancel-in-progress).
+# A newer run replaces older work for the same branch or pull request.
+# Release tags and manually dispatched runs each keep their own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && github.run_id || 'latest' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  # Which games this run builds: a tag, its own game's; otherwise every game.
-  games:
-    runs-on: avrea-ubuntu-24.04-2-vcpu
-    timeout-minutes: 5
-    outputs:
-      games: ${{ steps.games.outputs.games }}
-    steps:
-      - uses: actions/checkout@v5
-      - id: games
-        run: echo "games=$(sh tools/player-kit/game-info.sh games)" >> "$GITHUB_OUTPUT"
-
-  # The iOS kit (iPadOS and iOS): built for a device, which the download
-  # carries, and for the Simulator; an app linked from each by the kit's
-  # Xcode project (unsigned), and the Simulator's run there in its self test.
-  ios-kit:
-    needs: games
-    if: needs.games.outputs.games != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.games.outputs.games) }}
-    name: ${{ matrix.game }} ios-kit
-    runs-on: macos-15   # Apple silicon, Xcode 16 with the iOS SDK and Simulator
-    timeout-minutes: 90
+  # Build and test the iPad kit, then package it with the universal Mac app
+  # on the same Apple silicon runner.
+  package:
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'macos-26' || 'macos-15' }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
-      - name: The game (tools/game.conf)
-        env:
-          GAME: ${{ matrix.game }}
-        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
+      - name: Release metadata
+        run: sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
       - name: Compiler messages as annotations
         run: echo "::add-matcher::.github/matchers/compilers.json"
       - name: Get MoltenVK for iOS and the Simulator (pinned, checked)
@@ -101,39 +69,14 @@ jobs:
       - name: Build the iOS kit (device and Simulator)
         run: |
           # A release tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
-          version="$(sh tools/player-kit/game-info.sh version "$GAME")"
+          version="$(sh tools/player-kit/game-info.sh version)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
-          tools/player-kit/package-ios-kit.sh "$GAME" "$version" "$PWD/ios-kit" device
-          tools/player-kit/package-ios-kit.sh "$GAME" "$version" "$PWD/ios-kit-simulator" simulator
+          tools/player-kit/package-ios-kit.sh "$version" "$RUNNER_TEMP/ios-kit" device
+          tools/player-kit/package-ios-kit.sh "$version" "$RUNNER_TEMP/ios-kit-simulator" simulator
       - name: Check (an app for a device and for the Simulator, run there)
-        run: tools/player-kit/check-ios-kit.sh "$GAME" "$PWD/ios-kit" "$PWD/ios-kit-simulator"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.PACKAGE }}-ios-kit
-          path: ios-kit
-          retention-days: 14
-          if-no-files-found: error   # a missing download fails the run, not a warning
-
-  package:
-    needs: [games, ios-kit]
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.games.outputs.games) }}
-    name: ${{ matrix.game }} package
-    runs-on: macos-15   # Apple silicon, Xcode 16
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0   # the tags, for the version of an untagged build
-      - name: The game (tools/game.conf)
-        env:
-          GAME: ${{ matrix.game }}
-        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
-      - name: Compiler messages as annotations
-        run: echo "::add-matcher::.github/matchers/compilers.json"
+        run: tools/player-kit/check-ios-kit.sh "$RUNNER_TEMP/ios-kit" "$RUNNER_TEMP/ios-kit-simulator"
       - name: Get MoltenVK and the licences (pinned, checked)
         run: |
           set -eu
@@ -155,44 +98,32 @@ jobs:
           echo "MOLTENVK=$PWD/moltenvk" >> "$GITHUB_ENV"
           echo "MOLTENVK_NOTICES=$PWD/notices" >> "$GITHUB_ENV"
           echo "ZSTD_LICENSE=$PWD/zstd-LICENSE" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.PACKAGE }}-ios-kit
-          path: ${{ runner.temp }}/ios-kit
       - name: Package
         run: |
           export IOS_KIT="$RUNNER_TEMP/ios-kit"
-          # A release tag's version must be CMakeLists.txt's; an untagged build's is git describe's (X.Y.Z-N-gHASH).
-          version="$(sh tools/player-kit/game-info.sh version "$GAME")"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
           clang++ --version
-          tools/player-kit/package-macos.sh "$GAME" "$version" "$PWD/$PACKAGE-$version-macos.dmg"
+          tools/player-kit/package-macos.sh "$VERSION" "$PWD/$PACKAGE-$VERSION-macos.dmg"
       - name: Check (Apple silicon)
-        run: tools/player-kit/check-macos.sh "$GAME" "$PWD/$PACKAGE-$VERSION-macos.dmg"
+        run: tools/player-kit/check-macos.sh "$PWD/$PACKAGE-$VERSION-macos.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos
-          path: ${{ env.PACKAGE }}-${{ env.VERSION }}-macos.dmg
+          path: |
+            ${{ env.PACKAGE }}-${{ env.VERSION }}-macos.dmg
+            ${{ env.PACKAGE }}-${{ env.VERSION }}-macos-universal.zip
           retention-days: 14
           if-no-files-found: error   # a missing download fails the run, not a warning
 
   # The same download on an Intel Mac: the x86_64 half, and Apple clang's
   # -march=native there.
   check-intel:
-    needs: [games, package]
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.games.outputs.games) }}
-    name: ${{ matrix.game }} check-intel
+    needs: package
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - name: The game (tools/game.conf)
-        env:
-          GAME: ${{ matrix.game }}
-        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
+      - name: Release metadata
+        run: sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           pattern: ${{ env.PACKAGE }}-*-macos
@@ -206,25 +137,18 @@ jobs:
       - name: Check (Intel)
         run: |
           clang++ --version
-          tools/player-kit/check-macos.sh "$GAME" "$PWD/$PACKAGE-$VERSION-macos.dmg"
+          tools/player-kit/check-macos.sh "$PWD/$PACKAGE-$VERSION-macos.dmg"
 
   # On a game's tag: attached to its release, after both checks.
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [games, package, check-intel]
-    strategy:
-      fail-fast: false
-      matrix:
-        game: ${{ fromJSON(needs.games.outputs.games) }}
-    name: ${{ matrix.game }} release
+    needs: [package, check-intel]
     runs-on: avrea-ubuntu-24.04-2-vcpu
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: The game (tools/game.conf)
-        env:
-          GAME: ${{ matrix.game }}
-        run: sh tools/player-kit/game-info.sh env "$GAME" | tee -a "$GITHUB_ENV"
+      - name: Release metadata
+        run: sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           pattern: ${{ env.PACKAGE }}-*-macos
@@ -241,12 +165,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           dmg="$PACKAGE-$VERSION-macos.dmg"
+          zip="$PACKAGE-$VERSION-macos-universal.zip"
+          test -f "$zip" || exit 1
           mac="On a Mac (macOS 14.5 or newer, Apple silicon or Intel): download $dmg, open it and drag $TITLE.app onto Applications, then open it. The app isn't signed by an Apple developer account, so the first time macOS stops it: open System Settings, Privacy & Security, click Open Anyway beside \"$TITLE was blocked\" and confirm; macOS asks only once. The game is compiled with Apple's own compiler: if the Mac doesn't have Apple's command line tools yet, the app offers Apple's installer."
           attach() {
             # The Windows and Linux workflows attach theirs to the same release:
             # whichever comes first creates it.
             if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-              gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber || return 1
+              gh release upload "$GITHUB_REF_NAME" "$dmg" "$zip" --clobber || return 1
               # Another workflow wrote the notes: add the Mac's steps once.
               body=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body) || return 1
               case "$body" in
@@ -254,8 +180,8 @@ jobs:
                 *) gh release edit "$GITHUB_REF_NAME" --notes "$body"$'\n\n'"$mac" || return 1 ;;
               esac
             else
-              gh release create "$GITHUB_REF_NAME" "$dmg" --title "$TITLE QilinRecomp $VERSION" \
-                --notes "$mac You need your own disc, $DISC, as a .cue with its .bin tracks, a .gdi or a .chd: choose it in the app (or drag it onto the window), and the first start builds the game from it in a few minutes. Changes: $CHANGELOG."
+              gh release create "$GITHUB_REF_NAME" "$dmg" "$zip" --title "$TITLE QilinRecomp $VERSION" \
+                --notes "$mac You need your own disc, $DISC, as a .cue with its .bin tracks, a .gdi or a .chd: choose it in the app (or drag it onto the window), and the first start builds the game from it in a few minutes. Another region's or version's disc of either game (Toy Commander's European or Japanese one) is taken unchecked: the port hasn't been checked with it, and it plays only as far as the recompiler's own analysis reaches (today Toy Commander's unchecked build stops at its first instruction, with a message to report in an issue). Changes: $CHANGELOG."
             fi
           }
           # One retry: another workflow may have created the release meanwhile.

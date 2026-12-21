@@ -35,6 +35,16 @@ function(qilin_dreamcast_menu game version)
 endfunction()
 
 function(qilin_dreamcast_tests game title)
+    add_executable(dreamcast_interrupt_fairness_test dreamcast/tests/interrupt_fairness_test.cpp dreamcast/src/interrupts.cpp)
+    target_include_directories(dreamcast_interrupt_fairness_test PRIVATE dreamcast/src recomp/runtime)
+    target_link_libraries(dreamcast_interrupt_fairness_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME dreamcast_interrupt_fairness_test COMMAND dreamcast_interrupt_fairness_test)
+
+    add_executable(dreamcast_volume_tree_test dreamcast/tests/volume_tree_test.cpp)
+    target_include_directories(dreamcast_volume_tree_test PRIVATE dreamcast/src)
+    target_link_libraries(dreamcast_volume_tree_test PRIVATE qilin_warnings)
+    add_test(NAME dreamcast_volume_tree_test COMMAND dreamcast_volume_tree_test)
+
     # HUD placement on wide screens (hud.cpp): no Vulkan, no game.
     add_executable(dreamcast_hud_test dreamcast/tests/hud_test.cpp dreamcast/src/hud.cpp)
     target_include_directories(dreamcast_hud_test PRIVATE dreamcast/src)
@@ -43,11 +53,16 @@ function(qilin_dreamcast_tests game title)
 
     # Guest time: pauses racing readers, and the sound's sample count after days
     # of play (from Metropolis Street Racer's).
-    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp dreamcast/src/interrupt_clock.cpp)
-    target_include_directories(dreamcast_clock_test PRIVATE dreamcast/src)
+    add_executable(dreamcast_clock_test dreamcast/tests/clock_test.cpp dreamcast/src/clock.cpp dreamcast/src/interrupt_clock.cpp dreamcast/src/sh4.cpp)
+    target_include_directories(dreamcast_clock_test PRIVATE dreamcast/src recomp/runtime)
     target_link_libraries(dreamcast_clock_test PRIVATE qilin_warnings Threads::Threads)
     add_test(NAME dreamcast_clock_test COMMAND dreamcast_clock_test)
     set_tests_properties(dreamcast_clock_test PROPERTIES TIMEOUT 20)
+
+    add_executable(dreamcast_aica_reset_test dreamcast/tests/aica_reset_test.cpp dreamcast/src/aica.cpp dreamcast/src/clock.cpp)
+    target_include_directories(dreamcast_aica_reset_test PRIVATE dreamcast/src recomp/runtime)
+    target_link_libraries(dreamcast_aica_reset_test PRIVATE qilin_warnings Threads::Threads)
+    add_test(NAME dreamcast_aica_reset_test COMMAND dreamcast_aica_reset_test)
 
     if(NOT QILIN_HOST)
         return()
@@ -71,6 +86,15 @@ function(qilin_dreamcast_tests game title)
     target_include_directories(dreamcast_save_history_test PRIVATE dreamcast/src recomp/runtime)
     target_link_libraries(dreamcast_save_history_test PRIVATE qilin_warnings qilin_file_store Threads::Threads)
     add_test(NAME dreamcast_save_history_test COMMAND dreamcast_save_history_test)
+
+    if(NOT QILIN_IOS)
+        # Maple devices and their replies on the guest DMA bus.
+        add_executable(dreamcast_maple_test dreamcast/tests/maple_test.cpp dreamcast/src/maple.cpp dreamcast/src/save_history.cpp
+                       dreamcast/src/clock.cpp recomp/runtime/memory.cpp)
+        target_include_directories(dreamcast_maple_test PRIVATE dreamcast/src recomp/runtime)
+        target_link_libraries(dreamcast_maple_test PRIVATE qilin_warnings qilin_file_store Threads::Threads)
+        add_test(NAME dreamcast_maple_test COMMAND dreamcast_maple_test)
+    endif()
 
     # The tile accelerator, the PowerVR2's DMA, the texture decoder and the
     # renderer, without the game (the renderer's part skips where there's no

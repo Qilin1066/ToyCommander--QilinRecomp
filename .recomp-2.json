@@ -35,6 +35,11 @@
       "path": "ToyRacer--QilinRecomp/kit/game.txt",
       "in": "release",
       "format": "qilin-game.txt"
+    },
+    {
+      "path": "tools/player-kit/recomplauncher-toyracer.json",
+      "in": "repo",
+      "format": "recomplauncher"
     }
   ],
   "help": [

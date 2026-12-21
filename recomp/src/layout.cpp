@@ -69,9 +69,11 @@ constexpr Region kUsa[] = {
 
 constexpr ReplacedFunction kUsaReplaced[] = {
     {0x8C018F42, "screen_mode_switch", "the screen mode switch: the cameras widened for the screen, not the option (dreamcast/src/game.hpp)"},
+    {0x8C04C050, "wait_vsync_count", "Kamui 2's blanks a picture (kmSetWaitVsyncCount): the same stores, a mission's 2 applied as the frame rate chosen (docs/runtime.md, \"Frame rate\")"},
     {0x8C04C700, "play_movie", "plays a movie: a native so the port knows a movie is on screen (shown at 4:3 in the game's 16:9 mode); the same calls"},
     {0x8C04EDF4, "memset", "the C runtime's fill through the store queues (docs/code-analysis.md)"},
     {0x8C04EEE0, "memclr", "the C runtime's clear through the store queues (docs/code-analysis.md)"},
+    {0x8C058368, "submit_colour_vertex", "submits a packed-colour vertex, closing the menu backdrop's final wedge"},
     {0x8C085E16, "kamui_install_interrupt_handler", "puts Kamui 2's handler in the exception table (VBR)"},
     {0x8C085ED4, "kamui_remove_interrupt_handler", "takes Kamui 2's handler out of the exception table (VBR) again"},
     {0x8C04F0D0, "read_dbr", "the C runtime's read of the debug base register (stc dbr): a debugger's"},

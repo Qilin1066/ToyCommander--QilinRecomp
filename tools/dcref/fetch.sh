@@ -5,6 +5,7 @@
 # ignored one.
 #   tools/dcref/fetch.sh <folder>
 set -eu
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
 dir=${1:?usage: fetch.sh <folder>}
 mkdir -p "$dir"
 cd "$dir"

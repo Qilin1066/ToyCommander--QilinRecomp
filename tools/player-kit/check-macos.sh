@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks a game's macOS download as a player's Mac would see it (CI's smoke
 # test, on Apple silicon and on Intel):
-#   tools/player-kit/check-macos.sh <game> <download.dmg>
+#   tools/player-kit/check-macos.sh <download.dmg>
 # Mounts the disk image; checks the app's layout (the iOS kit's too), that
 # its programs and libraries are universal, its signature and files.txt
 # (which lists the iOS kit's files too); and builds a program
@@ -9,19 +9,26 @@
 # /usr/bin/clang++ (tools/player-kit/link_check.cpp, the lifted code's
 # stand-in, linked with the kit's library), then runs it.
 set -eu
-[ $# -eq 2 ] || { echo "usage: tools/player-kit/check-macos.sh <game> <download.dmg>" >&2; exit 2; }
-game=$1
-dmg=$2
+unset CDPATH  # (set, a relative cd can go to a folder of that name elsewhere and prints it: $(cd ... && pwd) would hold it twice)
+[ $# -eq 1 ] || { echo "usage: tools/player-kit/check-macos.sh <download.dmg>" >&2; exit 2; }
+dmg=$1
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/games.sh"
-EXE=${EXE%.exe}
+. "$here/smoke-flags.sh"
 fail() { echo "check-macos: $*" >&2; exit 1; }
 
 mnt=$(mktemp -d)
+scratch=
+attached=false
+cleanup() {
+    if $attached; then hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; fi
+    rmdir "$mnt" 2>/dev/null || true
+    if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+}
+trap cleanup EXIT
 scratch=$(mktemp -d)
-# Set before attaching: a failed attach still removes both folders (the mount point too).
-trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; rmdir "$mnt" 2>/dev/null || true; rm -rf "$scratch"' EXIT
 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
+attached=true
 app="$mnt/$TITLE.app"
 contents="$app/Contents"
 kit="$contents/Resources/kit"
@@ -30,12 +37,12 @@ lic="$contents/Resources/LICENSES"
 
 # The layout.
 for f in "$mnt/README.txt" "$contents/Info.plist" "$contents/MacOS/Play $TITLE" "$contents/Frameworks/libMoltenVK.dylib" \
-         "$contents/Resources/AppIcon.icns" "$kit/qilin" "$kit/lib/lib${game}_kit.a" \
+         "$contents/Resources/AppIcon.icns" "$kit/qilin" "$kit/lib/libqilin_runtime.a" \
          "$kit/build-flags.txt" "$kit/game.txt" "$kit/files.txt" "$kit/VERSION" \
          "$lic/$PACKAGE/LICENSE.txt" "$lic/SDL3/LICENSE.txt" "$lic/MoltenVK/LICENSE.txt" "$lic/MoltenVK/SPIRV-Cross-LICENSE.txt" \
          "$lic/MoltenVK/cereal-LICENSE.txt" "$lic/libchdr/zstd-LICENSE.txt" \
          "$lic/AMD FidelityFX FSR 1/LICENSE.txt" "$lic/SMAA/LICENSE.txt" \
-         "$ios_kit/lib/lib${game}_ios_kit.a" "$ios_kit/build-flags.txt" \
+         "$ios_kit/lib/libqilin_runtime.a" "$ios_kit/build-flags.txt" \
          "$ios_kit/README-ios.txt" "$ios_kit/VERSION" "$ios_kit/xcode/QilinGame.xcodeproj/project.pbxproj" "$ios_kit/xcode/Info.plist" \
          "$ios_kit/xcode/Game.xcconfig" "$ios_kit/xcode/Assets.xcassets/AppIcon.appiconset/AppIcon.png"; do
     [ -f "$f" ] || fail "missing: ${f#"$mnt/"}"
@@ -47,26 +54,27 @@ printf '%s\n' "$EXTRA_LICENCES" | while IFS= read -r f; do
     [ -z "$f" ] || [ -s "$lic/$f" ] || fail "missing: LICENSES/$f"
 done || exit 1
 # The iOS kit: arm64 devices (tools/player-kit/check-ios-kit.sh builds an app from it in CI).
-[ "$(lipo -archs "$ios_kit/lib/lib${game}_ios_kit.a")" = arm64 ] || fail "the iOS kit's archive isn't arm64 only"
+[ "$(lipo -archs "$ios_kit/lib/libqilin_runtime.a")" = arm64 ] || fail "the iOS kit's archive isn't arm64 only"
 grep -qx 'sdk = iphoneos' "$ios_kit/build-flags.txt" || fail "the iOS kit isn't the device's"
 cmp -s "$ios_kit/VERSION" "$kit/VERSION" || fail "the iOS kit is from another version"
 [ -L "$mnt/Applications" ] && [ "$(readlink "$mnt/Applications")" = /Applications ] || fail "no link to /Applications"
 [ -x "$contents/MacOS/Play $TITLE" ] && [ -x "$kit/qilin" ] || fail "the launcher or qilin isn't executable"
 plutil -lint "$contents/Info.plist" >/dev/null
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$contents/Info.plist")" = "Play $TITLE" ] || fail "CFBundleExecutable"
-grep -qx "game=$game" "$kit/game.txt" || fail "game.txt: game"
-grep -qx "exe=$EXE" "$kit/game.txt" || fail "game.txt: exe"
+check_game_txt "$kit" "" || fail "invalid game definitions"
+for game in $GAMES; do
+    [ "$(lipo -archs "$ios_kit/lib/lib${game}_ios.a")" = arm64 ] || fail "invalid iOS runner for $game"
+done
 grep -qx "compiler=/usr/bin/clang++" "$kit/game.txt" || fail "game.txt: compiler"
 if grep -q '^compiler_args' "$kit/game.txt"; then fail "game.txt has compiler_args"; fi
 
 # Universal: Apple silicon and Intel.
-for f in "$contents/MacOS/Play $TITLE" "$kit/qilin" "$kit/lib/lib${game}_kit.a" "$contents/Frameworks/libMoltenVK.dylib"; do
+for f in "$contents/MacOS/Play $TITLE" "$kit/qilin" "$kit"/lib/*.a "$contents/Frameworks/libMoltenVK.dylib"; do
     archs=$(lipo -archs "$f")
     echo "$(basename "$f"): $archs"
     case " $archs " in *" arm64 "*) ;; *) fail "$f has no arm64";; esac
     case " $archs " in *" x86_64 "*) ;; *) fail "$f has no x86_64";; esac
 done
-lipo -info "$kit/lib/lib${game}_kit.a"
 
 # Signed (ad hoc), every file sealed as it was packaged.
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -90,37 +98,38 @@ set -e
 
 # The game's build, as the launcher does it (build.cpp): from work/, the
 # flags with $kit for the kit's folder, this Mac's own `<name>.<arch>`.
-arch=x86_64
-[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] && arch=arm64
+# The compiler follows this process architecture, including under Rosetta.
+arch=$(uname -m)
+case $arch in arm64|x86_64) ;; *) fail "unsupported macOS architecture: $arch" ;; esac
+flags_file="$kit/build-flags.txt"
 flags() {
-    for key in "$1" "$1.$arch"; do
-        sed -n "s/^$key[[:space:]]*=[[:space:]]*//p" "$kit/build-flags.txt"
-    done
+    smoke_flag_value "$1" "$flags_file" || true
+    smoke_flag_value "$1.$arch" "$flags_file" || true
 }
+native_flags=$(smoke_flag_value "native.$arch" "$flags_file") ||
+    native_flags=$(smoke_flag_value native "$flags_file") ||
+    native_flags=-march=native
+compile_flags="$(flags cxxflags) $native_flags"
+link_flags=$(flags ldflags)
+link_libs=$(flags libs)
 # Arguments one by one, $kit made the kit's path after splitting (paths have spaces).
-set --
-set -f   # split at spaces, never expanded as file names (as the launcher's split_flags)
-for f in $(flags cxxflags) $(flags native); do set -- "$@" "$(printf '%s' "$f" | sed "s|\\\$kit|$kit|g")"; done
-[ $# -gt 3 ] || fail "build-flags.txt has no cxxflags or native.$arch"
+[ -n "$(flags cxxflags)" ] || fail "build-flags.txt has no cxxflags"
 cp "$here/link_check.cpp" "$scratch/stand_in.cpp"
-echo "> /usr/bin/clang++ $* -c stand_in.cpp"
-(cd "$scratch" && /usr/bin/clang++ "$@" -c stand_in.cpp -o stand_in.o)
-set --
-for f in $(flags ldflags); do set -- "$@" "$f"; done
-set -- "$@" -o "$EXE" stand_in.o
-for f in $(flags libs); do set -- "$@" "$(printf '%s' "$f" | sed "s|\\\$kit|$kit|g")"; done
-set +f
-echo "> /usr/bin/clang++ $*"
-(cd "$scratch" && /usr/bin/clang++ "$@")
-file "$scratch/$EXE"
-lipo -archs "$scratch/$EXE" | grep -qx "$arch" || fail "the game isn't built for $arch only"
-otool -L "$scratch/$EXE"
-# Started with no disc it stops at once with its usage (game.conf's
-# USAGE_EXIT), having loaded every library it links.
-set +e
-(cd "$scratch" && "./$EXE") > "$scratch/run.txt" 2>&1
-code=$?
-set -e
-cat "$scratch/run.txt"
-[ "$code" = "$USAGE_EXIT" ] && grep -q '^usage: ' "$scratch/run.txt" || fail "the stand-in game ended with $code, not its usage"
+echo "> /usr/bin/clang++ $compile_flags -c stand_in.cpp"
+(cd "$scratch" && smoke_build "$kit" "${GAMES%% *}" "$compile_flags" '' /usr/bin/clang++ '' -c stand_in.cpp -o stand_in.o)
+for game in $GAMES; do
+    game_details "$game"
+    (cd "$scratch" && smoke_build "$kit" "$game" "$link_flags" "$link_libs" /usr/bin/clang++ '' -o "$EXE" stand_in.o)
+    file "$scratch/$EXE"
+    lipo -archs "$scratch/$EXE" | grep -qx "$arch" || fail "the game isn't built for $arch only"
+    otool -L "$scratch/$EXE"
+    # Started with no disc it stops at once with its usage (game.conf's
+    # USAGE_EXIT), having loaded every library it links.
+    set +e
+    (cd "$scratch" && "./$EXE") > "$scratch/run.txt" 2>&1
+    code=$?
+    set -e
+    cat "$scratch/run.txt"
+    [ "$code" = "$USAGE_EXIT" ] && grep -q '^usage: ' "$scratch/run.txt" || fail "the stand-in game ended with $code, not its usage"
+done
 echo "check-macos: $dmg is good for $arch"

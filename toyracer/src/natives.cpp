@@ -10,6 +10,7 @@
 
 #include "flash.hpp"
 #include "game.hpp"
+#include "save_history.hpp"
 #include "video.hpp"
 #include "system.hpp"
 
@@ -52,7 +53,13 @@ void flash_delete(rt::Context& c) { c.r[0] = static_cast<uint32_t>(flash::erase(
 // 0x8C0C7D04: loads the disc's Dream Passport loader (sg_dpldr.bin, through
 // gdFs) to 0x8C008300 and jumps to it: the web browser, another program,
 // for the game's online features. The port runs only this game: stop.
-void run_browser(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C7D04u, 0x8C008300u}; }
+// The log says so first: the stop report alone named only an address, which told a player
+// who chose the game's online option nothing about why the game ended there.
+void run_browser(rt::Context&) {
+    rt::log("the game asks to start Dream Passport, the disc's web browser, for its online features: "
+            "this port runs only the game, and has no online mode");
+    throw rt::Stop{rt::Stop::Unsupported, 0x8C0C7D04u, 0x8C008300u};
+}
 
 // 0x8C0D0C80, the boot ROM exit (Shinobi's last step out): with the bytes
 // at 0x8C0080FC and 0x8C0080FE both 1 it jumps to a program loaded at
@@ -60,8 +67,12 @@ void run_browser(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, 0x8C0C7D0
 // port has no other program and no boot ROM: the first stops, the second
 // quits, as Toy Commander's exit does.
 void boot_rom_exit(rt::Context&) {
-    if (rt::ld8(0x8C0080FCu) == 1 && rt::ld8(0x8C0080FEu) == 1) throw rt::Stop{rt::Stop::Unsupported, 0x8C0D0C80u, 0x8C008300u};
+    if (rt::ld8(0x8C0080FCu) == 1 && rt::ld8(0x8C0080FEu) == 1) {
+        rt::log("the game asks the boot ROM to run the program loaded at 0x8C008300: this port runs only this one");
+        throw rt::Stop{rt::Stop::Unsupported, 0x8C0D0C80u, 0x8C008300u};
+    }
     rt::log("the game exited to the console's menu (the boot ROM exit, 0x8C0D0C80)");
+    finish_saves();
     std::fflush(nullptr);
     std::_Exit(0);
 }

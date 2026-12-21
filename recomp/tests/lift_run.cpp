@@ -4,6 +4,7 @@
 // from the instructions' definitions in Hitachi's SH-4 manual. Built with
 // QILIN_CHECKED_MEMORY, so a stray access stops instead of corrupting.
 // No game data.
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cinttypes>
@@ -157,6 +158,52 @@ void test_mul(std::mt19937& rng) {
     }
 }
 
+void test_mac_and_post_increment() {
+    reset_memory();
+    const uint32_t data = g_p.data + 16;
+    auto* const bytes = g_host.data() + (data - kHostLo);
+    const uint32_t longs[] = {2, 3};
+    const uint16_t words[] = {2, 3};
+    std::memcpy(bytes, longs, sizeof(longs));
+    std::memcpy(bytes + 8, words, sizeof(words));
+    const uint32_t value = 0x8765FB80u;
+    std::memcpy(bytes + 12, &value, sizeof(value));
+
+    Context c = fresh();
+    c.r[4] = data;
+    if (run(c, "mac_l_alias")) {
+        eq("MAC.L consecutive operands", c.macl, 6);
+        eq("MAC.L twice incremented", c.r[4], data + 8);
+    }
+    c = fresh();
+    c.r[4] = data;
+    c.s = 1, c.mach = 0x00007FFFu, c.macl = 0xFFFFFFFCu;
+    if (run(c, "mac_l_alias")) {
+        eq("MAC.L saturated high half", c.mach, 0x00007FFFu);
+        eq("MAC.L saturated low half", c.macl, 0xFFFFFFFFu);
+    }
+    c = fresh();
+    c.r[4] = data + 8;
+    if (run(c, "mac_w_alias")) {
+        eq("MAC.W consecutive operands", c.macl, 6);
+        eq("MAC.W twice incremented", c.r[4], data + 12);
+    }
+    c = fresh();
+    c.r[4] = data + 8;
+    c.s = 1, c.mach = 0xABCDEF12u, c.macl = 0x7FFFFFFCu;
+    if (run(c, "mac_w_alias")) {
+        eq("MAC.W overflow clears MACH high bits", c.mach, 1);
+        eq("MAC.W saturated MACL", c.macl, 0x7FFFFFFFu);
+    }
+    c = fresh();
+    c.r[4] = data + 12, c.r[5] = data + 12, c.r[6] = data + 12;
+    if (run(c, "load_alias")) {
+        eq("MOV.B alias sign extends", c.r[4], 0xFFFFFF80u);
+        eq("MOV.W alias sign extends", c.r[5], 0xFFFFFB80u);
+        eq("MOV.L alias preserves the loaded value", c.r[6], value);
+    }
+}
+
 void test_control() {
     for (uint32_t n = 1; n < 50; ++n) {
         Context c = fresh();
@@ -243,23 +290,42 @@ void test_interrupt_poll() {
 void test_idle_wait() {
     namespace rt = qilin::rt;
     using clock = std::chrono::steady_clock;
+    // Each timing is against a control the host delays alike, interleaved with it, the quickest of five of each:
+    // under load (a computer busy with builds) every call can come back hundreds of milliseconds late, so a bound
+    // on the time alone failed; a wait that ignored its bound or a pending interrupt is still slow every time.
+    const auto over_control = [](auto call, auto control) {
+        auto best = clock::duration::max(), best_control = clock::duration::max();
+        for (int i = 0; i < 5; ++i) {
+            auto t0 = clock::now();
+            control();
+            best_control = std::min(best_control, clock::now() - t0);
+            t0 = clock::now();
+            call();
+            best = std::min(best, clock::now() - t0);
+        }
+        const auto over = best > best_control ? best - best_control : clock::duration::zero();
+        std::printf("  (%.3f ms, control %.3f ms)\n", std::chrono::duration<double, std::milli>(best).count(),
+                    std::chrono::duration<double, std::milli>(best_control).count());
+        return over;
+    };
     rt::g_irq_pending.store(false);
-    auto t0 = clock::now();
-    rt::idle_wait();
-    const auto bounded = clock::now() - t0;
+    // Against a plain 2 ms sleep (idle_wait's bound).
+    const auto bounded = over_control([] { rt::idle_wait(); }, [] { std::this_thread::sleep_for(std::chrono::milliseconds(2)); });
     eq("idle_wait returns by its bound", bounded < std::chrono::milliseconds(200) ? 1u : 0u, 1u);
     eq("idle_wait without an interrupt: none pending", rt::g_irq_pending.load() ? 1u : 0u, 0u);
     std::thread raiser([] {
         std::this_thread::sleep_for(std::chrono::microseconds(500));
         rt::request_irq_poll();
     });
-    // Long enough waits that the raise lands in one of them.
-    for (int k = 0; k < 100 && !rt::g_irq_pending.load(); ++k) rt::idle_wait();
+    // Waits until the raise lands in one of them (30 s bounds a hang: 100 waits, about 200 ms, could pass before
+    // the raiser got a core under load).
+    for (const auto until = clock::now() + std::chrono::seconds(30); !rt::g_irq_pending.load() && clock::now() < until;)
+        rt::idle_wait();
     raiser.join();
     eq("request_irq_poll: pending, the sleeper woken", rt::g_irq_pending.load() ? 1u : 0u, 1u);
-    t0 = clock::now();
-    rt::idle_wait();  // pending: no sleep
-    eq("idle_wait with one pending returns at once", clock::now() - t0 < std::chrono::milliseconds(50) ? 1u : 0u, 1u);
+    // Pending: no sleep, against a call that does nothing.
+    const auto at_once = over_control([] { rt::idle_wait(); }, [] {});
+    eq("idle_wait with one pending returns at once", at_once < std::chrono::milliseconds(50) ? 1u : 0u, 1u);
     rt::g_irq_pending.store(false);
 }
 
@@ -749,6 +815,7 @@ int main() {
     test_div(rng);
     test_bits(rng);
     test_mul(rng);
+    test_mac_and_post_increment();
     test_control();
     test_interrupt_poll();
     test_idle_wait();

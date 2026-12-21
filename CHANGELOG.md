@@ -2,19 +2,149 @@
 
 All notable changes to this project are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Past entries are kept as written, never rewritten.
 
-This is Toy Commander's changelog; Toy Racer's is `toyracer/CHANGELOG.md`. A change to code both games share is recorded in both. Versions are tagged `toycommander-vX.Y.Z` (`vX.Y.Z` before the two games shared a repository); the number lives only in `CMakeLists.txt` (`QILIN_TOYCOMMANDER_VERSION`, the project's version). While the recompiler and runtime are being built, a minor bump (0.**x**) marks a milestone and a patch bump (0.x.**y**) a fix. 1.0.0 will be the first build that plays the game.
+Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer. Earlier Toy Racer releases are recorded in [its own changelog](toyracer/CHANGELOG.md). Releases use `vX.Y.Z` and the version in `CMakeLists.txt`.
 
 ## [Unreleased]
+
+- Coalesce vertical blanks missed during a slow graphics interrupt and schedule the next future
+  refresh, allowing world updates to progress while retaining interrupt priorities and masked events.
+- Cull translucent modifier-volume faces with a spatial tree before the existing coverage/depth tests.
+  Include traversal checks and opt-in identical-scene verification; retain shadow parity and clipping.
+
+## [0.20.2] - 2026-12-18
+
+- Controllers: neither button of the Back + Start menu shortcut reaches the game any more: the first one pressed is held back for 150 ms in case the other follows (Start alone pressed the game's Start, pausing it, before the menu opened), a lone press still reaches the game (a tap shorter than that too), and the Start that closes the menu isn't passed on either. A stick or trigger bound at the lowest threshold (5%) lets go again at 2.5% instead of only at the very centre, where a drifting stick kept a direction held.
+- Settings: a settings file saved by Notepad as "Unicode" (UTF-16, either byte order) or with an old Mac editor's line ends is read as it is (every line failed, and the file was replaced by the defaults); a setting or section this version doesn't know (a later version's) is kept in the file as written, and said in the log, instead of counting as a mistake and being dropped when the file was written back.
+- Settings menu: keys are shown by the names the keyboard's layout gives them (AZERTY's A key showed as "Q"); the file keeps the layout-independent names.
+- Launcher: a game folder can be chosen by something inside it, game.txt's new `input_inside` (for a Wii disc's folder, `sys/main.dol`: its `sys` folder or its `main.dol`), which was refused with "That's a file, not a folder"; documented in `ADOPTING.md`.
+- Tests: `qilin_padtest` no longer opens a window on the desktop or takes the keyboard focus: it runs on SDL's offscreen video driver (skipped where Vulkan has no headless surface), and in a real window only with `QILIN_WINDOW_TESTS=1` or `QILIN_REQUIRE_GRAPHICS`, as CI sets. CI compiles every tracked Python script, and the shared tools' own tests (`preflight_test.py`, `shader_build_test.py`) run with ctest.
+- Tools: `preflight.py` gives a file the build here doesn't compile (one built only with the generated game code) its own options from the CMake files (`set_source_files_properties`, the target's `target_compile_options`), not only a neighbour's flags: Ridge Racer 7's `shader_check.cpp` failed on a warning its own build turns off.
+
+- Scripts: the packaging scripts and `tools/dcref/fetch.sh` clear `CDPATH`, so with it set a relative `cd` no longer goes to a folder of that name elsewhere or prints the folder into a path (`$(cd ... && pwd)` held it twice); a new test, `qilin_shell_syntax_test`, parses every shell script of its own (not the shared ones) with sh and bash (bash alone for bash scripts)
+
+- Launcher: a disc whose `.cue` or `.gdi` is unchanged but whose track files were replaced (a bad dump made again) is checked again, instead of the earlier answer being reused; several files dropped at once (a `.cue` with its `.bin` tracks) take the sheet, not whichever came last; a disc dropped while the launcher is busy (checking, building, asking for updates) waits and is taken once it can be, instead of being dropped without a word; with one game, a refused disc dropped on a built or failed game keeps its buttons (Play, Try again) and is said as a warning, not in green, and "Checking..." is no longer shown as a warning.
+- Launcher (Linux, macOS): a download or update check whose connection stalls ends after a minute instead of waiting forever (which also kept the window from closing); a refusal by a server other than GitHub (Dolphin's) is no longer reported as GitHub's rate limit, and a secure-connection or proxy failure is no longer reported as "is this computer online?".
+- Launcher (Linux, macOS): a program that can't be started leaves the last run's `run.log` and `run-errors.log` as they were; a build tool started just as the window closes is stopped with the others; a launcher started with its standard output closed no longer starts tools without one.
+- Launcher (Windows): a game being replaced is put back if Windows moves it aside and then can't put the new one in its place (an antivirus holding it), instead of being left missing; a folder path too long for Windows says so and suggests a shorter folder, instead of "The directory name is invalid".
+- Launcher: crash reports take the newest F9 capture of the same second (they compared its counter as text); a disc that can't be extracted says "it gave no files", not "exit code 0"; a drive that can't report its free space (some network drives) is tried instead of "needs about 9 GB free"; a recompiler failure quotes its last line of errors, not the first of the last three; RecompLauncher's protocol lines stay one line each when a message has a line break; the Vulkan library is loaded once, not again at each build; a disc for a game waiting its turn that is already built doesn't build it again; the update's cleanup can no longer crash the launcher as it closes.
+- Launcher (disc images): a disc being prepared (hashed, Dolphin's disc tool downloaded, the image unpacked: minutes for a Wii disc) has a Stop button, which ends it and leaves nothing half-made; closing the window during it no longer waits for Dolphin to finish. An unpacking folder a crashed or killed launcher left in `discs` (gigabytes) goes at the next unpacking a day on, and one that can't be removed is said in `discs/cleanup.log`. A downloaded Dolphin whose disc tool went missing (an antivirus took it) is downloaded again instead of blocking every image; a full drive while unpacking it on Windows is said, not taken for a whole copy.
+- Launcher (macOS): Dolphin's and an update's disk images are mounted on a mount point made for each (never one already there), and Dolphin's is ejected (forced if need be) before its folder is removed; one that can't be ejected is said.
+- Launcher (Windows): an update installs in a folder whose name has characters outside Windows' ANSI code page (a Cyrillic or Japanese user name); Windows' `tar.exe` couldn't open the download there.
+- Launcher: what couldn't be tidied away at the start, or removed after an update (a file in use), is said in the data folder's `tidy.log` and `update-cleanup.log` until it goes.
+- Saves: the memory card's block a game wrote in full is kept when the card is reset before the game said it was done (a real card writes each part as it comes); a stop or fatal error right after a save writes the save first; on macOS and iOS saves are flushed to the drive itself (`F_FULLFSYNC`), not only to its cache.
+- Memory card: the Visual Memory's screen and clock descriptions were given end for end (a game sizing its screen writes from them sent the wrong length); a memory card that can't be read, created or is the wrong size now says what to do.
+- Sound: a channel that played to its end starts again at the next key on (it needed a key off first); an empty sample plays as silence, not 65,535 samples of whatever follows; CD audio resumed before any play does nothing instead of stopping the game, and a CD audio track the disc image lacks (or has as data) says to make the image again from the whole disc.
+- Display: on 24 and 25 Hz screens the waits for a picture no longer time out every frame (their limit was shorter than one refresh); a controller another program holds is reported once, not every second; the settings' backup of a bad settings file is retried for a moment when an antivirus holds it on Windows, instead of turning saving off for the run.
+- Windows: a game started just as the last one's `.lock` is let go waits for it instead of running unlocked beside the next copy.
+- iPad: the last run's log is kept as `log.old.txt` when the game starts again, so the log of a crash can still be sent.
+- `qilin`: an option the command doesn't use is refused (`insns --json` wrote nothing and exited 0), an option given where a value belongs is said to need a value, and identify says its first problem; identify's JSON stays valid for a disc whose bootstrap isn't UTF-8 (a Japanese title), and a bootstrap padded with NULs names its boot file; a Windows command line that isn't valid UTF-16 is reported instead of ending without a word; the function analysis notices a byte or word stored over the saved return address; a stale lifted file named outside the Windows code page no longer fails the lift.
+- Diagnosis: `QILIN_RAM_DUMP` and `QILIN_STOP_DUMP` work for a stop in a guest thread too, `QILIN_STOP_DUMP`'s count is decimal as documented, and `QILIN_STACK=0` is off.
+- Tools: the shader scripts' new generated files are readable by others (`0644`, the umask respected) instead of `0600`, and their messages and headers name the script that is running instead of always `tools/build_shaders.py`; `trim-toolchain.sh` takes the newest of several `lib/clang/<version>` folders with the Windows builtins instead of failing.
+- Tools: `sync.py --check` of a checkout that hasn't adopted the shared files exits 2 (a setup error) as documented, and a new record is readable by others on Linux and macOS; `preflight.py` says what is wrong with a malformed compile database instead of a traceback; `package-android.py` says what is wrong with its NDK or zig in a line.
+- Docs: `docs/recompiler-core.md` has `qilin lift`'s `--files` and `--unchecked`; `docs/runtime.md` names where `QILIN_PRIORITY` is read.
+
+## [0.20.1] - 2026-12-18
+
+- Android: one APK for both games, `ToyCommander--QilinRecomp-<version>-android.apk`, instead of one per game, as the desktop download is (one build per release instead of two). Choose a disc and the app tells which game it is (`qilin identify`, each game's build in turn, as the desktop launcher does); with both discs it holds both games, each with its own build and saves (`files/qilin/toycommander`, `files/qilin/toyracer`). It keeps the Toy Commander app's id (`io.github.qilin1066.toycommander.device`), so it installs over that app and keeps its saves and its disc. The earlier Toy Racer app (`io.github.qilin1066.toyracer.device`) is a separate app and is not replaced: Android keeps its saves private to it, so keep it installed for as long as you want them (uninstalling it deletes them); Toy Racer in the new app starts fresh. README "On Android" says so.
+- Android: starting a game first ends the last game's process if it is still closing (the game runs in a process of its own), so a game's library is never loaded beside the other game's.
+
+## [0.20.0] - 2026-12-17
+
+- Another region's or version's disc of Toy Commander or Toy Racer (its bootstrap names the game) is now taken by the launcher, as that game: `qilin identify` answers it as "a release of the game this port hasn't been checked with, so it is built unchecked" (exit 0, `"checked": false`) with its title, product, version, boot file, the boot file's and IP.BIN's SHA-256 and where to report it, instead of refusing it; the download's step (desktop and Android) passes `--unchecked` to `qilin lift`, which a known build ignores. Its saves go to that game's memory card. README "Your disc" has a new "Other versions" paragraph.
+- Tests no longer fail only because other builds are loading the computer: the sound output test waits for SDL's dummy device to ask for samples (up to 30 s after the old minimum) instead of judging after a fixed 300 ms or 0.3-0.6 s of puts; qilin_lift_tests waits for the raised interrupt (up to 30 s) instead of 100 bounded waits, and times idle_wait against an interleaved control (a plain 2 ms sleep, an empty call) instead of a bare wall-clock bound.
+- Another region's or version's disc can be tried unchecked: `qilin lift --unchecked` lifts a boot file the port doesn't know (refused without it, now with a word on how) with the control flow the recompiler finds on its own; the game starts it at its first byte instead of through the native Shinobi, and stops at the first thing it can't follow with the disc's title, product number, version and hash to report (every Dreamcast port: `dreamcast::program::set_unchecked`). Toy Commander's and Toy Racer's own places (widescreen, HUD, menus) moved into their build descriptions (`kGame` in build.hpp). The memory card is the game's, whatever the region of the disc. Both discs' lifts are byte-identical.
+- Dreamcast layer (shared): a port's progress report at each vertical blank (`video::on_blank`) runs only with `QILIN_PROGRESS=1`, so Metropolis Street Racer's and 18 Wheeler's players' errors logs no longer fill with a line every five seconds.
+- iPad: when the app leaves the front (Control Centre, a call, the home screen), drawing stops at that moment, as the system requires, instead of at the game's next look at its events, by which time a picture could already have been sent to the GPU in the background.
+- On a 50 Hz screen with vsync on, the game no longer runs a sixth slow: pictures are presented at most at the screen's rate instead of each present holding up the game's 60 vertical blanks a second.
+- A sound output chosen in the settings and then unplugged (a USB or Bluetooth headset) no longer leaves the game silent: the sound moves to the system's default output.
+- Overlapping see-through surfaces of one model at the same depth are blended in the order the game drew them (the GPU sort put a later polygon under an earlier one).
+- A scene with more than 64 see-through shadow volumes no longer stops the game: the rest are left out, with one line in the log.
+- A display that briefly loses its picture (a monitor plugged or unplugged, a mode switch) no longer ends the game; it waits up to five seconds for it to come back.
+- Android: the swapchain is no longer rebuilt over and over on phones held in landscape.
+- Closing the window while the settings menu is open keeps the changes made in it, and a settings file that can't be saved now shows a message on screen, not only in the log.
+- Binding a control in the settings while the left stick is pushed binds the button pressed, not a D-pad direction.
+- A save is written even when its history copy can't be made (the log says so); before, the save itself was skipped.
+- Sound: a sound started with others just as the last one on its channel ended is no longer dropped, and a looping sound whose loop is empty ends instead of stopping the game.
+- Launcher: a CUE or GDI sheet whose track names aren't UTF-8 gives a message instead of crashing; a download error that merely contains "403" or "429" is no longer reported as GitHub's rate limit; crash reports include the newest F9 capture; `--disc=<game>:` with no path skips that game; two results finishing in one frame are both shown; macOS no longer leaves an `open` process behind for each button that opens a page.
+- Android: a wrong disc is reported with what the build needs (it said "Disc check failed (3)"); "Save troubleshooting log" saves the build log when a later disc check or build failed; a build that fails after the screen was recreated no longer crashes the app.
+- Disc images: a CUE or GDI sheet whose track names aren't UTF-8 is reported as such (save it as UTF-8) instead of "The recompiler failed", and a disc on a RAM disk or network mount that can't give its files' full paths is read all the same.
+- Windows: a game restarted by "Restore and restart" writes to the same log as before.
+- Docs: the READMEs name each game's own work folder for its logs, the settings file's comment says pad bindings work on every port, and docs/runtime.md names `internal_scale`.
+- README: a "Your disc" section says which releases work (Toy Commander USA `MK-57020` 1.022, Toy Racer Europe `MK-5114950` 1.050), which files the download reads (`.cue`/`.bin`, `.gdi`, `.chd`; not `.cdi`, `.iso` or an archive), how to make one from your own console and how to check it (the boot file's SHA-256 and `qilin identify`'s answer).
+- `qilin identify` on a disc this download doesn't support now names its region and the kind of file chosen (".gdi image"), as well as its product and version, and, run without `--build`, the release(s) the download is for.
+- The launcher: a build that fails because the drive filled up says so, naming the drive and its free space (it said only "failed (exit code 1)", with "No space left on device" in build.log), and its text wraps only between words (a file type such as `.wbfs` was split as "(." and "wbfs").
+- Windows: the data folder's `.lock` file is no longer left behind after the game closes. It is deleted when it is let go, by the game or by Windows however the game ends, as in Billy Hatcher; a player took the one left there for a sign the game hadn't closed properly.
+- Android: every release now has two APKs, `-toycommander-android.apk` and `-toyracer-android.apk`, each building its game on the phone or tablet from your own disc, with no PC needed. They're signed with the same key every release, so updates install over them; an earlier preview APK must be uninstalled first. You can choose a CHD file, or a folder holding a GDI or CUE sheet and its track files. The game is now linked without OpenGL ES (it draws with Vulkan), which the phone's build was missing. Android's own rotation of the picture is used, so it's no longer shown sideways and stretched in landscape. CI builds the APKs and runs the on-device toolchain in an Android emulator before each release.
+
+## [0.19.10] - 2026-12-16
+
+- Take controller and keyboard input in the settings menu every time it is opened, not only the first time (#11).
+- Keep the Screen Borders preview still when a border is set to zero (#6).
+- Put the build's version and platform on the first line of every log and crash report.
+- Tell the player what to do when the disc image is wrong, can't be opened at start-up or becomes unreadable mid-game, and name the image.
+- Show a message on iPad and iPhone when the game stops, instead of closing without one.
+- Fix the Android on-device build, which always failed at the disc-extraction step, and the garbled status text in the Android launcher.
+- Find `IP.BIN` and `disc.json` in an extracted disc folder whatever the case of their names.
+- Make preparing a disc more reliable: retry on Windows while another program briefly holds a file, stay safe when the same image is unpacked twice at once, and extract to Windows folders with names outside the system code page.
+- Prepare the game more than twice as fast, and read disc data straight into the game's memory without a second copy held for the whole run.
+- Log why Toy Racer stops when the game starts Dream Passport or another program.
+
+## [0.19.9] - 2026-12-15
+
+- Ship both games in one download per platform, with one launcher and shared toolchain and runtime libraries.
+- Keep the games' disc choices, saves and settings in their existing separate folders.
+- Keep Toy Commander's screen border preview in step with the rendered frame.
+- Refresh the native register information used for Toy Commander's colour-vertex submission.
+- Build the iPad kit and the universal Mac download on the same Apple silicon runner.
+
+## [0.19.3] - 2026-12-14
+
+- Fix Windows launchers reporting a complete player kit as incomplete
+- Fix a compiler error in the desktop launcher build
+- Verify recovered Dreamcast restore transactions
+- Handle long Windows launcher input and tool paths
+- Fix Windows launcher reopening player kit files
+- Publish display state only after a successful present
+- Recover playback across audio device and queue changes
+- Journal Dreamcast save restores until the staged replacement commits
+- Keep Dreamcast memory card writes and save snapshots consistent during retries
+- Keep the active Android game intact until its replacement is ready
+- Recover Android on-device builds and serialize game imports
+- Keep Dreamcast screen captures and RAM dumps aligned with picture requests
+- Preserve pending F9 reports on exit and track accepted presents
+- Finish F9 reports with the readable frames collected
+- Keep settings navigation in focus and consume picture preview presses
+- Route Escape to active settings widgets and reset menu state between visits
+- Track settings shortcuts in event order and honor binding deadlines
+- Keep settings menus usable after resizing, reopening and controller changes
+- Fix Vulkan settings menu initialization and format recovery
+- Select a compute-capable Vulkan queue from complete device lists
+- Fix swapchain capture policy and reject oversized headless resizes
+- Honor screenshot cancellation and complete requests on window close
+- Use FSR only for supported viewport upscaling
+- Reuse Dreamcast framebuffer attachments and descriptor capacity
+- Reclaim idle Dreamcast texture upload buffers
+
+## [0.19.2] - 2026-12-14
+
+### Fixed
+
+- Fixed Windows launchers reporting a complete player kit as incomplete when opening the icon object or another file with an extended-length path.
+
+## [0.19.1] - 2026-12-13
 
 ### Added
 
 - `QILIN_CLOCK=2001-02-03T04:05:06` (Metropolis Street Racer's switch, `shinobi/src/rtc.cpp`) starts the console's clock at that local date and time and runs it with the game's time, so a scripted run reads the same date every time; a value not in that form stops at start-up.
+- **A high frame rate** (F1 → Display → Frame rate, or `frame_rate` in the settings file): a mission is drawn at 60, 120, 144 ... up to 1000 pictures a second, the display's refresh (the `desktop` preset) or unlimited, instead of the original 30. They are the game's own pictures, not frames made between others: the game times everything by its own clock (timer 0, in milliseconds), so it plays at the same speed at any rate; only how often it draws (Kamui 2's wait for vertical blanks, `0x8C04C050`, now a native) and the vertical blank's rate change. The menus, the pause and movies stay at 60. Checked headless: the plane covers 599.7 units a second at 30, 600.7 at 120 and 599.3 at 144, and the game counts 119, 144 and 361 (unlimited) pictures a second (`docs/runtime.md`, "Frame rate").
 
 ### Changed
 
 - **Saves are written off the game's thread** (`dreamcast/src/save_history.cpp`'s `SaveWriter`): a memory-card block or a flash write copies the contents and returns; a writer thread writes the file safely (a temporary file, flushed, renamed over) and makes the save history's backup before the first write of a save. Each block was a whole 128 KB file written and flushed on the game's thread: 8.5 ms on average, up to 28 ms, measured on this PC's drives; a save of many blocks now writes the card once. A write that fails is logged and the next block refused, as before; quitting, a restart and a stop wait for the writes in hand.
 - **ftrv computes the four rows at once** (SSE2 on x86-64, NEON on ARM64; `recomp/runtime/guest.hpp`), with the scalar's bits: each element still summed in double in the same order, rounded once and flushed. `qilin_lift_tests` compares the two on 400,000 random matrices and vectors (denormals, infinities, NaNs, terms that cancel). The helper alone runs in 6.1 ns instead of 15.5; a headless run to the first mission (3,000 pictures, checked memory) took 20.7 s of the game's CPU time instead of 23.0, with the saves above.
 - The host layer (`host/`: the window, Vulkan, the picture's passes, sound, input, the data folder) is one copy shared with Metropolis Street Racer, 18 Wheeler and now Tokyo Bus Guide (PlayStation 2), merged with the latter's and made a group of its own, `host`, in `tools/shared/manifest.json` (`docs/shared-code.md`); this repository is its master. With vsync and low latency the swapchain keeps the fewest images, waits for a picture are bounded by the refresh's budget, and a dropped picture is reported. SMAA and FSR 1 are in their own file (`host/src/post.cpp`); `host/THIRD_PARTY.md` lists the third-party files. The data folder's variables are read in one order: `TOYCOMMANDER_SAVE_DIR` (or `TOYRACER_SAVE_DIR`), `QILIN_SAVE_DIR`, the kit's `data_folder`, then beside the program; Toy Commander's and Toy Racer's folders are where they were.
+- **Smoother edges at a higher internal resolution** (`host/shaders/plain.frag`): where the picture is drawn larger than the window shows it (supersampling, as the `desktop` preset's scale does), each window pixel is now the average of the frame's pixels under it, in linear light, instead of one bilinear tap that skipped most of them, so edges no longer stay jagged or shimmer when the picture is shrunk. `qilin_vktest` checks a 4x picture of one-pixel stripes comes out as their average.
+- SMAA runs at its ULTRA preset (was HIGH): fainter edges found and longer and diagonal edges followed further, for little cost at these games' resolutions.
 - `host/host.cmake` builds the pipeline cache's and cache files' code and adds the host tests `qilin_layout_test`, `qilin_pipeline_cache_test`, `qilin_paths_game_variable_test`, `qilin_audio_out_test`, `qilin_folder_lock_test`, `qilin_cache_file_test` and `qilin_analog_test`.
 
 ## [0.19.0] - 2026-12-10

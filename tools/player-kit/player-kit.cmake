@@ -1,23 +1,5 @@
-# The player kits' CMake side: the same file in every project (the game's
-# own lists are its CMakeLists.txt's). Included from CMakeLists.txt after the
-# launcher's program (tools/player-kit/launcher/launcher.cmake), before the
-# games:
-#   qilin_player_kit(<game> LIBRARIES <targets...> [CXXFLAGS <flags...>] [STACK <bytes>])
-# Everything but the lifted code in one archive, lib<game>_kit.a (target
-# <game>_kit: the LIBRARIES merged, SDL3-static among them), beside it the
-# runtime's headers, the recompiler and build-flags.txt: how the player's
-# computer compiles (cxxflags: CXXFLAGS, what the game's library gives the
-# lifted code here, so both sides of the link agree) and links (STACK: the
-# Windows program's stack, default 8 MB) the code it lifts from its own disc
-# (tools/player-kit/launcher/build.cpp reads it); all as the install
-# component <game>. <game>_kit_link_check links the archive with stand-ins
-# for the lifted code (tools/player-kit/link_check.cpp). Windows:
-# cross-compiled on Linux with llvm-mingw (tools/player-kit/package.sh).
-# Linux: built with the zig the download bundles, so the library's libc++ is
-# the one the player's compiles link with (package-linux.sh). macOS:
-# universal, merged by Apple's libtool (macos.cmake). iOS: <game>_ios_kit
-# (ios.cmake).
-
+# Archive the libraries shared by the two games once. The two game archives
+# keep their build-specific code, menu and host settings separate.
 if(QILIN_IOS)
     include(${CMAKE_CURRENT_LIST_DIR}/ios.cmake)
 elseif(APPLE)
@@ -33,42 +15,90 @@ if(TARGET qilin_launcher_stub)
     target_link_libraries(qilin_arm64_upgrade_test PRIVATE qilin_launcher_core qilin_warnings)
     qilin_tool(qilin_arm64_upgrade_test)
     add_test(NAME qilin_arm64_upgrade_test COMMAND qilin_arm64_upgrade_test "$<TARGET_FILE:qilin_launcher_stub>")
-    set_tests_properties(qilin_arm64_upgrade_test PROPERTIES TIMEOUT 120)
+    # About a second on an idle computer; minutes while other builds load every core (it starts a few dozen
+    # processes), so the limit is generous, as the launcher's own build test's.
+    set_tests_properties(qilin_arm64_upgrade_test PROPERTIES TIMEOUT 600)
 endif()
 
-function(qilin_player_kit game)
-    cmake_parse_arguments(PARSE_ARGV 1 kit "" "STACK" "LIBRARIES;CXXFLAGS")
-    if(kit_UNPARSED_ARGUMENTS OR NOT kit_LIBRARIES)
-        message(FATAL_ERROR "qilin_player_kit(${game} LIBRARIES <targets...> [CXXFLAGS <flags...>] [STACK <bytes>])")
-    endif()
-    if(NOT kit_STACK)
-        set(kit_STACK 8388608)
-    endif()
-    if(QILIN_IOS)
-        qilin_player_kit_ios(${game} "${kit_LIBRARIES}" "${kit_CXXFLAGS}")  # ios.cmake
-        return()
-    endif()
+function(qilin_kit_archive archive)
+    get_filename_component(directory "${archive}" DIRECTORY)
+    set(inputs)
+    foreach(library IN LISTS ARGN)
+        if(TARGET "${library}")
+            list(APPEND inputs "$<TARGET_FILE:${library}>")
+        else()
+            list(APPEND inputs "${library}")
+        endif()
+    endforeach()
     if(APPLE)
-        qilin_player_kit_macos(${game} "${kit_LIBRARIES}" "${kit_CXXFLAGS}")  # macos.cmake
-        return()
+        find_program(QILIN_APPLE_LIBTOOL NAMES libtool PATHS /usr/bin NO_DEFAULT_PATH REQUIRED)
+        set(merge "${QILIN_APPLE_LIBTOOL}" -static -no_warning_for_no_symbols -o "${archive}" ${inputs})
+        set(extra_dependencies)
+    else()
+        string(REPLACE ";" "\nADDLIB " entries "${inputs}")
+        set(mri "${archive}.mri")
+        file(GENERATE OUTPUT "${mri}" CONTENT "CREATE ${archive}\nADDLIB ${entries}\nSAVE\nEND\n")
+        set(merge "${CMAKE_COMMAND}" "-DAR=${CMAKE_AR}" "-DMRI=${mri}" "-DOUT=${archive}"
+            -P "${CMAKE_SOURCE_DIR}/tools/player-kit/merge.cmake")
+        set(extra_dependencies "${mri}")
     endif()
+    add_custom_command(OUTPUT "${archive}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -f "${archive}"
+        COMMAND ${merge}
+        DEPENDS ${ARGN} ${extra_dependencies}
+        COMMENT "Archiving ${archive}" VERBATIM)
+endfunction()
+
+function(qilin_kit_runtime)
     if(NOT TARGET SDL3-static)
         message(FATAL_ERROR "the player kit needs SDL3 built statically (QILIN_HOST=ON)")
     endif()
-    set(kit_dir "${CMAKE_BINARY_DIR}/kit/${game}")
+    if(QILIN_IOS)
+        qilin_ios_runtime(${ARGN})
+        return()
+    endif()
+    set(runtime "${CMAKE_BINARY_DIR}/kit/libqilin_runtime.a")
+    qilin_kit_archive("${runtime}" ${ARGN})
+    add_custom_target(qilin_kit_runtime DEPENDS "${runtime}")
+    install(FILES "${runtime}" DESTINATION kit/lib COMPONENT kit)
+    if(NOT ANDROID)
+        install(TARGETS qilin RUNTIME DESTINATION kit COMPONENT kit)
+        file(GLOB kit_headers ${CMAKE_SOURCE_DIR}/recomp/runtime/*.hpp)
+        install(FILES ${kit_headers} DESTINATION kit/include COMPONENT kit)
+    endif()
+endfunction()
+
+function(qilin_player_kit game)
+    set(kit_CXXFLAGS ${QILIN_LIFTED_OPTIONS})
+    set(kit_STACK 16777216)
+    if(QILIN_IOS)
+        set(kit_archive "${CMAKE_BINARY_DIR}/ios-kit/lib/lib${game}_ios.a")
+        qilin_kit_archive("${kit_archive}" ${ARGN})
+        add_custom_target(${game}_ios_kit DEPENDS "${kit_archive}")
+        return()
+    endif()
+    set(kit_dir "${CMAKE_BINARY_DIR}/kit")
     set(kit_archive "${kit_dir}/lib${game}_kit.a")
-    set(mri "CREATE ${kit_archive}\n")
-    foreach(library IN LISTS kit_LIBRARIES)
-        string(APPEND mri "ADDLIB $<TARGET_FILE:${library}>\n")
-    endforeach()
-    string(APPEND mri "SAVE\nEND\n")
-    file(GENERATE OUTPUT "${kit_dir}/kit.mri" CONTENT "${mri}")
-    add_custom_command(OUTPUT "${kit_archive}"
-        COMMAND "${CMAKE_COMMAND}" "-DAR=${CMAKE_AR}" "-DMRI=${kit_dir}/kit.mri" "-DOUT=${kit_archive}"
-                -P "${CMAKE_SOURCE_DIR}/tools/player-kit/merge.cmake"
-        DEPENDS ${kit_LIBRARIES} "${kit_dir}/kit.mri"
-        COMMENT "Merging ${game}'s player kit" VERBATIM)
+    set(kit_runtime "${kit_dir}/libqilin_runtime.a")
+    qilin_kit_archive("${kit_archive}" ${ARGN})
     add_custom_target(${game}_kit ALL DEPENDS "${kit_archive}")
+    add_dependencies(${game}_kit qilin_kit_runtime)
+    install(FILES "${kit_archive}" DESTINATION kit/lib COMPONENT kit)
+    if(APPLE)
+        qilin_player_kit_macos(${game} "${kit_archive}" "${kit_runtime}" "${kit_CXXFLAGS}")
+        return()
+    endif()
+    if(ANDROID)
+        add_library(${game}_android_link_check SHARED ${CMAKE_SOURCE_DIR}/tools/player-kit/link_check.cpp)
+        target_include_directories(${game}_android_link_check PRIVATE ${CMAKE_SOURCE_DIR}/recomp/runtime)
+        target_compile_options(${game}_android_link_check PRIVATE ${kit_CXXFLAGS})
+        target_link_libraries(${game}_android_link_check PRIVATE "-Wl,--whole-archive" "${kit_archive}" "${kit_runtime}"
+                              "-Wl,--no-whole-archive" android log OpenSLES dl m)
+        target_link_options(${game}_android_link_check PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384)
+        add_dependencies(${game}_android_link_check ${game}_kit)
+        return()
+    endif()
     string(JOIN " " lifted_text ${kit_CXXFLAGS})
     if(WIN32)
         # The system libraries SDL3 and the runtime need (MinGW names).
@@ -100,29 +130,26 @@ function(qilin_player_kit game)
     string(JOIN " " kit_system_text ${kit_system_libraries})
     # Read by the launcher (tools/player-kit/launcher/build.cpp): `name = value`
     # lines, $kit the kit's folder.
-    file(WRITE "${kit_dir}/build-flags.txt"
-        "# Written by CMake for the player kit (QILIN_PLAYER_KIT).\n"
-        "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
-        "${kit_native}"
-        "ldflags = ${kit_ldflags}\n"
-        "libs = $kit/lib/lib${game}_kit.a${kit_icon} ${kit_system_text}\n")
+    if(game STREQUAL "toycommander")
+        file(WRITE "${kit_dir}/build-flags.txt"
+            "# Written by CMake for the player kit (QILIN_PLAYER_KIT).\n"
+            "cxxflags = -O2 -DNDEBUG -std=c++23 -w ${lifted_text} -I$kit/include\n"
+            "${kit_native}"
+            "ldflags = ${kit_ldflags}\n"
+            "libs = $kit/lib/lib$game_kit.a $kit/lib/libqilin_runtime.a${kit_icon} ${kit_system_text}\n")
+        install(FILES "${kit_dir}/build-flags.txt" DESTINATION kit COMPONENT kit)
+    endif()
     # The kit's archive linked with stand-ins for the lifted code, as the
     # launcher links it: it's complete.
     add_executable(${game}_kit_link_check ${CMAKE_SOURCE_DIR}/tools/player-kit/link_check.cpp)
     target_include_directories(${game}_kit_link_check PRIVATE ${CMAKE_SOURCE_DIR}/recomp/runtime)
     target_compile_options(${game}_kit_link_check PRIVATE ${kit_CXXFLAGS})
-    target_link_libraries(${game}_kit_link_check PRIVATE "${kit_archive}" ${kit_system_libraries})
+    target_link_libraries(${game}_kit_link_check PRIVATE "${kit_archive}" "${kit_runtime}" ${kit_system_libraries})
     separate_arguments(kit_ldflags_list UNIX_COMMAND "${kit_ldflags}")  # as the launcher splits them
     target_link_options(${game}_kit_link_check PRIVATE ${kit_ldflags_list})
     add_dependencies(${game}_kit_link_check ${game}_kit)
-    install(TARGETS qilin RUNTIME DESTINATION kit COMPONENT ${game})
-    install(FILES "${kit_archive}" DESTINATION kit/lib COMPONENT ${game})
-    if(WIN32)
-        # The game's icon (the launcher's), linked into it on the player's PC.
+    if(WIN32 AND game STREQUAL "toycommander")
         add_dependencies(${game}_kit qilin_game_icon)
-        install(FILES $<TARGET_OBJECTS:qilin_game_icon> DESTINATION kit/lib RENAME icon.o COMPONENT ${game})
+        install(FILES $<TARGET_OBJECTS:qilin_game_icon> DESTINATION kit/lib RENAME icon.o COMPONENT kit)
     endif()
-    install(FILES "${kit_dir}/build-flags.txt" DESTINATION kit COMPONENT ${game})
-    file(GLOB kit_headers ${CMAKE_SOURCE_DIR}/recomp/runtime/*.hpp)
-    install(FILES ${kit_headers} DESTINATION kit/include COMPONENT ${game})
 endfunction()

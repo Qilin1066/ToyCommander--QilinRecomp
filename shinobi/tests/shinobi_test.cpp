@@ -5,6 +5,7 @@
 // addresses, build.hpp), as the game's program is.
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "build.hpp"
@@ -34,6 +35,9 @@ namespace {
 
 namespace rt = qilin::rt;
 using shinobi::kBuild;
+
+// QILIN_CLOCK for the run with a fixed clock (shinobi/src/rtc.cpp).
+constexpr char kFixedClock[] = "2000-11-30T12:00:00";
 
 int g_failures = 0;
 #define CHECK(x)                                                                 \
@@ -160,7 +164,19 @@ void test_clock() {
     call(kBuild.natives.rtc_get_date, c);
     CHECK(c.r[0] == 0);
     const uint32_t year = rt::ld16(kDate), month = rt::ld8(kDate + 2), day = rt::ld8(kDate + 3);
-    CHECK(year >= 2024 && year <= 2099);
+    if (const char* fixed = std::getenv("QILIN_CLOCK"); fixed && std::strcmp(fixed, kFixedClock) == 0) {
+        // The fixed clock (the second run, CMakeLists.txt): the date, its weekday, the moon's
+        // age and the kept count all known. 2000-11-30 was a Thursday, 4.7 days after the new
+        // moon of 2000-11-25, 18,596 days after 1950-01-01. The clock runs with guest time,
+        // from this program's start: well under a minute here.
+        CHECK(year == 2000 && month == 11 && day == 30);
+        CHECK(rt::ld8(kDate + 4) == 12 && rt::ld8(kDate + 5) == 0 && rt::ld8(kDate + 6) < 30);
+        CHECK(rt::ld8(kDate + 7) == 4);
+        CHECK(rt::ld8(kDate + 8) == 4);
+        CHECK(rt::ld32(kBuild.shinobi_data + 0x34u) == 18596u * 86400u + 12u * 3600u + rt::ld8(kDate + 6));
+    } else {
+        CHECK(year >= 2024 && year <= 2099);
+    }
     CHECK(month >= 1 && month <= 12 && day >= 1 && day <= 31);
     CHECK(rt::ld8(kDate + 4) < 24 && rt::ld8(kDate + 5) < 60 && rt::ld8(kDate + 6) < 60 && rt::ld8(kDate + 7) < 7);
     CHECK(rt::ld8(kDate + 8) < 30);  // the moon's age in days

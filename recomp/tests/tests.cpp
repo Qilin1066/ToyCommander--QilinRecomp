@@ -733,6 +733,14 @@ void test_cfg_pr() {
         CHECK(h.jmp_returns.empty());
         CHECK(h.indirect_jumps == std::vector<uint32_t>({kB + 0x0C}));
     }
+    // A byte or word store over it (mov.b/mov.w r0,@(disp,r15): the base is the m field) does too.
+    for (const uint16_t overwrite : {uint16_t{0x81F1}, uint16_t{0x80F3}}) {  // mov.w r0,@(2,r15) ; mov.b r0,@(3,r15)
+        const BootFile b = popped(overwrite);
+        const Cfg cb = analyse(b);
+        const Function& h = cb.functions.at(kB);
+        CHECK(h.jmp_returns.empty());
+        CHECK(h.indirect_jumps == std::vector<uint32_t>({kB + 0x0C}));
+    }
 
     // A call by bra with PR loaded by hand (0x8C061AB4), back into a pop of
     // the pushed entry PR and a return through a copy:
@@ -1019,16 +1027,16 @@ struct FakeDisc {
         s[15] = mode;
         std::copy(data.begin(), data.end(), s + 16);
     }
-    static void le32(std::vector<uint8_t>& d, size_t o, uint32_t v) {
-        for (int i = 0; i < 4; ++i) d[o + i] = static_cast<uint8_t>(v >> (8 * i));
+    static void both32(std::vector<uint8_t>& d, size_t o, uint32_t v) {
+        for (size_t i = 0; i < 4; ++i) d[o + i] = d[o + 7 - i] = static_cast<uint8_t>(v >> (8 * i));
     }
     static void record(std::vector<uint8_t>& dir, std::string_view name, uint32_t sector, uint32_t size, bool is_dir) {
         const size_t len = (33 + name.size() + 1) & ~size_t{1};
         const size_t o = dir.size();
         dir.resize(o + len, 0);
         dir[o] = static_cast<uint8_t>(len);
-        le32(dir, o + 2, sector);
-        le32(dir, o + 10, size);
+        both32(dir, o + 2, sector);
+        both32(dir, o + 10, size);
         dir[o + 25] = is_dir ? 2 : 0;
         dir[o + 32] = static_cast<uint8_t>(name.size());
         std::copy(name.begin(), name.end(), dir.begin() + static_cast<std::ptrdiff_t>(o + 33));
@@ -1039,7 +1047,7 @@ struct FakeDisc {
 
     // boot_size: 1ST_READ.BIN's size. 3000 runs it into the audio track (an
     // error to read); 2048 keeps it in track 3's last sector, readable.
-    explicit FakeDisc(uint32_t boot_size = 3000) : track(5) {
+    explicit FakeDisc(uint32_t boot_size = 2048, std::string_view boot_name = "1ST_READ.BIN") : track(5) {
         dir = std::filesystem::temp_directory_path() / std::filesystem::path(u8"qilin_tests_gdrom_保_é");
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
@@ -1056,14 +1064,15 @@ struct FakeDisc {
         text(64, "T-00000");
         text(74, "V1.000");
         text(80, "19990101");
-        text(96, "1ST_READ.BIN");
+        text(96, boot_name);
         text(112, "QILIN TESTS");
         text(128, "A SYNTHETIC DISC");
         put_sector(track[2], 0, ip);
         std::vector<uint8_t> pvd(2048, 0);
         pvd[0] = 1;
         std::memcpy(pvd.data() + 1, "CD001", 5);
-        pvd[128] = 0x00, pvd[129] = 0x08;
+        pvd[6] = 1;
+        pvd[129] = pvd[130] = 8;
         std::vector<uint8_t> root_record;
         record(root_record, std::string_view("\0", 1), 45017, 2048, true);
         std::copy(root_record.begin(), root_record.end(), pvd.begin() + 156);
@@ -1142,16 +1151,15 @@ void test_gdrom() {
         CHECK(disc.has_value());
         if (disc) CHECK(disc->tracks()[0].file.filename() == qilin::native_path(name));
     }
-    // DATA/BIG.DAT interleaved, or with an extended attribute record: its data isn't where the
-    // record says, so the listing is refused, naming the file.
-    for (const size_t field : {size_t{26}, size_t{1}}) {
+    // The listing identifies an unsupported interleaved file.
+    {
         FakeDisc odd;
         std::vector<uint8_t> sub;
         FakeDisc::record(sub, std::string_view("\0", 1), 45018, 2048, true);
         FakeDisc::record(sub, "\1", 45017, 2048, true);
         const size_t big = sub.size();
         FakeDisc::record(sub, "BIG.DAT;1", FakeDisc::kTrack5, 5000, false);
-        sub[big + field] = 1;
+        sub[big + 26] = 1;
         sub.resize(2048, 0);
         FakeDisc::put_sector(odd.track[2], 18, sub);
         odd.write_all();
@@ -1159,8 +1167,25 @@ void test_gdrom() {
         CHECK(disc.has_value());
         if (disc) {
             const auto files = disc->files();
-            CHECK(!files && files.error() == (field == 1 ? "'DATA/BIG.DAT' has an extended attribute record: not supported"
-                                                         : "'DATA/BIG.DAT' is interleaved: not supported"));
+            CHECK(!files && files.error() == "'DATA/BIG.DAT' is interleaved: not supported");
+        }
+    }
+    {
+        FakeDisc mislabeled;
+        // Keep the data track's first header intact. A later raw sector
+        // copied from a different position must still fail when read.
+        const auto path = mislabeled.dir / "t3.bin";
+        {
+            std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+            file.seekp(16 * 2352 + 14);
+            file.put(0x17);
+            CHECK(file.good());
+        }
+        const auto disc = Disc::open(mislabeled.cue());
+        CHECK(disc.has_value());
+        if (disc) {
+            const auto read = disc->read_sector(45016);
+            CHECK(!read && read.error().contains("carries the address of sector 45017"));
         }
     }
     FakeDisc fake;
@@ -1190,7 +1215,7 @@ void test_gdrom() {
     if (files) {
         CHECK(files->size() == 3);
         if (files->size() == 3) {
-            CHECK((*files)[0].path == "1ST_READ.BIN" && (*files)[0].sector == 45019 && (*files)[0].size == 3000);
+            CHECK((*files)[0].path == "1ST_READ.BIN" && (*files)[0].sector == 45019 && (*files)[0].size == 2048);
             CHECK((*files)[1].path == "DATA/BIG.DAT" && (*files)[1].size == 5000);
             CHECK((*files)[2].path == "DATA/EMPTY.DAT" && (*files)[2].size == 0);
             const auto big = disc->read_file((*files)[1]);
@@ -1199,8 +1224,8 @@ void test_gdrom() {
                 for (size_t i = 0; i < big->size(); i += 499) CHECK((*big)[i] == static_cast<uint8_t>(i * 5 + 2));
             const auto empty = disc->read_file((*files)[2]);
             CHECK(empty.has_value() && empty->empty());
-            // The boot file's second sector lies in the audio track: an error, not garbage.
-            const auto first = disc->read_file((*files)[0]);
+            // A longer read would cross from the last data sector into an audio track.
+            const auto first = disc->read(45019, 3000);
             CHECK(!first.has_value() && first.error().contains("audio track 4"));
         }
     }
@@ -1224,11 +1249,17 @@ void test_gdrom() {
         const auto same = [&](uint32_t sector, uint32_t count) {
             const auto want = disc->read(sector, uint64_t{count} * 2048);
             got.assign(size_t{count} * 2048, 0xEE);
-            return reader.read(sector, count, got.data()).has_value() && want.has_value() && got == *want;
+            return reader.read(sector, count, got).has_value() && want.has_value() && got == *want;
         };
+        got.assign(2048, 0xEE);
+        CHECK(!reader.read(45016, 1, std::span(got).first(2047)));
+        CHECK(std::ranges::all_of(got, [](uint8_t value) { return value == 0xEE; }));
         CHECK(same(45016, 3) && same(45019, 1) && same(45016, 1) && same(9, 1) && same(45017, 2));
         got.resize(2048);
-        CHECK(!reader.read(45030, 1, got.data()).has_value() && !reader.read(45001, 1, got.data()).has_value() && same(45016, 2));
+        CHECK(!reader.read(45030, 1, got).has_value() && !reader.read(45001, 1, got).has_value() && same(45016, 2));
+        got.assign(4096, 0xEE);
+        CHECK(!reader.read(45019, 2, got).has_value());
+        CHECK(std::ranges::all_of(got, [](uint8_t value) { return value == 0xEE; }));
     }
     // CD audio: 588 left/right pairs a sector, little-endian.
     {
@@ -1397,6 +1428,18 @@ void test_gdrom() {
 
     CHECK(!parse_bootstrap(std::vector<uint8_t>(100)).has_value());
     CHECK(!parse_bootstrap(std::vector<uint8_t>(2048, ' ')).has_value());
+    {
+        // A bootstrap padded with NULs: the fields end where the text does.
+        std::vector<uint8_t> ip(2048, ' ');
+        const auto put = [&](size_t at, std::string_view text) { std::copy(text.begin(), text.end(), ip.begin() + static_cast<std::ptrdiff_t>(at)); };
+        put(0, "SEGA SEGAKATANA");
+        std::fill(ip.begin() + 96, ip.begin() + 112, uint8_t{0});
+        put(96, "1ST_READ.BIN");
+        std::fill(ip.begin() + 128, ip.begin() + 256, uint8_t{0});
+        put(128, "HOMEBREW");
+        const auto b = parse_bootstrap(ip);
+        CHECK(b && b->boot_file == "1ST_READ.BIN" && b->title == "HOMEBREW");
+    }
 }
 
 }  // namespace
@@ -1413,14 +1456,28 @@ void test_identify() {
         for (size_t i = 0; i < boot.size(); ++i) boot[i] = static_cast<uint8_t>(i * 3 + 1);  // FakeDisc's track 3, sector 19
         boot_sha = sha256_hex(boot);
     }
+    const std::string_view zero = "0000000000000000000000000000000000000000000000000000000000000000";
     const KnownBuild builds[] = {
-        {boot_sha, "T-00000", "V1.000", "Fixture (World)"},
-        {"0000000000000000000000000000000000000000000000000000000000000000", "T-99999", "V2.010", "Other Game (Europe)"},
+        {boot_sha, "T-00000", "V1.000", "Fixture (World)", "", ""},
+        {zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""},
     };
     const KnownBuild other_first[] = {
-        {"0000000000000000000000000000000000000000000000000000000000000000", "T-00000", "V1.000", "Fixture (World)"},
-        {boot_sha, "T-99999", "V2.010", "Other Game (Europe)"},
+        {zero, "T-00000", "V1.000", "Fixture (World)", "", ""},
+        {boot_sha, "T-99999", "V2.010", "Other Game (Europe)", "", ""},
     };
+    // Another release of a known game: the bootstrap's title, or its product number's family.
+    const KnownBuild by_title[] = {{zero, "MK-51000", "V1.000", "Fixture (USA)", "A Synthetic  Disc", "https://example.invalid/issues"}};
+    const KnownBuild by_product[] = {{zero, "T-00000", "V1.000", "Fixture (USA)", "ANOTHER GAME", ""}};
+    const KnownBuild two_games[] = {{zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""}, by_title[0]};
+    {
+        FakeDisc repacked(2048, "1st_read.Bin;1");
+        const Identity match = identify(repacked.cue(), "Fixture (World)", builds);
+        CHECK(match.ok && match.checked);
+        const gdrom::File files[] = {{"DATA/1ST_READ.BIN", 0, 0}, {"1ST_READ.BIN", 0, 0}};
+        CHECK(gdrom::boot_entry(files, "1st_read.bin;1") == &files[1]);
+        CHECK(gdrom::boot_entry(files, "DATA/1ST_READ.BIN") == nullptr);
+        CHECK(gdrom::boot_entry(files, "1st_read.bin;x") == nullptr);
+    }
     {
         FakeDisc fake(2048);
         const Identity right = identify(fake.cue(), "Fixture (World)", builds);
@@ -1435,25 +1492,57 @@ void test_identify() {
         // A version nobody knows: what the bootstrap says, and what's needed.
         const Identity unknown = identify(fake.cue(), "Other Game (Europe)", std::span(builds + 1, 1));
         CHECK(!unknown.ok && unknown.code == 3 && unknown.title == "A SYNTHETIC DISC" && unknown.id == "T-00000" && unknown.version == "1.000");
-        CHECK(unknown.message == "This disc isn't a version this download knows. Its bootstrap says it is A SYNTHETIC DISC, product T-00000, "
-                                 "version 1.000. This download is for Other Game (Europe), T-99999 version 2.010.");
+        CHECK(unknown.message == "This disc isn't a version this download knows. It is a .cue image whose bootstrap says it is A SYNTHETIC "
+                                 "DISC, product T-00000, version 1.000, regions Japan, USA and Europe. This download is for Other Game "
+                                 "(Europe), T-99999 version 2.010.");
+        // Without --build: every build this download is for.
+        const Identity unknown_any = identify(fake.cue(), "", std::span(builds + 1, 1));
+        CHECK(unknown_any.code == 3 && unknown_any.message.ends_with("Europe. This download is for Other Game (Europe), T-99999 version 2.010."));
         // The boot file itself (a developer's), and a build the kit names wrongly.
         const Identity none = identify(fake.dir / "t3.bin", "", builds);
         CHECK(!none.ok && none.code == 3 && none.message.starts_with("This boot file isn't a version this download knows (SHA-256 "));
+        CHECK(none.message.ends_with("). This download is for Fixture (World), T-00000 version 1.000 or Other Game (Europe), T-99999 version 2.010."));
         CHECK(identify(fake.cue(), "No Such Build", builds).code == 2);
+        // Another release of a known game, built unchecked: exit 0, "checked": false, and the
+        // hashes to report.
+        const Identity unchecked = identify(fake.cue(), "Fixture (USA)", by_title);
+        CHECK(unchecked.ok && unchecked.code == 0 && !unchecked.checked && unchecked.title == "Fixture (Japan, USA and Europe)" &&
+              unchecked.id == "T-00000" && unchecked.version == "1.000");
+        CHECK(unchecked.message.starts_with("This is Fixture (Japan, USA and Europe), T-00000 version 1.000 (1ST_READ.BIN): a release of "
+                                            "the game this port hasn't been checked with, so it is built unchecked."));
+        CHECK(unchecked.message.ends_with("please report it at https://example.invalid/issues, with the game's message or with these: " +
+                                          unchecked.report + "."));
+        // (This fixture's IP.BIN sectors after the first have no sector headers: "(unreadable)".)
+        CHECK(unchecked.report == "1ST_READ.BIN SHA-256 " + boot_sha + ", IP.BIN SHA-256 (unreadable)");
+        CHECK(to_json(unchecked).ends_with(", \"checked\": false}\n"));
+        CHECK(identify(fake.cue(), "", by_title).code == 0);
+        const Identity by_number = identify(fake.cue(), "Fixture (USA)", by_product);
+        CHECK(by_number.code == 0 && !by_number.checked && by_number.message.contains("please report it, with the game's message"));
+        // Another game wanted: what this one is, exit 3.
+        const Identity elsewise = identify(fake.cue(), "Other Game (Europe)", two_games);
+        CHECK(!elsewise.ok && elsewise.code == 3 && elsewise.title == "Fixture (Japan, USA and Europe)");
+        CHECK(elsewise.message == "This is Fixture (Japan, USA and Europe), T-00000 version 1.000, a release this port hasn't been "
+                                  "checked with. This download is for Other Game (Europe), T-99999 version 2.010.");
+        // The boot file alone names no game: not taken unchecked.
+        CHECK(identify(fake.dir / "t3.bin", "Fixture (USA)", by_title).code == 3);
         // The JSON: one object, the message escaped.
         Identity quoted = right;
         quoted.message = "a \"quote\"\\ and\na line";
         CHECK(to_json(quoted) == "{\"ok\": true, \"title\": \"Fixture (World)\", \"id\": \"T-00000\", \"version\": \"1.000\", "
-                                 "\"message\": \"a \\\"quote\\\"\\\\ and\\na line\"}\n");
+                                 "\"message\": \"a \\\"quote\\\"\\\\ and\\na line\", \"checked\": true}\n");
         CHECK(to_json(Identity{}).starts_with("{\"ok\": false, "));
+        // A bootstrap's bytes that aren't UTF-8 (Shift-JIS, a damaged IP.BIN) become U+FFFD; UTF-8 stays as it is.
+        Identity bytes = right;
+        bytes.title = "A\x93\xFA\x96\x7B \xC3\xA9 \xC0\x80 \xED\xA0\x80";
+        CHECK(to_json(bytes).contains("\"title\": \"A\\ufffd\\ufffd\\ufffd{ \xC3\xA9 \\ufffd\\ufffd \\ufffd\\ufffd\\ufffd\""));
     }
     {
         // Unreadable: the boot file runs into an audio track; a damaged
         // image; a missing file; a folder.
-        FakeDisc fake;
+        FakeDisc fake(3000);
         const Identity broken = identify(fake.cue(), "Fixture (World)", builds);
-        CHECK(!broken.ok && broken.code == 2 && broken.message.starts_with("Can't read 1ST_READ.BIN from this disc"));
+        CHECK(!broken.ok && broken.code == 2 && broken.message.starts_with("Can't read this disc's files: ") &&
+              broken.message.contains("audio track 4 (1ST_READ.BIN)"));
         std::filesystem::remove(fake.dir / "t5.bin");
         const Identity damaged = identify(fake.cue(), "Fixture (World)", builds);
         CHECK(!damaged.ok && damaged.code == 2 && damaged.message.starts_with("Can't read this disc image"));

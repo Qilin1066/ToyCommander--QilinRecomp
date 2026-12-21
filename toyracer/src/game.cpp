@@ -8,20 +8,27 @@
 #include <cstdlib>
 
 #include "chain.hpp"
+#include "draw_distance.hpp"
 #include "library.hpp"
+#include "build.hpp"
 #include "natives.hpp"
+#include "program.hpp"
 
 namespace dreamcast::game {
 
+using toyracer::kGame;
+
 bool menu_scene() {
-    const uint32_t flags = qilin::rt::ld32(0x8C0ADDC0u);
+    if (program::unchecked()) return true;
+    const uint32_t flags = qilin::rt::ld32(kGame.flags);
     return !(flags & 4u) || (flags & 0x1008u);
 }
 hud::Viewports hud_viewports(const ta::Scene& scene) {
     using namespace qilin::rt;
     hud::Viewports out;
-    const uint32_t flags = ld32(0x8C0ADDC0u);
-    const uint32_t page = ld32(0x8C171F60u);
+    if (program::unchecked()) return out;
+    const uint32_t flags = ld32(kGame.flags);
+    const uint32_t page = ld32(kGame.page);
     // 0x8C046314 draws the native Screen Borders page directly from the
     // saved insets. Subpage 10 plus all nine actual panel patches prevents a
     // stale menu state from affecting another scene.
@@ -29,7 +36,7 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
         // Input can update the saved integers before the previously submitted
         // PVR scene is consumed. Read that scene's actual frame bounds so a
         // held adjustment never alternates between edge and menu placement.
-        const float depth = flt(ld32(0x8C0463F8u));
+        const float depth = flt(ld32(kGame.borders_near));
         float left = 640, top = 480, right = 0, bottom = 0;
         for (unsigned list = ta::kOpaque; list <= ta::kPunchThrough; ++list)
         for (const auto& strip : scene.strips(ta::List(list))) {
@@ -51,14 +58,14 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
             out.player[0] = {0, 0, 640, 480};
             out.safe[0] = safe;
             out.count = 1, out.preview = true, out.frame_tile = 32;
-            out.maximum_depth = flt(ld32(0x8C04640Cu)) + 0.000001f;
-            out.minimum_depth = flt(ld32(0x8C0463F8u)) - 0.000001f;
+            out.maximum_depth = flt(ld32(kGame.borders_far)) + 0.000001f;
+            out.minimum_depth = flt(ld32(kGame.borders_near)) - 0.000001f;
         }
     } else if (!menu_scene()) {
         // 0x8C02C9A0 builds the integer viewport and floating safe rectangle
         // for each local camera. The remaining four records are AI racers.
         for (unsigned i = 0; i < 4; ++i) {
-            const uint32_t camera = 0x8C109124u + i * 0x438u;
+            const uint32_t camera = kGame.cameras + i * kGame.camera_size;
             if (!(ld32(camera) & 1u) || !ld32(camera + 0x78u)) continue;
             hud::Rect r{float(ld32(camera + 0x58u)), float(ld32(camera + 0x5Cu)),
                         float(ld32(camera + 0x60u)), float(ld32(camera + 0x64u))};
@@ -80,7 +87,7 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     const float shape = video::screen_widening();
     if (trace && (last.count != out.count || last.player != out.player || last.safe != out.safe || last.preview != out.preview || last_shape != shape || last_flags != flags || last_page != page)) {
         last = out, last_shape = shape, last_flags = flags, last_page = page;
-        std::fprintf(stderr, "racer hud: game %08X page %u count %u preview %u factor %.6f borders %u,%u,%u,%u\n", flags, page, out.count, unsigned(out.preview), double(shape), ld32(0x8C0FE8F0u), ld32(0x8C0FE8F4u), ld32(0x8C0FE8F8u), ld32(0x8C0FE8FCu));
+        std::fprintf(stderr, "racer hud: game %08X page %u count %u preview %u factor %.6f borders %u,%u,%u,%u\n", flags, page, out.count, unsigned(out.preview), double(shape), ld32(kGame.borders), ld32(kGame.borders + 4), ld32(kGame.borders + 8), ld32(kGame.borders + 12));
         for (unsigned i = 0; i < out.count; ++i) {
             const auto& r = out.player[i]; const auto& s = out.safe[i];
             std::fprintf(stderr, "  player %u rect %.0f,%.0f %.0fx%.0f safe %.0f,%.0f %.0fx%.0f\n", i,
@@ -98,7 +105,8 @@ void timer_interrupt(qilin::rt::Context& c, uint32_t intevt) { shinobi::timer_in
 void set_console(unsigned language, bool stereo) { shinobi::set_console(language, stereo); }
 void on_sound_mode(void (*save)(bool stereo)) { shinobi::on_sound_mode(save); }
 // The factor the projection reads (1, or what the screen mode switch, a native, widened it by).
-float widening() { return qilin::rt::flt(qilin::rt::ld32(0x8C0ADDD0u)); }
+// (1 for another build: unchecked, the game's places aren't known.)
+float widening() { return program::unchecked() ? 1.0f : qilin::rt::flt(qilin::rt::ld32(kGame.factor)); }
 
 // What the game's screen mode switch (0x8C01AC4E) does when its option
 // changes, to any widening rather than its 4/3: the view of each of the four
@@ -109,8 +117,11 @@ float widening() { return qilin::rt::flt(qilin::rt::ld32(0x8C0ADDD0u)); }
 // (0x8C0ADDBC).
 void widen_to(float target) {
     using namespace qilin::rt;
-    constexpr uint32_t kState = 0x8C0ADDBCu, kFlags = 0x8C0ADDC0u, kFactor = 0x8C0ADDD0u;
-    constexpr uint32_t kCameras = 0x8C109124u, kCameraSize = 0x438u, kSometimes = 0x8C1045D0u;
+    if (program::unchecked()) return;
+    shinobi::extend_camera_distance(kGame.cameras, kGame.camera_size, 1u, std::array<uint32_t, 2>{0x2Cu, 0x80u},
+                                    0x8C1A3F60u, 0x8C1A3F70u);
+    constexpr uint32_t kState = kGame.state, kFlags = kGame.flags, kFactor = kGame.factor;
+    constexpr uint32_t kCameras = kGame.cameras, kCameraSize = kGame.camera_size, kSometimes = kGame.sometimes;
     target = aspect::valid(target);
     const float applied = flt(ld32(kFactor));
     if (target == applied || !(applied > 0.0f)) return;

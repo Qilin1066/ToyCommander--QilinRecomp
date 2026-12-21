@@ -61,6 +61,7 @@
 #include "identify.hpp"
 #include "layout.hpp"
 #include "lift_output.hpp"
+#include "path.hpp"
 
 #ifndef QILIN_VERSION
 #define QILIN_VERSION "unknown"
@@ -144,15 +145,13 @@ BootFile load_boot(const std::string& path) {
         if (!ip) throw Failure{ip.error()};
         const auto files = disc->files();
         if (!files) throw Failure{files.error()};
-        for (const gdrom::File& f : *files)
-            if (f.path == ip->boot_file) {
-                const auto bytes = disc->read_file(f);
-                if (!bytes) throw Failure{bytes.error()};
-                auto boot = BootFile::parse(*bytes);
-                if (!boot) throw Failure{boot.error()};
-                return std::move(*boot);
-            }
-        throw Failure{std::format("{} has no {}, its boot file", path, ip->boot_file)};
+        const auto* file = gdrom::boot_entry(*files, ip->boot_file);
+        if (!file) throw Failure{std::format("{} has no {}, its boot file", path, ip->boot_file)};
+        const auto bytes = disc->read_file(*file);
+        if (!bytes) throw Failure{bytes.error()};
+        auto boot = BootFile::parse(*bytes);
+        if (!boot) throw Failure{boot.error()};
+        return std::move(*boot);
     }
     auto boot = BootFile::load(native_path(path));
     if (!boot) throw Failure{boot.error()};
@@ -199,17 +198,20 @@ int cmd_disc(const std::string& cue) {
 int cmd_extract(const std::string& cue, const std::string& out_dir) {
     const gdrom::Disc disc = open_disc(cue);
     const std::filesystem::path root = native_path(out_dir);
+    // Paths in messages as UTF-8, and the disc's names (UTF-8 text) made paths as UTF-8: on
+    // Windows path::string() and a path from a narrow string use the ANSI code page, which threw
+    // (after every file was written) for a folder named in other letters.
     const auto write = [](const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
         std::filesystem::create_directories(path.parent_path());
         std::ofstream f(path, std::ios::binary);
         f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!f.flush()) throw Failure{std::format("cannot write {}", path.string())};
+        if (!f.flush()) throw Failure{std::format("cannot write {}", utf8_path(path))};
     };
     std::filesystem::create_directories(root);
     write(root / "IP.BIN", must(disc.read(gdrom::kHighDensityStart, 16 * gdrom::kSectorData)));
     const std::vector<gdrom::File> files = must(disc.files());
-    for (const gdrom::File& f : files) write(root / "files" / f.path, must(disc.read_file(f)));
-    std::println("{} files and IP.BIN written to {}", files.size(), root.string());
+    for (const gdrom::File& f : files) write(root / "files" / native_path(f.path), must(disc.read_file(f)));
+    std::println("{} files and IP.BIN written to {}", files.size(), out_dir);
     return 0;
 }
 
@@ -326,26 +328,45 @@ int cmd_suspects(const std::string& path) {
     return 0;
 }
 
-int cmd_lift(const std::string& path, const std::string& out_dir, const std::optional<std::string>& range, bool orphans, unsigned files) {
-    const BootFile boot = load_boot(path);
-    const Cfg cfg = analyse_boot(boot);
+int cmd_lift(const std::string& path, const std::string& out_dir, const std::optional<std::string>& range, bool orphans, unsigned files,
+             bool unchecked) {
     LiftOptions options;
+    // Checked before the (seconds-long) analysis.
+    if (range) {
+        const size_t dash = range->find('-');
+        if (dash == std::string::npos) throw Failure{"--range takes lo-hi"};
+        options.range = std::pair(parse_address(range->substr(0, dash)), parse_address(range->substr(dash + 1)));
+        // Ends the wrong way round (or the same) would lift nothing, and say only "0 lifted".
+        if (options.range->first >= options.range->second) throw Failure{std::format("--range {}: the low end must be below the high end", *range)};
+    }
+    const BootFile boot = load_boot(path);
+    // Another build of the game (another region's or version's disc) has none of the known builds'
+    // facts (layout.cpp): --unchecked lifts it with the control flow the analysis finds on its own,
+    // and the game made from it stops at the first indirect jump or call to code that wasn't found
+    // (or the first thing the port doesn't do for it), with the disc and its hashes to report.
+    const bool known = known_build(boot.sha256) != nullptr;
+    if (!known && !unchecked)
+        throw Failure{std::format("{}: its boot file (SHA-256 {}) isn't a build this port knows. If it is the game from another "
+                                  "region's or version's disc, `qilin lift --unchecked` lifts it with the control flow found on its own",
+                                  path, boot.sha256)};
+    if (!known)
+        std::println("{}: unchecked: SHA-256 {} is none of the builds this port knows, so it is lifted with the control flow the "
+                     "recompiler finds on its own, without any build's layout, tables or native parts. The game stops at the first "
+                     "indirect jump or call to code it didn't find: please report that message, with this hash and the disc's.",
+                     path, boot.sha256);
+    const Cfg cfg = analyse_boot(boot);
     options.orphans = orphans;
     options.files = files;
     options.replaced = replaced_functions(boot.sha256);
     options.natives = native_footprints(boot.sha256);
     options.idle = idle_loops(boot.sha256);
-    if (range) {
-        const size_t dash = range->find('-');
-        if (dash == std::string::npos) throw Failure{"--range takes lo-hi"};
-        options.range = std::pair(parse_address(range->substr(0, dash)), parse_address(range->substr(dash + 1)));
-    }
     const LiftSummary sum = write_lifted(boot, cfg, layout(boot.sha256), native_path(out_dir), options, QILIN_VERSION);
     std::print("{}", sum.report.substr(0, sum.report.find('\n') + 1));
     for (const auto& [why, fns] : sum.failures) std::println("  {:5}  {}", fns.size(), why);
     std::println("{} files written, {} removed ({})", sum.written, sum.removed, out_dir);
-    // A function not lifted would stop the game when reached: the build stops now instead.
-    if (sum.failed != 0) throw Failure{std::format("{} function{} not lifted (above)", sum.failed, sum.failed == 1 ? "" : "s")};
+    // A function not lifted would stop the game when reached: the build stops now instead (an
+    // unchecked build's stops the game where it is reached, which is what it is for).
+    if (sum.failed != 0 && known) throw Failure{std::format("{} function{} not lifted (above)", sum.failed, sum.failed == 1 ? "" : "s")};
     return 0;
 }
 
@@ -469,15 +490,20 @@ int cmd_identify(int argc, char** argv) {
     std::optional<std::string> path, build;
     bool json = false;
     std::string problem;
+    // The first problem is said (a later, more general one hid it: "identify a b" said only "needs --json").
+    const auto say = [&](std::string text) {
+        if (problem.empty()) problem = std::move(text);
+    };
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--build" && i + 1 < argc) build = argv[++i];
+        else if (a == "--build") say("identify: --build needs a build's name");
         else if (!a.starts_with("-") && !path) path = std::string(a);
-        else problem = std::format("identify: unexpected argument {}", a);
+        else say(std::format("identify: unexpected argument {}", a));
     }
-    if (!path) problem = "identify takes one file";
-    if (!json) problem = "identify needs --json";
+    if (!path) say("identify takes one file");
+    if (!json) say("identify needs --json");
     Identity id;
     if (!problem.empty()) {
         id.message = problem;
@@ -489,6 +515,9 @@ int cmd_identify(int argc, char** argv) {
             id.message = std::format("The recompiler failed: {}.", e.what());
         }
     }
+    // An unchecked release: its boot file's and IP.BIN's hashes, to report (kept in the launcher's
+    // work/logs/identify-errors.txt too).
+    if (!id.report.empty()) std::println(stderr, "qilin identify: unchecked release {} ({} {}): {}", id.title, id.id, id.version, id.report);
     std::print("{}", to_json(id));
     std::fflush(stdout);
     return id.code;
@@ -498,14 +527,18 @@ int run(int argc, char** argv) {
     if (argc >= 2 && std::string_view(argv[1]) == "identify") return cmd_identify(argc, argv);
     std::vector<std::string> pos;
     std::optional<std::string> out, json, out_dir, pc;
-    bool list = false, map = false, orphans = true;
+    bool list = false, map = false, orphans = true, unchecked = false;
     std::optional<std::string> range, files;
+    std::vector<std::string_view> given;  // the options, for the command's check below
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         const auto value = [&](std::optional<std::string>& into) {
-            if (++i >= argc) throw Failure{std::format("{} needs a value", a)};
+            // An option where the value should be ("--out --unchecked") is a value forgotten: it
+            // lifted into a folder named --unchecked, unchecked not taken.
+            if (++i >= argc || std::string_view(argv[i]).starts_with("--")) throw Failure{std::format("{} needs a value", a)};
             into = argv[i];
         };
+        if (a.starts_with("-") && a != "--version") given.push_back(a);
         if (a == "--version") {
             std::println("qilin " QILIN_VERSION);
             return 0;
@@ -516,6 +549,7 @@ int run(int argc, char** argv) {
         else if (a == "--list") list = true;
         else if (a == "--map") map = true;
         else if (a == "--no-orphans") orphans = false;
+        else if (a == "--unchecked") unchecked = true;
         else if (a == "--range") value(range);
         else if (a == "--files") value(files);
         else if (a.starts_with("-")) throw Failure{std::format("unknown option {}", a)};
@@ -523,6 +557,16 @@ int run(int argc, char** argv) {
     }
     if (pos.empty()) return usage();
     const std::string& command = pos[0];
+    // Each command's options: one it doesn't use is refused, not ignored ("insns --json x.json" wrote
+    // nothing and exited 0).
+    static const std::map<std::string_view, std::vector<std::string_view>, std::less<>> kOptions = {
+        {"disc", {}}, {"extract", {"--out"}}, {"info", {"--json"}}, {"insns", {"-o"}}, {"profile", {}}, {"cfg", {"--json"}},
+        {"coverage", {"--list", "--map"}}, {"suspects", {}}, {"hwaccess", {"--json"}}, {"fpmode", {"--list", "--json"}},
+        {"lift", {"--out", "--range", "--no-orphans", "--unchecked", "--files"}}, {"disasm", {"--pc", "-o"}}};
+    if (const auto known = kOptions.find(command); known != kOptions.end())
+        for (const std::string_view option : given)
+            if (std::ranges::find(known->second, option) == known->second.end())
+                throw Failure{std::format("{} doesn't take {}", command, option)};
     const auto input = [&]() -> const std::string& {
         if (pos.size() != 2) throw Failure{std::format("{} takes one file", command)};
         return pos[1];
@@ -544,24 +588,30 @@ int run(int argc, char** argv) {
         if (!out_dir) throw Failure{"lift needs --out <dir>"};
         unsigned n = 0;
         if (files) {
-            n = static_cast<unsigned>(std::strtoul(files->c_str(), nullptr, 10));
-            if (n == 0 || n > 4096) throw Failure{"--files takes a count from 1 to 4096"};
+            // All of it a number (strtoul took "8x" as 8, and wrapped a large one into range).
+            const auto r = std::from_chars(files->data(), files->data() + files->size(), n);
+            if (r.ec != std::errc() || r.ptr != files->data() + files->size() || n == 0 || n > 4096)
+                throw Failure{"--files takes a count from 1 to 4096"};
         }
-        return cmd_lift(input(), *out_dir, range, orphans, n);
+        return cmd_lift(input(), *out_dir, range, orphans, n, unchecked);
     }
     if (command == "disasm") {
         if (pos.size() != 1) throw Failure{"disasm takes no file"};
         return cmd_disasm(pc ? parse_address(*pc) : kBootFileBase, out);
     }
+    // A mistyped command named, before the list of the right ones (which alone didn't say what was wrong).
+    std::println(stderr, "qilin: unknown command {}", command);
     return usage();
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-    const qilin::CommandLine command_line(argc, argv);
-    argc = command_line.count(); argv = command_line.values();
     try {
+        // (In the try: a Windows command line that isn't valid UTF-16, a file name with a lone
+        // surrogate, ended qilin in std::terminate with no word.)
+        const qilin::CommandLine command_line(argc, argv);
+        argc = command_line.count(); argv = command_line.values();
         return run(argc, argv);
     } catch (const Failure& f) {
         std::println(stderr, "qilin: {}", f.message);

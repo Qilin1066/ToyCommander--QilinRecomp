@@ -7,10 +7,15 @@
 #include <cstdlib>
 
 #include "chain.hpp"
+#include "draw_distance.hpp"
 #include "library.hpp"
+#include "build.hpp"
 #include "natives.hpp"
+#include "program.hpp"
 
 namespace dreamcast::game {
+
+using toycommander::kGame;
 
 // The interrupts, as Shinobi's handlers (shinobi/src/library.cpp, chain.cpp) take them.
 void graphics_interrupt(qilin::rt::Context& c) { shinobi::graphics_interrupt(c); }
@@ -19,19 +24,23 @@ void timer_interrupt(qilin::rt::Context& c, uint32_t intevt) { shinobi::timer_in
 void set_console(unsigned language, bool stereo) { shinobi::set_console(language, stereo); }
 void on_sound_mode(void (*save)(bool stereo)) { shinobi::on_sound_mode(save); }
 // The factor the projection reads (1, or what the screen mode switch, a native, widened it by).
-float widening() { return qilin::rt::flt(qilin::rt::ld32(0x8C0A4120u)); }
+// (1 for another build: unchecked, the game's places aren't known.)
+float widening() { return program::unchecked() ? 1.0f : qilin::rt::flt(qilin::rt::ld32(kGame.factor)); }
 
 // What the game's screen mode switch (0x8C018F42) does when its option
 // changes, to any widening rather than its 4/3: the view of each of the four
-// camera records in use (0x8C0D5904, 0x26C bytes each, in use when its first
+// camera records in use (kGame.cameras, 0x8C0D5904, 0x26C bytes each, in use when its first
 // word has any of bits 0, 1, 3; the scaler 0x8C03D6C2) scaled at +40 and +84,
 // one more value always (0x8C0C766C) and another while 0x8C0A4110's bit 3 is
 // set (0x8C0C7408), the factor the projection reads and that new cameras take
 // (0x8C0A4120) and the state word (0x8C0A410C).
 void widen_to(float target) {
     using namespace qilin::rt;
-    constexpr uint32_t kState = 0x8C0A410Cu, kFlags = 0x8C0A4110u, kFactor = 0x8C0A4120u;
-    constexpr uint32_t kCameras = 0x8C0D5904u, kCameraSize = 0x26Cu, kAlways = 0x8C0C766Cu, kSometimes = 0x8C0C7408u;
+    if (program::unchecked()) return;
+    shinobi::extend_camera_distance(kGame.cameras, kGame.camera_size, 11u, std::array<uint32_t, 1>{0x0Cu},
+                                    0x8C0FD5ECu, 0x8C0FD5FCu);
+    constexpr uint32_t kState = kGame.state, kFlags = kGame.flags, kFactor = kGame.factor;
+    constexpr uint32_t kCameras = kGame.cameras, kCameraSize = kGame.camera_size, kAlways = kGame.always, kSometimes = kGame.sometimes;
     target = aspect::valid(target);
     const float applied = flt(ld32(kFactor));
     if (target == applied || !(applied > 0.0f)) return;
@@ -47,12 +56,13 @@ void widen_to(float target) {
     st32(kFactor, bits(target));
 }
 bool movie_playing() { return toycommander::movie_playing(); }
-// The game's own frame rate only: its timing isn't separated from its pictures (frame_rate isn't offered).
-bool frame_rate_choice() { return false; }
-void set_frame_rate(unsigned, double) {}
+// The game goes by its own clock, so a mission can be drawn at any rate (natives.cpp).
+bool frame_rate_choice() { return true; }
+void set_frame_rate(unsigned rate, double display_hz) { toycommander::set_frame_rate(rate, display_hz); }
 bool menu_scene() {
-    const uint32_t flags = qilin::rt::ld32(0x8C0A4110u);
-    return !(flags & 8u) || (flags & 0x10u) || (qilin::rt::ld32(0x8C0A5A6Cu) & 0x800u);
+    if (program::unchecked()) return true;
+    const uint32_t flags = qilin::rt::ld32(kGame.flags);
+    return !(flags & 8u) || (flags & 0x10u) || (qilin::rt::ld32(kGame.menu) & 0x800u);
 }
 hud::Viewports hud_viewports(const ta::Scene& scene) {
     using namespace qilin::rt;
@@ -62,28 +72,28 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
         return t && *t && *t != '0';
     }();
 
-    const uint32_t menu = ld32(0x8C0A5A6Cu);
+    if (program::unchecked()) return out;
+    const uint32_t menu = ld32(kGame.menu);
     if (movie_playing()) return out;
     if (menu & 0x800u) {
-        // 0x8C028114 draws the Screen Borders page using these temporary
-        // values; B applies them (0x8C02846C) to the four saved insets.
-        const auto inset = [](uint32_t at) { return float(std::min(ld32(at), 50u)); };
-        const float left = inset(0x8C0D220Cu), top = inset(0x8C0D2210u);
-        const float right = 639.0f - inset(0x8C0D2214u), bottom = 479.0f - inset(0x8C0D2218u);
+        // This scene can have been submitted before the latest Screen Borders
+        // input updated the guest's temporary insets.
+        out.minimum_depth = flt(ld32(kGame.borders_depth)) - 0.02f;
+        const auto safe = hud::adjustment_frame_bounds(scene, {0, 0, 639, 479}, 50, out.minimum_depth);
+        if (!safe) return {};
         out.player[0] = {0, 0, 640, 480};
-        out.safe[0] = {left, top, right - left, bottom - top};
-        if (!hud::adjustment_frame(scene, out.safe[0])) return {};
+        out.safe[0] = *safe;
         out.count = 1, out.preview = true;
-        // Optional native layout diagnostics, including unchanged borders on resize.
+
         static hud::Rect last{};
         static float last_shape = 0;
         const float shape = video::screen_widening();
-        if (trace && (last != out.safe[0] || last_shape != shape)) {
-            last = out.safe[0], last_shape = shape;
+        if (trace && (last != *safe || last_shape != shape)) {
+            last = *safe, last_shape = shape;
             std::fprintf(stderr, "hud preview: %.0f,%.0f,%.0f,%.0f factor %.6f\n",
-                         double(left), double(top), double(639 - right), double(479 - bottom), double(shape));
+                         double(safe->x), double(safe->y), double(639 - safe->x - safe->width),
+                         double(479 - safe->y - safe->height), double(shape));
         }
-        out.minimum_depth = flt(ld32(0x8C028240u)) - 0.02f; // HUD/frame layer; menu labels are farther back
         return out;
     }
     // Bits 0,1,5 persist in the menu system; the other bits select a page.
@@ -92,10 +102,10 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     // The mission loop (0x8C0271F0) uses bit 1 for play and bit 4 for
     // pause; bits 7/8 enter/leave the mission. Camera rectangles are the
     // integer x/y/width/height used by 0x8C03EC90's viewport clip.
-    const uint32_t flags = ld32(0x8C0A4110u);
+    const uint32_t flags = ld32(kGame.flags);
     if (!(flags & 2u) || (flags & 0x190u)) return out;
     for (unsigned i = 0; i < 4; ++i) {
-        const uint32_t camera = 0x8C0D5904u + i * 0x26Cu;
+        const uint32_t camera = kGame.cameras + i * kGame.camera_size;
         if (!(ld32(camera) & 11u) || !ld32(camera + 0x84u)) continue;
         hud::Rect r{float(ld32(camera + 0x64u)), float(ld32(camera + 0x68u)),
                     float(ld32(camera + 0x6Cu)), float(ld32(camera + 0x70u))};
