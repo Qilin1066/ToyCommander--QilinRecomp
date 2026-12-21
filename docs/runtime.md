@@ -266,6 +266,13 @@ The game draws its menus at 60 pictures a second and its missions at 30. `frame_
 
 **What counts blanks.** With a mission drawn faster, the blank comes faster. Its chain (event 0x900) has two handlers in a mission: the peripherals' (`0x8C0B4D04`: the Maple bus read once a blank, which the game reads once a picture) and gdFs's server (`0x8C0B1704`, whose commands the port completes when sent). Kamui 2's own vsync countdown (`0x8C110C7C`) is off. Nothing the game times goes by blanks.
 
+Host rendering/presentation can exceed one refresh inside a graphics interrupt. Nested polls
+defer new blank work until that handler returns. Missed refreshes are coalesced and the next
+future refresh is scheduled; pending events, priorities, masks and elapsed guest time remain.
+Under sustained GPU pressure, refreshes may be skipped instead of immediately retriggered.
+`dreamcast_interrupt_fairness_test` simulates a slow handler and checks world-loop progress,
+later refresh delivery, held events and graphics pre-emption of lower-priority work.
+
 ## Native HUD borders and continuous viewport geometry
 
 Toy Commander uses **Options → Graphics → Screen Borders**; Toy Racer uses **Options → Display → Screen Borders**. Both retain their original controls, limits and VMU persistence. `hud.cpp` maps each local camera's native safe rectangle onto the current viewport, preserving icons' offsets from the edges. Icons, labels and text shadows move together. Reticles and central messages follow their own player's projection with proportional sprites. Per-player fills remain world-sized and cannot join separate HUD corners.
