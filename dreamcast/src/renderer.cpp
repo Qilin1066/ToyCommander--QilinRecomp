@@ -2615,7 +2615,7 @@ Picture Renderer::draw(const Source& source) {
         picture = impl_->draw(source);
         const auto reference = impl_->read_back(picture);
         impl_->volume_bounds = true;
-        if (bounded != reference) rt::fatal("volume bounds changed output at render %llu", static_cast<unsigned long long>(impl_->frame));
+        if (bounded != reference) qilin::host::die("volume bounds changed output at render %llu", static_cast<unsigned long long>(impl_->frame));
         rt::log("volume bounds: identical output at render %llu (%zu bytes)", static_cast<unsigned long long>(impl_->frame), bounded.size());
         ++verified;
         next_verify = impl_->frame + 60;
