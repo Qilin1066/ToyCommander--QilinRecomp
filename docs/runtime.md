@@ -256,6 +256,13 @@ The port's chip (`sound.cpp`) plays the channels from those registers, as the ch
 
 The report now ends with the call chain: SHC keeps no frame pointers, but every function that calls saves PR on the stack, so the stack's return addresses (words where the instruction four bytes earlier is a call) are the chain. `QILIN_STACK=1` dumps the whole stack too.
 
+## Translucent modifier-volume performance
+
+Modifier-volume faces are grouped in a stackless spatial tree with up to eight triangles per leaf.
+Pixels reject branches and conservatively bounded faces before the existing tile-clip, coverage
+and depth tests. Face parity within volumes and union between volumes are unchanged.
+See [validation and diagnostics](shadow-performance.md).
+
 ## Frame rate
 
 The game draws its menus at 60 pictures a second and its missions at 30. `frame_rate` in `toycommander.ini` (F1 → Display → Frame rate) chooses a mission's: `original` (30), any number from 31 to 1000 (60, 120, 144 and so on), `display` (the display's refresh; the `desktop` preset) or `unlimited` (as fast as the PC draws; with vsync on, that's the display's refresh). These are real pictures, each the game's own, not frames made between others. The menus, the pause and movies stay at the console's 60.

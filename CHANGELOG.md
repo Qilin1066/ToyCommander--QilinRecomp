@@ -8,6 +8,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - Coalesce vertical blanks missed during a slow graphics interrupt and schedule the next future
   refresh, allowing world updates to progress while retaining interrupt priorities and masked events.
+- Cull translucent modifier-volume faces with a spatial tree before the existing coverage/depth tests.
+  Include traversal checks and opt-in identical-scene verification; retain shadow parity and clipping.
 
 ## [0.20.2] - 2026-12-18
 
