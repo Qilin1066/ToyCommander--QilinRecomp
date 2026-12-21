@@ -145,15 +145,13 @@ BootFile load_boot(const std::string& path) {
         if (!ip) throw Failure{ip.error()};
         const auto files = disc->files();
         if (!files) throw Failure{files.error()};
-        for (const gdrom::File& f : *files)
-            if (f.path == ip->boot_file) {
-                const auto bytes = disc->read_file(f);
-                if (!bytes) throw Failure{bytes.error()};
-                auto boot = BootFile::parse(*bytes);
-                if (!boot) throw Failure{boot.error()};
-                return std::move(*boot);
-            }
-        throw Failure{std::format("{} has no {}, its boot file", path, ip->boot_file)};
+        const auto* file = gdrom::boot_entry(*files, ip->boot_file);
+        if (!file) throw Failure{std::format("{} has no {}, its boot file", path, ip->boot_file)};
+        const auto bytes = disc->read_file(*file);
+        if (!bytes) throw Failure{bytes.error()};
+        auto boot = BootFile::parse(*bytes);
+        if (!boot) throw Failure{boot.error()};
+        return std::move(*boot);
     }
     auto boot = BootFile::load(native_path(path));
     if (!boot) throw Failure{boot.error()};

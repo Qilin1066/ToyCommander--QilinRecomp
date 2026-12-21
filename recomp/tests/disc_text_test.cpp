@@ -1,4 +1,5 @@
 #include "gdrom.hpp"
+#include <array>
 #include <cstring>
 #include <string_view>
 #include <filesystem>
@@ -175,6 +176,47 @@ int main(int argc,char** argv) {
         if(bool(disc)!=valid){++failed;std::fprintf(stderr,"FAIL %s: %s\n",name,disc?"accepted":disc.error().c_str());}
     };
     check("plain.gdi",gdi,true);check("plain.cue",cue,true);
+    {
+        std::array<char, 2352> sector{};
+        std::ofstream bin(root / "combined.bin", std::ios::binary);
+        for (char marker : {char(10), char(11), char(22), char(33)}) {
+            sector.fill(0);
+            if (marker == 10 || marker == 33) {
+                for (size_t i = 1; i < 11; ++i) sector[i] = static_cast<char>(0xFF);
+                // MSF 00:02:00 for sector 0, 10:02:00 for sector 45000.
+                sector[12] = marker == 33 ? 0x10 : 0;
+                sector[13] = 2;
+                sector[15] = 1;
+                sector[16] = marker;
+            } else {
+                sector[0] = marker;
+            }
+            bin.write(sector.data(), sector.size());
+        }
+    }
+    const std::string combined =
+        "REM SINGLE-DENSITY AREA\nFILE \"combined.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n"
+        "TRACK 02 AUDIO\nINDEX 00 00:00:01\nINDEX 01 00:00:02\nREM HIGH-DENSITY AREA\n"
+        "TRACK 03 MODE1/2352\nINDEX 01 00:00:03\n";
+    check("combined.cue", combined, true);
+    if (const auto disc = qilin::gdrom::Disc::open(root / "combined.cue")) {
+        const auto& track = disc->tracks();
+        const auto audio = disc->read_audio(1, 2);
+        const auto data = disc->read_sector(45000);
+        const bool data_ok = data && !data->empty() && (*data)[0] == 33;
+        if (track[0].sectors != 1 || track[1].file_offset != 2352 ||
+            !(track[1].start == 2 && track[1].file_start == 1) || track[2].file_offset != 7056 ||
+            !audio || audio->size() != 2352 || (*audio)[0] != 11 || (*audio)[1176] != 22 || !data_ok) {
+            ++failed;
+            std::fprintf(stderr, "FAIL shared BIN offsets, pregap, or sector reads\n");
+        }
+    }
+    auto overlapping = combined;
+    overlapping.replace(overlapping.find("INDEX 01 00:00:03"), 17, "INDEX 01 00:00:01");
+    check("overlapping.cue", overlapping, false);
+    auto past_end = combined;
+    past_end.replace(past_end.find("INDEX 01 00:00:03"), 17, "INDEX 01 00:00:04");
+    check("past-end.cue", past_end, false);
     // A track name that isn't UTF-8 (a sheet saved in a legacy code page): an error, not an exception.
     check("legacy.cue",std::string(cue).replace(cue.find("three.bin"),9,"thr\xE9" "e.bin"),false);
     {

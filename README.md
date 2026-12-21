@@ -6,7 +6,7 @@ Static recompilations of **Toy Commander** (No Cliché / Sega, Dreamcast, 1999) 
 
 The two games share an engine and most of this repository's code; each has its own program (`toycommander`, `toyracer`). Since 0.19.9 they share one download, one release and [one changelog](CHANGELOG.md) (Toy Racer's earlier releases: [`toyracer/CHANGELOG.md`](toyracer/CHANGELOG.md)).
 
-> **No game data is included, and none ever will be.** You need your own copy: Toy Commander's USA disc (`MK-57020`, `V1.022`) or Toy Racer's European disc (`MK-5114950`, `V1.050`, its only release), as a Redump-style dump (a `.cue` beside one `.bin` per track), a `.gdi` with its track files, or a `.chd`. The tools read it from a path you give them.
+> **No game data is included, and none ever will be.** You need your own copy: Toy Commander's USA disc (`MK-57020`, `V1.022`) or Toy Racer's European disc (`MK-5114950`, `V1.050`, its only release), as a GD-ROM `.cue` beside its `.bin` files, a `.gdi` with its track files, or a `.chd`. The tools read it from a path you give them.
 
 ## Your disc
 
@@ -17,11 +17,13 @@ The two games share an engine and most of this repository's code; each has its o
 | Toy Commander (USA) | `MK-57020` | 1.022 | `1GUTH.BIN`: `ee68a326da964fec5892b7226311f2293fd3a0bbf5bac496ec82991964d49bbd` |
 | Toy Racer (Europe) | `MK-5114950` | 1.050 | `1TOYRACE.BIN`: `da29a065f9db779f0c95d778de36c019848b211ad93a667244bf58e9a10ee5d4` |
 
-**Files:** a `.cue` with its `.bin` tracks beside it, a `.gdi` with its track files beside it, or a `.chd` on its own. The download reads them where they are: nothing else is needed, and nothing is uploaded. Other kinds are refused: a `.cdi`, an `.iso`, or a `.zip`/`.7z` of the dump (unpack it first).
+**Files:** a GD-ROM `.cue` with its `.bin` files beside it, a `.gdi` with its track files beside it, or a `.chd` on its own. CUE tracks can share a single BIN file. The download reads them where they are: nothing else is needed, and nothing is uploaded. Other kinds are refused: a `.cdi`, an `.iso`, or a `.zip`/`.7z` of the dump (unpack it first).
 
 **Make one from your own console:** dump your own GD-ROM as a Redump-style dump (a `.cue` and one `.bin` per track); this repository has no dumping guide of its own.
 
 **Check your dump:** the launcher checks it as soon as you choose it, or run `qilin identify <disc.cue> --json` (exit 0 the right disc, or another release of the game, built unchecked; 3 another disc; 2 unreadable). It hashes the boot file the disc's bootstrap names and compares it with the table. The right disc: "This is Toy Commander (USA), MK-57020 version 1.022: the right disc." (or "This is Toy Racer (Europe), MK-5114950 version 1.050: the right disc."). Another game's disc: "This disc isn't a version this download knows…", naming what the disc says it is (product, version, region, kind of file) and what is needed.
+
+The boot filename in `IP.BIN` can use a different case or include an ISO version suffix such as `;1`. The launcher still checks the executable against the build it uses.
 
 **Other versions:** another region's or version's disc of either game (Toy Commander's European or Japanese one), whose bootstrap (IP.BIN) names the game, is taken *unchecked*: identify answers exit 0, "a release of the game this port hasn't been checked with, so it is built unchecked", with its title, product, version, boot file, and the boot file's and IP.BIN's SHA-256 (also on standard error), and the launcher builds it with `qilin lift --unchecked` as that game. It plays only as far as the recompiler's own analysis reaches, without widescreen, the native Sega libraries and the port's other additions: today Toy Commander's unchecked build stops at its first instruction (the libraries' start-up is the known build's), with a message naming the disc and its hashes. Please [open an issue](https://github.com/Qilin1066/ToyCommander--QilinRecomp/issues) with that message, so the release can be added. Saves are the game's, not the region's: each game keeps one memory card (`memory_card_a1.bin`) in its own data folder (`toycommander`, `toyracer`), whichever disc it was built from.
 
@@ -71,6 +73,8 @@ In F1, tick **Original** to compare the original picture with your current displ
 | Enhancements | 🔨 internal resolution, anisotropic filtering, MSAA, SMAA, AMD FSR 1, continuous aspect ratios and an aspect override list and native HUD borders in both games, texture packs; a high frame rate in Toy Commander's missions (60, 120, 144 ... 1000, the display's or unlimited), Toy Racer's to do |
 
 Latest reliability checks: [the validation notes](docs/validation-0.12-0.5.md).
+
+**F1 > Graphics > Draw distance** extends the camera clipping distance up to 16x in Toy Commander and Toy Racer.
 
 ## Playing
 

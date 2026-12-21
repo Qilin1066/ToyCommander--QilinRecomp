@@ -75,11 +75,11 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     std::filesystem::path file;
     bool file_used = true;
     Track* track = nullptr;
-    uint32_t index1 = 0;
-    bool have_index1 = false;
+    uint32_t index1 = 0, first_sector = 0;
+    bool have_index1 = false, shares_file = false;
     std::optional<CueIndex> last_index;
     std::optional<uint32_t> pregap, postgap;
-    struct CueTrack { uint32_t index1, pregap, postgap; };
+    struct CueTrack { uint32_t first_sector, index1, pregap, postgap; bool shares_file; };
     std::vector<CueTrack> cue_tracks;
     std::string raw;
     unsigned line_no = 0;
@@ -87,7 +87,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     const auto finish_track = [&]() -> std::expected<void, std::string> {
         if (!track) return {};
         if (!have_index1) return fail(qilin::utf8_path(cue.filename()) + ": track " + std::to_string(track->number) + " has no INDEX 01");
-        cue_tracks.push_back({index1, pregap.value_or(0), postgap.value_or(0)});
+        cue_tracks.push_back({first_sector, index1, pregap.value_or(0), postgap.value_or(0), shares_file});
         return {};
     };
     while (std::getline(f, raw)) {
@@ -122,7 +122,9 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
             std::string mode, extra;
             if (!(words >> number >> mode) || (words >> extra)) return fail(where() + "a malformed TRACK line");
             if (auto r = finish_track(); !r) return std::unexpected(r.error());
-            if (file_used) return fail(where() + "more than one TRACK in a FILE is not supported");
+            if (file.empty()) return fail(where() + "TRACK before FILE");
+            shares_file = file_used;
+            first_sector = 0;
             if (number != disc.tracks_.size() + 1 || number > kMaxTracks) return fail(where() + "tracks are not numbered in order");
             mode = ascii_upper(std::move(mode));
             if (mode != "AUDIO" && mode != "MODE1/2352") return fail(where() + "track mode '" + mode + "' is not supported");
@@ -158,8 +160,9 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
                 return fail(where() + "INDEX numbers are out of order");
             if (last_index && entry->sector < last_index->sector)
                 return fail(where() + "INDEX positions go backwards");
-            if (entry->number == 0 && entry->sector != 0)
+            if (!shares_file && entry->number == 0 && entry->sector != 0)
                 return fail(where() + "INDEX 00 must be at the start of the file");
+            if (!last_index && shares_file) first_sector = entry->sector;
             last_index = *entry;
             if (entry->number == 1) {
                 index1 = entry->sector;
@@ -195,14 +198,23 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         if (ec) return fail("cannot open " + qilin::utf8_path(t.file));
         if (bytes == 0 || bytes % kRawSector) return fail(qilin::utf8_path(t.file.filename()) + ": its size is not a whole number of 2352-byte sectors");
         if (bytes / kRawSector > 600000) return fail(qilin::utf8_path(t.file.filename()) + ": larger than a GD-ROM");
-        t.sectors = static_cast<uint32_t>(bytes / kRawSector);
-        if (cue_track.index1 >= t.sectors) return fail(qilin::utf8_path(t.file.filename()) + ": INDEX 01 lies beyond the file");
-        if (!t.sub_indexes.empty() && t.sub_indexes.back() >= t.sectors)
-            return fail(qilin::utf8_path(t.file.filename()) + ": INDEX lies beyond the file");
+        const uint32_t first = cue_track.first_sector;
+        uint32_t end = static_cast<uint32_t>(bytes / kRawSector);
+        if (i + 1 < cue_tracks.size() && cue_tracks[i + 1].shares_file) {
+            const uint32_t next_file_sector = cue_tracks[i + 1].first_sector;
+            if (next_file_sector > end)
+                return fail(qilin::utf8_path(t.file.filename()) + ": the next track starts beyond the file");
+            end = next_file_sector;
+        }
+        if (end <= first || cue_track.index1 >= end || (!t.sub_indexes.empty() && t.sub_indexes.back() >= end))
+            return fail(qilin::utf8_path(t.file.filename()) + ": INDEX lies outside its track");
+        t.file_offset = uint64_t{first} * kRawSector;
+        t.sectors = end - first;
+        for (auto& index : t.sub_indexes) index -= first;
         if (next + t.sectors + cue_track.postgap > 600000)
             return fail(qilin::utf8_path(t.file.filename()) + ": track runs past the disc's end");
         t.file_start = static_cast<uint32_t>(next);
-        t.start = t.file_start + cue_track.index1;
+        t.start = t.file_start + (cue_track.index1 - first);
         t.postgap = cue_track.postgap;
         next = t.end_with_postgap();
     }
@@ -764,6 +776,13 @@ std::expected<Bootstrap, std::string> Disc::bootstrap() const {
     const auto ip = read_sector(kHighDensityStart);
     if (!ip) return std::unexpected(ip.error());
     return parse_bootstrap(*ip);
+}
+
+const File* boot_entry(std::span<const File> files, std::string_view name) {
+    name = iso9660::boot_name(name);
+    if (name.empty()) return nullptr;
+    const auto file = std::ranges::find_if(files, [&](const File& entry) { return iso9660::same_path(entry.path, name); });
+    return file == files.end() ? nullptr : &*file;
 }
 
 namespace {

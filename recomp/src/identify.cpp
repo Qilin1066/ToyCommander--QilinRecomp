@@ -192,9 +192,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
                (ip.version.empty() ? "" : ", version " + plain_version(ip.version)) + regions(ip.areas);
         const auto files = disc->files();
         if (!files) return answer(2, "Can't read this disc's files: " + files.error() + ".");
-        const gdrom::File* file = nullptr;
-        for (const gdrom::File& f : *files)
-            if (f.path == ip.boot_file) file = &f;
+        const auto* file = gdrom::boot_entry(*files, ip.boot_file);
         if (!file) {
             Identity i = answer(3, "This disc (" + says + ") has no " + ip.boot_file + ", the file it starts." + needed);
             i.title = ip.title;

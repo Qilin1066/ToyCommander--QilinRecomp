@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "chain.hpp"
+#include "draw_distance.hpp"
 #include "library.hpp"
 #include "build.hpp"
 #include "natives.hpp"
@@ -117,6 +118,8 @@ float widening() { return program::unchecked() ? 1.0f : qilin::rt::flt(qilin::rt
 void widen_to(float target) {
     using namespace qilin::rt;
     if (program::unchecked()) return;
+    shinobi::extend_camera_distance(kGame.cameras, kGame.camera_size, 1u, std::array<uint32_t, 2>{0x2Cu, 0x80u},
+                                    0x8C1A3F60u, 0x8C1A3F70u);
     constexpr uint32_t kState = kGame.state, kFlags = kGame.flags, kFactor = kGame.factor;
     constexpr uint32_t kCameras = kGame.cameras, kCameraSize = kGame.camera_size, kSometimes = kGame.sometimes;
     target = aspect::valid(target);

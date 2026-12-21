@@ -42,7 +42,7 @@ struct Track {
     bool audio = false;
     bool high_density = false;
     std::filesystem::path file;
-    uint64_t file_offset = 0; // .gdi: where the track's first sector is in its file (two tracks may share one)
+    uint64_t file_offset = 0; // byte offset of the first stored sector within the file
     uint32_t file_start = 0;  // disc sector of the file's first sector (its pregap, if it has one)
     uint32_t start = 0;       // disc sector of the track's index 1
     uint32_t sectors = 0;     // in the file, pregap included
@@ -98,6 +98,8 @@ struct File {
     uint32_t sector = 0;
     uint32_t size = 0;
 };
+
+const File* boot_entry(std::span<const File> files, std::string_view name);
 
 class Disc {
 public:

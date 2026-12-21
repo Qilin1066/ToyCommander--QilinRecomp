@@ -164,9 +164,7 @@ int run(int argc, char** argv) {
     if (!ip) rt::fatal("%s isn't a Dreamcast disc image this port can read: %s", image, ip.error().c_str());
     const auto files = disc->files();
     if (!files) rt::fatal("can't read the files on the disc image %s: %s", image, files.error().c_str());
-    const qilin::gdrom::File* boot_entry = nullptr;
-    for (const auto& f : *files)
-        if (f.path == ip->boot_file) boot_entry = &f;
+    const auto* boot_entry = qilin::gdrom::boot_entry(*files, ip->boot_file);
     if (!boot_entry) rt::fatal("the disc image %s has no %s, its boot file", image, ip->boot_file.c_str());
     const auto bytes = disc->read_file(*boot_entry);
     if (!bytes) rt::fatal("can't read %s from the disc image %s: %s", ip->boot_file.c_str(), image, bytes.error().c_str());
@@ -214,6 +212,7 @@ int run(int argc, char** argv) {
     dreamcast::map_aica(&disc_audio);
     dreamcast::map_sh4_peripherals();
     shinobi::map_interrupt_controller();
+    if (!dreamcast::program::unchecked()) dreamcast::video::offer_draw_distance();
     dreamcast::video::start();
     dreamcast::sound::start();
     dreamcast::start_interrupts();

@@ -1047,7 +1047,7 @@ struct FakeDisc {
 
     // boot_size: 1ST_READ.BIN's size. 3000 runs it into the audio track (an
     // error to read); 2048 keeps it in track 3's last sector, readable.
-    explicit FakeDisc(uint32_t boot_size = 2048) : track(5) {
+    explicit FakeDisc(uint32_t boot_size = 2048, std::string_view boot_name = "1ST_READ.BIN") : track(5) {
         dir = std::filesystem::temp_directory_path() / std::filesystem::path(u8"qilin_tests_gdrom_保_é");
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
@@ -1064,7 +1064,7 @@ struct FakeDisc {
         text(64, "T-00000");
         text(74, "V1.000");
         text(80, "19990101");
-        text(96, "1ST_READ.BIN");
+        text(96, boot_name);
         text(112, "QILIN TESTS");
         text(128, "A SYNTHETIC DISC");
         put_sector(track[2], 0, ip);
@@ -1469,6 +1469,15 @@ void test_identify() {
     const KnownBuild by_title[] = {{zero, "MK-51000", "V1.000", "Fixture (USA)", "A Synthetic  Disc", "https://example.invalid/issues"}};
     const KnownBuild by_product[] = {{zero, "T-00000", "V1.000", "Fixture (USA)", "ANOTHER GAME", ""}};
     const KnownBuild two_games[] = {{zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""}, by_title[0]};
+    {
+        FakeDisc repacked(2048, "1st_read.Bin;1");
+        const Identity match = identify(repacked.cue(), "Fixture (World)", builds);
+        CHECK(match.ok && match.checked);
+        const gdrom::File files[] = {{"DATA/1ST_READ.BIN", 0, 0}, {"1ST_READ.BIN", 0, 0}};
+        CHECK(gdrom::boot_entry(files, "1st_read.bin;1") == &files[1]);
+        CHECK(gdrom::boot_entry(files, "DATA/1ST_READ.BIN") == nullptr);
+        CHECK(gdrom::boot_entry(files, "1st_read.bin;x") == nullptr);
+    }
     {
         FakeDisc fake(2048);
         const Identity right = identify(fake.cue(), "Fixture (World)", builds);
