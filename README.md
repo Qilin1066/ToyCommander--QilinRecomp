@@ -10,6 +10,8 @@ The two games share an engine and most of this repository's code; each has its o
 
 ## Your disc
 
+**Expanded disc inputs.** Multiple CUE tracks can share a single BIN file. Toy Commander (USA) and Toy Racer (Europe) are the pinned builds. Other editions of either game can be identified and lifted in unchecked mode for development.
+
 **Supported releases** (one disc for each game; the recompiler's known builds, `recomp/src/bootfile.cpp`):
 
 | Release | Product | Version | Boot file checked: SHA-256 |
