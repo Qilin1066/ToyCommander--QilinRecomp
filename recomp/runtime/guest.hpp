@@ -334,7 +334,26 @@ inline void set_dbl(float& hi, float& lo, double d) {
     hi = flt(static_cast<uint32_t>(v >> 32));
     lo = flt(static_cast<uint32_t>(v));
 }
-inline float ldf(const uint8_t* mem, uint32_t a) { return flt(ld32(mem, a)); }
+// A value the compiler can't see, for every float that enters an FPU register
+// from bits or a constant (fldi0, fldi1, fsts, fcnvsd, a load). Lifted code
+// leaves FPSCR.DN's flushing to the host's mode (host_fp_setup: DAZ and FTZ),
+// but GCC and Clang fold arithmetic on values they know at compile time in the
+// default mode, denormals kept: a literal denormal moved to FPUL and widened by
+// fcnvsd stayed a denormal, and `fldi0 fr5 ; fsub fr5,fr12` became no
+// subtraction at all, so a denormal FR12 wasn't flushed (the call-tree
+// differential test's programs found both). Free at run time: the value only
+// has to be in a register. (MSVC folds neither, and has no inline assembly on
+// x64 or ARM64.)
+inline float opaque(float x) {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    __asm__("" : "+x"(x));
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+    __asm__("" : "+w"(x));
+#endif
+    return x;
+}
+inline float to_fpu(uint32_t v) { return opaque(flt(v)); }
+inline float ldf(const uint8_t* mem, uint32_t a) { return to_fpu(ld32(mem, a)); }
 inline void stf(uint8_t* mem, uint32_t a, float f) { st32(mem, a, bits(f)); }
 inline float ldf(uint32_t a) { return ldf(g_mem, a); }
 inline void stf(uint32_t a, float f) { stf(g_mem, a, f); }

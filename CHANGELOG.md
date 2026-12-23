@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Recompiler: on the Linux, macOS and Android builds (GCC and Clang) an FPU constant (fldi0, fldi1, a literal through FPUL) is no longer folded at compile time past the SH-4's denormal flush: `x - 0`, `x * 1` and a widened denormal literal gave a denormal where the console gives zero. A thread's crash-report stack is freed as it ends, and the one it had before put back.
 - Toy Racer: a high frame rate (F1 → Display → Frame rate, or `frame_rate` in the settings file): a race is drawn at 120, 144 … 1000 pictures a second, the display's rate or unlimited, and plays at the same speed at every rate; the menus and the pause stay at 60.
 - Saves: on a FAT or exFAT drive (a USB stick or SD card holding the data folder) the memory card, the save history's copies, F9 captures and a bad settings file's backup are written again; they failed every time because those drives have no hard links.
 - Crash reports: a used-up stack on the sound, interrupt-clock or a guest thread is reported in the log, as one on the main thread now is on Windows too, instead of the game closing without a word.

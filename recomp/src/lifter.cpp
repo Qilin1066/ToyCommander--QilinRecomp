@@ -593,7 +593,7 @@ private:
             sz ? store64(m, R(n)) : line(std::format("rt::stf({}, {});", R(n), F(m)));
             break;
         case Op::flds: line(std::format("{} = rt::bits({});", FPUL(), F(n))); break;
-        case Op::fsts: line(std::format("{} = rt::flt({});", F(n), FPUL())); break;
+        case Op::fsts: line(std::format("{} = rt::to_fpu({});", F(n), FPUL())); break;
         case Op::lds_fpul: line(std::format("{} = {};", FPUL(), R(n))); break;
         case Op::ldsl_fpul: line(std::format("{} = rt::ld32({}); {} += 4u;", FPUL(), R(n), R(n))); break;
         case Op::sts_fpul: line(std::format("{} = {};", R(n), FPUL())); break;
@@ -627,7 +627,8 @@ private:
         case Op::fldi0:
         case Op::fldi1:
             if (pr) throw Fail{pc, std::format("{} in double precision", spec.name)};
-            line(std::format("{} = {};", F(n), i.op == Op::fldi0 ? "0.0f" : "1.0f"));
+            // (Opaque: the host compiler would fold x - 0 and x * 1 to x, denormals kept: guest.hpp.)
+            line(std::format("{} = rt::opaque({});", F(n), i.op == Op::fldi0 ? "0.0f" : "1.0f"));
             break;
         case Op::float_:
             if (pr) line(std::format("rt::set_dbl({}, {}, static_cast<double>(static_cast<int32_t>({})));", F(n & 14), F((n & 14) + 1), FPUL()));
@@ -636,7 +637,7 @@ private:
         case Op::ftrc: line(std::format("{} = rt::ftrc({}, {});", FPUL(), pr ? D(n, pc) : F(n), hex(pc))); break;
         case Op::fcnvsd:
             if (!pr) throw Fail{pc, "fcnvsd in single precision"};
-            line(std::format("rt::set_dbl({}, {}, static_cast<double>(rt::flt({})));", F(n & 14), F((n & 14) + 1), FPUL()));
+            line(std::format("rt::set_dbl({}, {}, static_cast<double>(rt::to_fpu({})));", F(n & 14), F((n & 14) + 1), FPUL()));
             break;
         case Op::fcnvds:
             if (!pr) throw Fail{pc, "fcnvds in single precision"};
