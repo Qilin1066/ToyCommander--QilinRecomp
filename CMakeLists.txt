@@ -259,8 +259,17 @@ endif()
 # The Android app's plain-Java decisions (disc sheets, CHD files, compile jobs, free space) on a
 # desktop JDK, where one is found: the app itself is built only by build-android-apk.sh.
 if(NOT CMAKE_CROSSCOMPILING)
+    # GitHub's runners put an older Java first and name a 17 in JAVA_HOME_17_X64 (or _ARM64): FindJava looks at JAVA_HOME first.
+    foreach(home "$ENV{JAVA_HOME_17_X64}" "$ENV{JAVA_HOME_17_ARM64}")
+        if(home AND NOT DEFINED Java_JAVAC_EXECUTABLE)
+            set(ENV{JAVA_HOME} "${home}")
+            break()
+        endif()
+    endforeach()
     find_package(Java 17 COMPONENTS Development QUIET)
-    if(Java_JAVAC_EXECUTABLE AND Java_JAVA_EXECUTABLE)
+    # Java_FOUND, not only the programs: an older JDK on the path (a CI runner's Java 8) sets them too,
+    # and the app's Java (List.of, String.isBlank, String.repeat) needs 11 or later.
+    if(Java_FOUND AND Java_JAVAC_EXECUTABLE AND Java_JAVA_EXECUTABLE AND NOT Java_VERSION VERSION_LESS 17)
         add_test(NAME android_logic_test COMMAND ${CMAKE_COMMAND} -DJAVAC=${Java_JAVAC_EXECUTABLE} -DJAVA=${Java_JAVA_EXECUTABLE}
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/android-logic-test
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/player-kit/android/test/run.cmake)
