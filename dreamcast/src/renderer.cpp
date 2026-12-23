@@ -156,7 +156,10 @@ constexpr uint32_t sampler_bits(uint32_t tsp) { return ((tsp >> 13) & 0x3Fu) | (
 // front of it (odd: inside), then moved into bit 2 (inside some volume)
 // before the next volume; where bits 1 and 2 are set, the cheap shadow
 // darkens, or the polygon's second volume is drawn.
-enum class Stencil : uint8_t { off, mark_none, mark_shadow, volume, resolve, shade };
+// An exclusion volume (its last polygon's instruction 2, "outside"): its
+// area is what lies outside it, so bit 2 is set where bit 0 is clear
+// (exclude, over the whole render), then bit 0 cleared (clear_parity).
+enum class Stencil : uint8_t { off, mark_none, mark_shadow, volume, resolve, shade, exclude, clear_parity };
 
 struct Draw {
     uint32_t first = 0, count = 0;  // indices (three a triangle)
@@ -198,9 +201,10 @@ constexpr uint32_t kMaxVolumes = 64;  // pvr.frag's array
 // inside, or outside, the translucent modifier volumes (a two-volume
 // polygon's first and second volume); 10-11 the user tile clip (2: drawn
 // only inside it, 3: only outside); 12 vertex fog; 13 the fog table's second
-// mode; 14 the colour clamp.
+// mode; 14 the colour clamp; 15 a bump map (the texture's S and R lit by
+// the offset colour's K1-K3 and Q).
 constexpr uint32_t kTableFogFlag = 0x80u, kOutsideVolumesFlag = 0x100u, kInsideVolumesFlag = 0x200u, kVertexFogFlag = 0x1000u,
-                   kTableFog2Flag = 0x2000u, kClampFlag = 0x4000u;
+                   kTableFog2Flag = 0x2000u, kClampFlag = 0x4000u, kBumpFlag = 0x8000u;
 constexpr uint32_t kClipShift = 10;
 // The frame's buffer for pvr.frag, in floats: a header of 8, the table fog's
 // colour (4), vertex fog's colour (4), the colour clamp's maximum (4) and
@@ -1670,6 +1674,7 @@ struct Renderer::Impl {
         d.pipeline = pipeline_key(translucent, src_blend(tsp), dst_blend(tsp), punch);
         d.flags = (s.textured ? 1u : 0u) | (s.pcw & 0x04u ? 2u : 0u) | (use_alpha(tsp) ? 4u : 0u) | (ignore_texture_alpha(tsp) ? 8u : 0u) |
                   shading(tsp) << 4;
+        if (s.textured && texture::format(s.tcw[vol]) == texture::kBump) d.flags |= kBumpFlag;
         d.depth = background ? 7u : depth_mode(s.isp);
         d.depth_write = !z_write_off(s.isp);
         d.hud = placement;
@@ -1698,9 +1703,8 @@ struct Renderer::Impl {
         default: break;  // 2: no fog
         }
         if (colour_clamp(tsp)) d.flags |= kClampFlag;
-        // The user tile clip (PCW bits 17-16): 0 none; 1 is reserved.
-        if (const uint32_t clip = (s.pcw >> 16) & 3u; clip != 0 && !background) {
-            if (clip == 1) throw rt::Stop{rt::Stop::Unsupported, 0, s.pcw};
+        // The user tile clip (PCW bits 17-16): 0 none; 1 is reserved, and clips nothing.
+        if (const uint32_t clip = (s.pcw >> 16) & 3u; clip >= 2 && !background) {
             d.flags |= clip << kClipShift;
             d.clip = uint32_t{s.clip[0]} | uint32_t{s.clip[1]} << 8 | uint32_t{s.clip[2]} << 16 | uint32_t{s.clip[3]} << 24;
         }
@@ -1711,7 +1715,7 @@ struct Renderer::Impl {
             // outside one is kept as it is.
             const uint32_t x1 = std::clamp((src.width + 31) / 32, 1u, 64u) - 1, y1 = std::clamp((src.height + 31) / 32, 1u, 16u) - 1;
             const uint32_t own = (s.pcw >> 16) & 3u;
-            if (own == 0) {
+            if (own < 2) {  // none (or the reserved 1)
                 d.flags |= 2u << kClipShift;
                 d.clip = x1 << 16 | y1 << 24;
             } else if (own == 2) {
@@ -1720,7 +1724,9 @@ struct Renderer::Impl {
         }
         d.first = uint32_t(indices.size());
         const bool gouraud = s.pcw & 0x02u;
-        const uint32_t cull = s.sprite || background ? 0u : cull_mode(s.isp);
+        // A sprite (a strip A, B, D, C of its own, ta.cpp) is culled when small (mode 1) as a polygon is;
+        // its facing isn't tested.
+        const uint32_t cull = background ? 0u : s.sprite ? (cull_mode(s.isp) == 1 ? 1u : 0u) : cull_mode(s.isp);
         // Gouraud: each of the strip's vertices once (when a triangle that's
         // kept first names it, so a dropped one's never reaches the buffer),
         // its triangles by index. Flat: each triangle's own three, its last
@@ -1754,11 +1760,12 @@ struct Renderer::Impl {
                 ++stats.dropped;
                 continue;
             }
-            if (cull >= 2) {
-                // The triangle's signed area on the screen; a strip's odd triangles wind the other way.
+            if (cull != 0) {
+                // The triangle's signed area on the screen (its determinant); a strip's odd triangles
+                // wind the other way. Mode 1 culls the small ones, below FPU_CULL_VAL.
                 float area = (t[1]->x - t[0]->x) * (t[2]->y - t[0]->y) - (t[2]->x - t[0]->x) * (t[1]->y - t[0]->y);
                 if (i & 1u) area = -area;
-                if (cull == 2 ? area < 0.0f : area > 0.0f) {
+                if (cull == 1 ? std::fabs(area) < src.cull_value : cull == 2 ? area < 0.0f : area > 0.0f) {
                     ++stats.culled;
                     continue;
                 }
@@ -1801,8 +1808,9 @@ struct Renderer::Impl {
     bool collect_translucent_volumes(const Source& src, const ta::Scene& scene) {
         volume_data.assign(kTrianglesAt, 0.0f);
         uint32_t volumes = 0, first = 0;
+        bool excluded[kMaxVolumes] = {};  // an exclusion volume: its area is outside it (pvr.frag)
         float box[4] = {1e30f, 1e30f, -1e30f, -1e30f};
-        const auto end_volume = [&] {
+        const auto end_volume = [&](bool exclusion) {
             const uint32_t count = uint32_t((volume_data.size() - kTrianglesAt) / 16) - first;
             if (count == 0) return;
             if (volumes == kMaxVolumes) {
@@ -1820,6 +1828,7 @@ struct Renderer::Impl {
             std::memcpy(v, box, sizeof box);
             const uint32_t range[2] = {first, count};
             std::memcpy(v + 4, range, sizeof range);
+            excluded[volumes] = exclusion;
             ++volumes, first += count;
             box[0] = box[1] = 1e30f, box[2] = box[3] = -1e30f;
         };
@@ -1827,9 +1836,8 @@ struct Renderer::Impl {
             // The user tile clip, in each triangle's first corner's fourth
             // word (pvr.frag): the mode (bits 21-20), then the rectangle in
             // tiles (x min 6 bits, y min 4, x max 6, y max 4).
-            const uint32_t mode = (m.pcw >> 16) & 3u;
-            if (mode == 1) throw rt::Stop{rt::Stop::Unsupported, 0, m.pcw};
-            const uint32_t clip_word = mode == 0 ? 0u
+            const uint32_t mode = (m.pcw >> 16) & 3u;  // (1 is reserved, and clips nothing)
+            const uint32_t clip_word = mode < 2 ? 0u
                                                  : mode << 20 | uint32_t{m.clip[0] & 0x3Fu} << 14 | uint32_t{m.clip[1] & 0xFu} << 10 |
                                                        uint32_t{m.clip[2] & 0x3Fu} << 4 | uint32_t{m.clip[3] & 0xFu};
             float clip_bits;
@@ -1850,9 +1858,9 @@ struct Renderer::Impl {
                     box[0] = std::min(box[0], x), box[1] = std::min(box[1], y), box[2] = std::max(box[2], x), box[3] = std::max(box[3], y);
                 }
             }
-            if (m.isp & 0x60000000u) end_volume();
+            if (m.isp & 0x60000000u) end_volume(((m.isp >> 29) & 3u) == 2u);
         }
-        end_volume();
+        end_volume(false);
         if (volumes == 0) {
             volume_data.resize(kTrianglesAt);
             return false;
@@ -1870,6 +1878,7 @@ struct Renderer::Impl {
                         triangles.size() * sizeof triangles[0]);
             range[2] = uint32_t((volume_data.size() - kTrianglesAt) / 4);
             range[3] = range[2] + uint32_t(tree.size()) * 2;
+            if (excluded[v]) range[1] |= 0x80000000u;  // (the count itself is the CPU's alone)
             for (auto& node : tree) {
                 node.escape = range[2] + node.escape * 2;
                 node.first += range[0];
@@ -1910,13 +1919,19 @@ struct Renderer::Impl {
             }
             draws.push_back(d);
         };
-        auto end_volume = [&] {
+        auto end_volume = [&](bool exclusion) {
             if (faces.count == 0 && !drawn_apart) return;
             if (faces.count != 0) draws.push_back(faces);
             Draw resolve = faces;
             resolve.flags = 0, resolve.clip = 0;  // bit 0 is set only where the faces counted
             resolve.depth = 7;  // always
-            resolve.stencil = Stencil::resolve;
+            if (exclusion) {  // outside the volume, over what the shading pass covers
+                resolve.stencil = Stencil::exclude;
+                rectangle(resolve, 0.0f, 0.0f, float(src.width), float(src.height), 1.0f);
+                resolve.stencil = Stencil::clear_parity;
+            } else {
+                resolve.stencil = Stencil::resolve;
+            }
             rectangle(resolve, std::floor(x0), std::floor(y0), std::ceil(x1), std::ceil(y1), 1.0f);
             faces.count = 0, any = true, drawn_apart = false;
             x0 = y0 = 1e30f, x1 = y1 = -1e30f;
@@ -1926,8 +1941,7 @@ struct Renderer::Impl {
             // so the volume's effect is kept to that side.
             Draw clipped = faces;
             clipped.flags = 0, clipped.clip = 0;
-            if (const uint32_t clip = (m.pcw >> 16) & 3u; clip != 0) {
-                if (clip == 1) throw rt::Stop{rt::Stop::Unsupported, 0, m.pcw};
+            if (const uint32_t clip = (m.pcw >> 16) & 3u; clip >= 2) {  // (1 is reserved, and clips nothing)
                 clipped.flags = clip << kClipShift;
                 clipped.clip = uint32_t{m.clip[0]} | uint32_t{m.clip[1]} << 8 | uint32_t{m.clip[2]} << 16 | uint32_t{m.clip[3]} << 24;
             }
@@ -1947,9 +1961,9 @@ struct Renderer::Impl {
                 }
                 faces.count += 3;
             }
-            if (m.isp & 0x60000000u) end_volume();
+            if (m.isp & 0x60000000u) end_volume(((m.isp >> 29) & 3u) == 2u);
         }
-        end_volume();  // a list that ends without the instruction
+        end_volume(false);  // a list that ends without the instruction
         if (!any) return;
         if (!cheap) {
             for (const ta::List list : {ta::kOpaque, ta::kPunchThrough})
@@ -2079,6 +2093,14 @@ struct Renderer::Impl {
         case Stencil::resolve:  // where bit 0 is set: set bit 2, clear bit 0
             vkCmdSetStencilOp(cmd, both, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_NOT_EQUAL);
             vkCmdSetStencilWriteMask(cmd, both, 5), vkCmdSetStencilCompareMask(cmd, both, 1), vkCmdSetStencilReference(cmd, both, 4);
+            break;
+        case Stencil::exclude:  // where bit 0 is clear: set bit 2
+            vkCmdSetStencilOp(cmd, both, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_EQUAL);
+            vkCmdSetStencilWriteMask(cmd, both, 4), vkCmdSetStencilCompareMask(cmd, both, 1), vkCmdSetStencilReference(cmd, both, 4);
+            break;
+        case Stencil::clear_parity:  // where bit 0 is set: clear it
+            vkCmdSetStencilOp(cmd, both, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_NOT_EQUAL);
+            vkCmdSetStencilWriteMask(cmd, both, 1), vkCmdSetStencilCompareMask(cmd, both, 1), vkCmdSetStencilReference(cmd, both, 0);
             break;
         default:  // shade: where bits 1 and 2 are set
             vkCmdSetStencilOp(cmd, both, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_EQUAL);

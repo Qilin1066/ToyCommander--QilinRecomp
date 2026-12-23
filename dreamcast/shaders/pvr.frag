@@ -25,7 +25,7 @@ layout(set = 0, binding = 0) uniform sampler2D tex;
 // the first corner's fourth word the triangle's user tile clip.
 struct Volume {
     vec4 box;     // x0, y0, x1, y1
-    uvec4 range;  // first triangle, count, tree root/end (vec4 offsets)
+    uvec4 range;  // first triangle, count (bit 31: an exclusion volume), tree root/end (vec4 offsets)
 };
 layout(std430, set = 1, binding = 0) readonly buffer Volumes {
     uint count;
@@ -50,11 +50,16 @@ layout(std430, set = 1, binding = 0) readonly buffer Volumes {
 
 // Inside a volume: an odd number of its faces in front of the pixel at its
 // own depth (z = 1/w, larger is nearer), as the hardware tests each pixel of
-// a translucent polygon against the translucent modifier volumes.
+// a translucent polygon against the translucent modifier volumes. An
+// exclusion volume's area is what lies outside it.
 bool in_volume(vec2 p, float depth) {
     for (uint v = 0u; v < volumes.count; ++v) {
         const vec4 b = volumes.volume[v].box;
-        if (p.x < b.x || p.y < b.y || p.x > b.z || p.y > b.w) continue;
+        const bool exclusion = (volumes.volume[v].range.y & 0x80000000u) != 0u;
+        if (p.x < b.x || p.y < b.y || p.x > b.z || p.y > b.w) {
+            if (exclusion) return true;
+            continue;
+        }
         bool inside = false;
         uint node = volumes.volume[v].range.z;
         const uint end = volumes.volume[v].range.w;
@@ -91,7 +96,7 @@ bool in_volume(vec2 p, float depth) {
                 if (z > depth) inside = !inside;
             }
         }
-        if (inside) return true;
+        if (inside != exclusion) return true;
     }
     return false;
 }
@@ -142,7 +147,7 @@ layout(push_constant) uniform Push {
     uint flags;       // bit 0 textured, 1 offset colour, 2 use alpha, 3 ignore the texture's alpha, 4-5 the shading instruction,
                       // 6 darken inside a translucent modifier volume, 7 table fog, 8 and 9 drawn only outside or inside
                       // the translucent modifier volumes, 10-11 the user tile clip (2 inside, 3 outside), 12 vertex fog,
-                      // 13 the fog table's second mode, 14 the colour clamp
+                      // 13 the fog table's second mode, 14 the colour clamp, 15 a bump map
     float alpha_ref;  // punch-through: texels below it are dropped
     uint sort_word;   // SORTED: blend factors (31-26), draw order (17-0); coverage is added in bits 25-18
     float shift;      // the draw's x on screen: x times screen.w plus this (pvr.vert)
@@ -169,6 +174,18 @@ void main() {
     vec4 c = base;
     if ((push.flags & 1u) != 0u) {
         vec4 t = texture(tex, v_uv);
+        if ((push.flags & 0x8000u) != 0u) {
+            // A bump map: the texel's S (green, the elevation, 0 to a right
+            // angle) and R (red, the rotation, a whole turn) lit by the offset
+            // colour's K1 (alpha), K2 (red), K3 (green) and Q (blue, the
+            // light's rotation): K1 + K2 sin S + K3 cos S cos(R - Q), an
+            // intensity in the alpha, the colour white.
+            const float s_angle = t.g * (255.0 / 256.0) * 1.5707963;
+            const float r_angle = t.r * (255.0 / 256.0) * 6.2831853;
+            const float q_angle = v_offset.b * (255.0 / 256.0) * 6.2831853;
+            const float i = v_offset.a + v_offset.r * sin(s_angle) + v_offset.g * cos(s_angle) * cos(r_angle - q_angle);
+            t = vec4(1.0, 1.0, 1.0, clamp(i, 0.0, 1.0));
+        }
         if ((push.flags & 8u) != 0u) t.a = 1.0;
         switch ((push.flags >> 4) & 3u) {
         case 0u: c = t; break;                                              // decal
@@ -176,7 +193,7 @@ void main() {
         case 2u: c = vec4(mix(base.rgb, t.rgb, t.a), base.a); break;        // decal alpha
         default: c = base * t; break;                                       // modulate alpha
         }
-        if ((push.flags & 2u) != 0u) c.rgb += v_offset.rgb;
+        if ((push.flags & 0x8002u) == 2u) c.rgb += v_offset.rgb;  // (a bump map's offset colour is its light)
     }
     c = clamp(c, 0.0, 1.0);
     if ((push.flags & 64u) != 0u && in_volume(world, gl_FragCoord.z)) c.rgb *= volumes.shade;
