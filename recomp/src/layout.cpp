@@ -176,6 +176,7 @@ constexpr Region kEurope[] = {
 
 constexpr ReplacedFunction kEuropeReplaced[] = {
     {0x8C01AC4E, "screen_mode_switch", "the screen mode switch: the cameras widened for the screen, not the option (dreamcast/src/game.hpp)"},
+    {0x8C04D71C, "wait_vsync_count", "Kamui 2's blanks a picture (kmSetWaitVsyncCount): the same stores, a race drawn at the frame rate chosen (docs/toyracer/runtime.md, \"Frame rate\")"},
     {0x8C05E01C, "memset", "the C runtime's fill through the store queues (docs/code-analysis.md)"},
     {0x8C04DE3C, "struct_copy_even", "the compiler's structure copy: a jump through a table into an unrolled run"},
     {0x8C04DE48, "struct_copy_odd", "the same, for an odd number of words"},

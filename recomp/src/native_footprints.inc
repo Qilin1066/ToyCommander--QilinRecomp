@@ -70,9 +70,10 @@ constexpr NativeFootprint kToyCommanderFootprints[] = {
 //   0x8C0C3C28  shinobi_call_on_own_stack: the whole context used
 //   0x8C0C4A7C  thread_scheduler_pass: the whole context used
 
-// Toy Racer (Europe): 70 of 83 natives.
+// Toy Racer (Europe): 71 of 84 natives.
 constexpr NativeFootprint kToyRacerFootprints[] = {
     {0x8C01AC4Eu, 0x20000ull, "screen_mode_switch"},  // pr
+    {0x8C04D71Cu, 0x20011ull, "wait_vsync_count"},  // r0 r4 pr
     {0x8C04D758u, 0x20000ull, "shinobi_timer_start"},  // pr
     {0x8C04D77Eu, 0x2000Dull, "shinobi_timer_count"},  // r0 r2 r3 pr
     {0x8C04D788u, 0x20031ull, "shinobi_timer_diff"},  // r0 r4 r5 pr

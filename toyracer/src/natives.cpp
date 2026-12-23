@@ -10,7 +10,9 @@
 
 #include "flash.hpp"
 #include "game.hpp"
+#include "interrupts.hpp"
 #include "save_history.hpp"
+#include "settings.hpp"
 #include "video.hpp"
 #include "system.hpp"
 
@@ -227,12 +229,74 @@ void shinobi_extension_check(rt::Context& c) {
     c.r[0] = 0;
 }
 
+// The frame rate (docs/toyracer/runtime.md, "Frame rate"). The engine is Toy Commander's, and so
+// is its clock: each picture 0x8C05E8D8 takes the milliseconds since the last from timer 0
+// (0x8C05E7E2, through 0x8C04D77E: 0x8C0B4B7C), and, unless the game is held (0x8C0B4B70), stores
+// them as an int (0x8C0B4B84) and a float (0x8C0B4B88) and adds them to the game's time
+// (0x8C0B4B80), which the race goes by. How often it draws is Kamui 2's kmSetWaitVsyncCount
+// (0x8C04D71C, over 0x8C1B4ED0): a picture every r4 blanks, r4 - 1 at 0x8C1B56C4, which each
+// render takes and the blank counts down; 30 at 0x8C1B56FC, or with r4 <= 0 (the set-up's form)
+// 1 - r4 there and -r4 - 1 blanks. The game asks for 1 (60 a second) before a race
+// (0x8C01FC5A), 2 at 0x8C01FCDE and 0x8C0374C0. In a race (not game::menu_scene: its pause and
+// menus stay at the console's 60) with a frame rate chosen above what the game asked, a picture
+// is drawn every blank and the blank comes at the chosen rate (dreamcast::set_blank_rate).
+constexpr uint32_t kWaitBlanks = 0x8C1B56C4u;  // Kamui 2's blanks a picture, less one
+constexpr uint32_t kWaitLimit = 0x8C1B56FCu;   // 30, or 1 - r4 for r4 <= 0
+constexpr double kConsoleRate = 60.0;          // the console's vertical blank (VGA, PAL60 or NTSC)
+
+uint32_t g_asked = 0;                          // the blanks a picture the game asked for (0: none yet, or the set-up's form)
+unsigned g_rate = kFrameRateOriginal;          // the player's choice (Settings::frame_rate)
+double g_display_hz = 0;                       // the display's refresh, for kFrameRateDisplay
+uint32_t g_blanks = 0;                         // what's applied: Kamui 2's blanks a picture (0: nothing yet)
+double g_blank_hz = kConsoleRate;              // and the blank's rate (0: unlimited's 1 ms)
+
+double chosen_rate() {
+    switch (g_rate) {
+    case kFrameRateOriginal: return 0;
+    case kFrameRateDisplay: return g_display_hz > 30.0 ? g_display_hz : kConsoleRate;
+    case kFrameRateUnlimited: return kFrameRateMax;
+    default: return g_rate;
+    }
+}
+
+// Kamui 2's blanks a picture and the blank's rate, for what the game asked and the player chose;
+// written only when they change (or the game asked again: its own value was just stored).
+void apply_frame_rate(bool asked) {
+    if (g_asked == 0) {
+        if (g_blank_hz != kConsoleRate) dreamcast::set_blank_rate(kConsoleRate);
+        g_blanks = 0, g_blank_hz = kConsoleRate;
+        return;
+    }
+    const double rate = !dreamcast::game::menu_scene() ? chosen_rate() : 0;
+    const bool faster = rate > kConsoleRate / g_asked;
+    const uint32_t blanks = faster ? 1u : g_asked;
+    const double hz = !faster ? kConsoleRate : g_rate == kFrameRateUnlimited ? 0.0 : rate;
+    if (!asked && blanks == g_blanks && hz == g_blank_hz) return;
+    rt::st32(kWaitBlanks, blanks - 1);
+    g_blanks = blanks, g_blank_hz = hz;
+    dreamcast::set_blank_rate(hz);
+}
+
+// 0x8C04D71C, kmSetWaitVsyncCount: as the guest code, but that a race is drawn at the frame
+// rate chosen. Returns 0.
+void wait_vsync_count(rt::Context& c) {
+    const uint32_t n = c.r[4];
+    const bool positive = static_cast<int32_t>(n) > 0;
+    const uint32_t blanks = positive ? n : 0u - n;
+    rt::st32(kWaitLimit, positive ? 30u : blanks + 1);
+    rt::st32(kWaitBlanks, blanks - 1);
+    g_asked = positive ? blanks : 0;
+    apply_frame_rate(true);
+    c.r[0] = 0;
+}
+
 // The screen mode switch (0x8C01AC4E): the cameras widened for the screen,
 // not for the game's option (game.cpp's widen_to).
 void screen_mode_switch(rt::Context&) { dreamcast::game::widen_to(dreamcast::game::menu_scene() ? 1.0f : dreamcast::video::screen_widening()); }
 
 const rt::Provided kNatives[] = {
     {0x8C01AC4Eu, "screen_mode_switch", screen_mode_switch},
+    {0x8C04D71Cu, "wait_vsync_count", wait_vsync_count},
     {0x8C04DE3Cu, "struct_copy_even", struct_copy_even},
     {0x8C04DE48u, "struct_copy_odd", struct_copy_odd},
     {0x8C0C54DAu, "runtime_init_lists", runtime_init_lists},
@@ -266,5 +330,11 @@ const rt::Provided kNatives[] = {
 }  // namespace
 
 void provide_natives() { rt::provide(kNatives); }
+
+void set_frame_rate(unsigned rate, double display_hz) {
+    g_rate = rate;
+    g_display_hz = rate == kFrameRateDisplay ? display_hz : 0;
+    apply_frame_rate(false);
+}
 
 }  // namespace toyracer

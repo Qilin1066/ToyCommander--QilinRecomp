@@ -137,8 +137,8 @@ void widen_to(float target) {
 }
 // Toy Racer has no movies (its logos are pictures it draws).
 bool movie_playing() { return false; }
-// The game's own frame rate only: its timing isn't separated from its pictures (frame_rate isn't offered).
-bool frame_rate_choice() { return false; }
-void set_frame_rate(unsigned, double) {}
+// The race goes by the engine's clock, so it can be drawn at any rate (natives.cpp).
+bool frame_rate_choice() { return true; }
+void set_frame_rate(unsigned rate, double display_hz) { toyracer::set_frame_rate(rate, display_hz); }
 
 }  // namespace dreamcast::game

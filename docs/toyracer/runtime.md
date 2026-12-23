@@ -85,6 +85,16 @@ The calls (`gdrom_bios.cpp`), on the player's own disc dump: commands are done w
 
 A DMA read ends, on the console, with the system bus's event 0xA40 (GD-ROM DMA end), whose chain gdFs has a handler on. The port raises it at the next system call made with interrupts at level 4 unmasked: after the read was sent and the caller has recorded what it waits for, as on the console, never inside the call that sent it.
 
+## Frame rate
+
+`frame_rate` in `toyracer.ini` (F1 → Display → Frame rate) chooses how many pictures a second a race is drawn at: `original` (the game's own: 60 in a one-player race), any number from 31 to 1000 (120, 144 and so on), `display` or `unlimited`, as in Toy Commander (`docs/runtime.md`, "Frame rate"). The menus, the race's pause and the results stay at the console's 60. These are the game's own pictures, not frames made between others.
+
+**The tick model** is Toy Commander's engine's: each picture `0x8C05E8D8` takes the milliseconds since the last from timer 0 (`0x8C05E7E2`, the same code as Toy Commander's `0x8C04F388`, through Shinobi's timer count `0x8C04D77E`; the milliseconds at `0x8C0B4B7C`, the remainder kept at `0x8C1A2B1C`) and, unless the game is held (`0x8C0B4B70`), stores them as an int (`0x8C0B4B84`) and a float (`0x8C0B4B88`) and adds them to the game's time (`0x8C0B4B80`, named in 208 places).
+
+**What sets the pace** is Kamui 2's `kmSetWaitVsyncCount`, `0x8C04D71C` here (its state at `0x8C1B4ED0`): with r4 > 0 it stores 30 at `0x8C1B56FC` and r4 - 1 at `0x8C1B56C4` (the blanks a picture, less one); with r4 <= 0, 1 - r4 and -r4 - 1. The game asks for 1 at Kamui 2's set-up (`0x8C066684`) and before a race (`0x8C01FC5A`); its 2 (`0x8C01FCDE`, `0x8C0374C0`) wasn't reached in a one-player race. It is a native (`toyracer/src/natives.cpp`, `wait_vsync_count`) that stores what the guest code stores and, in a race (`game::menu_scene` false: the race flags `0x8C0ADDC0` with bit 2 and neither 0x8 nor 0x1000) with a rate chosen above what the game asked, stores 1 and sets the vertical blank's rate to the choice (`dreamcast::set_blank_rate`). The choice and the scene are looked at every vertical blank, so the pause opening goes to 60 at the next blank.
+
+**Checked** (2026-12-23, Windows x64, headless, the same `QILIN_PRESS` script from a fresh data folder: the first race of the default options, the throttle held): the first camera's position (`0x8C109124 + 0x17C`) per second of the game's time is the same at 60 (original), 120 and unlimited (4 to 6 ms a picture headless): it reaches about 850 units a second 3 s after the start at every rate and holds there; the game's milliseconds keep pace with the guest's at every rate; at 120 the race's steps are 6 to 10 ms (8.3 on average); the pause (flags `0x99C`) is drawn at 60 with 16 and 17 ms steps. Split-screen races and the results screen weren't checked one by one.
+
 ## The bring-up so far
 Each run stops at the next thing the port doesn't have, as the sister projects found theirs. **Toy Commander's log has how each piece was understood and designed**; almost all of this runtime is that project's, moved here through the code match, so this log only says what happened here.
 
