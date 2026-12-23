@@ -256,6 +256,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME qilin_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/shell_syntax_test.py)
     set_tests_properties(qilin_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# The Android app's plain-Java decisions (disc sheets, CHD files, compile jobs, free space) on a
+# desktop JDK, where one is found: the app itself is built only by build-android-apk.sh.
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(Java 17 COMPONENTS Development QUIET)
+    if(Java_JAVAC_EXECUTABLE AND Java_JAVA_EXECUTABLE)
+        add_test(NAME android_logic_test COMMAND ${CMAKE_COMMAND} -DJAVAC=${Java_JAVAC_EXECUTABLE} -DJAVA=${Java_JAVA_EXECUTABLE}
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/android-logic-test
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/player-kit/android/test/run.cmake)
+    endif()
+endif()
 # The tests use Toy Commander's host layer and names.
 qilin_dreamcast_tests(toycommander "Toy Commander")
 if(QILIN_HOST)

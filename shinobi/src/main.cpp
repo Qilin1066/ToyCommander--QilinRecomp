@@ -52,6 +52,7 @@
 
 #if defined(__ANDROID__)
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_messagebox.h>
 #endif
 
 #if defined(QILIN_IOS)
@@ -133,9 +134,21 @@ void stop_dumps() {
 // The end of a run that stopped, once the report is written. Where nobody sees stderr (an
 // iPad), the stop is also said on screen: without it the app vanished with no word, as it did
 // for a stop in a guest thread.
+#if defined(__ANDROID__)
+// Android has no console either: a fatal error or a stop closed the game's screen with no word,
+// back to the app's, the reason only in the log. Said in a dialog first, as on the iPad.
+void show_on_android(const char* message) {
+    std::string text = message;
+    text += "\n\nThe app's \"Save troubleshooting log\" saves the log, to send with a report.";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, QILIN_APP_TITLE, text.c_str(), nullptr);
+}
+#endif
+
 [[noreturn]] void stopped() {
 #if defined(QILIN_IOS)
     qilin::host::ios::show_fatal("The game reached something this port doesn't do yet.");
+#elif defined(__ANDROID__)
+    show_on_android("The game reached something this port doesn't do yet.");
 #endif
     rt::end(3);  // the sound mixer and the display's threads still run: no static destructors
 }
@@ -148,6 +161,9 @@ int run(int argc, char** argv) {
         return 2;
     }
     dreamcast::program::open_log();
+#if defined(__ANDROID__)
+    rt::on_fatal(show_on_android);
+#endif
     dreamcast::program::report_crashes();
     dreamcast::program::run_above_background();
     // A stop or a fatal error right after the game saved: the save is written before the end.

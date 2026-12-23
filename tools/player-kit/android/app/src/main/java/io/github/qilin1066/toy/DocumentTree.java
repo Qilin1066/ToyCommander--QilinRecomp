@@ -22,31 +22,43 @@ final class DocumentTree {
     static final class Entry {
         final String id, name;
         final boolean folder;
+        final long size;  // bytes, or -1 where the provider doesn't say
 
-        Entry(String id, String name, boolean folder) {
+        Entry(String id, String name, boolean folder, long size) {
             this.id = id;
             this.name = name;
             this.folder = folder;
+            this.size = size;
         }
     }
 
     private DocumentTree() {}
 
     static List<Entry> children(ContentResolver resolver, Uri tree, String parent, boolean ignoreHidden) throws IOException {
+        return children(resolver, tree, parent, ignoreHidden, false);
+    }
+
+    static List<Entry> children(ContentResolver resolver, Uri tree, String parent, boolean ignoreHidden, boolean allowDuplicates)
+            throws IOException {
         List<Entry> entries = new ArrayList<>();
         Set<String> names = new HashSet<>();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
-        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE };
+        String[] columns = { Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE };
         try (Cursor cursor = resolver.query(children, columns, null, null, null)) {
             if (cursor == null) throw new IOException("Cannot read the chosen folder.");
             while (cursor.moveToNext()) {
                 String id = cursor.getString(0), name = cursor.getString(1), mime = cursor.getString(2);
                 if (ignoreHidden && name != null && name.startsWith(".") && !name.equals(".") && !name.equals("..")) continue;
+                // An entry no file can be made of (no id, name or type, or a name with a slash) is
+                // left out, where it refused the whole folder: the disc's files beside it are what
+                // matters. Two entries of one name are kept, for the caller to refuse only if it
+                // needs that name (DiscSet.copyFolder).
                 if (id == null || id.isEmpty() || mime == null || mime.isEmpty() || name == null || name.isEmpty() ||
                     name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\"))
-                    throw new IOException("The chosen folder contains an invalid file or directory entry.");
-                if (!names.add(name)) throw new IOException("The chosen folder contains duplicate entries named " + name + ".");
-                entries.add(new Entry(id, name, Document.MIME_TYPE_DIR.equals(mime)));
+                    continue;
+                if (!names.add(name) && !allowDuplicates)
+                    throw new IOException("The chosen folder contains duplicate entries named " + name + ".");
+                entries.add(new Entry(id, name, Document.MIME_TYPE_DIR.equals(mime), cursor.isNull(3) ? -1 : cursor.getLong(3)));
             }
         }
         return entries;

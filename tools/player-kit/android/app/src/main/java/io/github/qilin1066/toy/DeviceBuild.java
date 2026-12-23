@@ -23,6 +23,12 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -160,6 +166,12 @@ final class DeviceBuild {
 
     static void run(Context context, Path directory, String stage, List<String> args)
             throws IOException, InterruptedException {
+        run(context, directory, stage, args, log(context));
+    }
+
+    // As above, its output to `output` (a compile's own log, when several run at once).
+    static void run(Context context, Path directory, String stage, List<String> args, File output)
+            throws IOException, InterruptedException {
         // The self-test APK runs each program under its tracer (selftest-trace.c): a call the system
         // call filter refuses is named in the log.
         File tracer = tool(context, "qilin_trace");
@@ -177,8 +189,8 @@ final class DeviceBuild {
         process.environment().put("ZIG_GLOBAL_CACHE_DIR", home + "/zig-cache");
         process.environment().put("ZIG_LOCAL_CACHE_DIR", home + "/zig-cache");
         process.redirectErrorStream(true);
-        process.redirectOutput(ProcessBuilder.Redirect.appendTo(log(context)));
-        Files.write(log(context).toPath(), ("\n" + stage + "\n").getBytes(StandardCharsets.UTF_8),
+        process.redirectOutput(ProcessBuilder.Redirect.appendTo(output));
+        Files.write(output.toPath(), ("\n" + stage + "\n").getBytes(StandardCharsets.UTF_8),
             StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         Process child;
         try {
@@ -408,10 +420,10 @@ final class DeviceBuild {
         String clang = tool(context, "qilin_clang").getPath();
         Path include = kit.resolve("sysroot/usr/include");
         List<String> objects = new ArrayList<>();
+        List<List<String>> compiles = new ArrayList<>();
         for (int i = 0; i < sources.size(); ++i) {
             Path source = sources.get(i);
             String object = stage.resolve("chunk-" + i + ".o").toString();
-            progress.accept("Compiling " + (i + 1) + " of " + sources.size() + " files…");
             List<String> compile = new ArrayList<>(List.of(clang, "clang", "--target=" + PLATFORM,
                 "-std=c++23", "-O2", "-DNDEBUG", "-fPIC", "-ffp-contract=off", "-w", "-nostdinc",
                 "-isystem", include.resolve("c++/v1").toString(),
@@ -420,9 +432,10 @@ final class DeviceBuild {
                 "-I", kit.resolve("include").toString()));
             compile.addAll(DeviceRecipe.compilerFlags());
             compile.addAll(List.of("-c", source.toString(), "-o", object));
-            run(context, stage, "Native compilation", compile);
+            compiles.add(compile);
             objects.add(object);
         }
+        compileAll(context, stage, compiles, progress);
         progress.accept("Linking the game runtime…");
         Path abiLib = kit.resolve("sysroot/usr/lib").resolve(TRIPLE);
         Path apiLib = abiLib.resolve("33");
@@ -441,6 +454,66 @@ final class DeviceBuild {
             "--end-group", "-ldl", "-lm", "-lc", apiLib.resolve("crtend_so.o").toString()));
         run(context, stage, "Native linker", link);
         return output;
+    }
+
+    // The compiles, several at once (DiscSheets.compileJobs: by the cores and the memory), where
+    // they ran one after another and left most of the phone's cores idle for the build's longest
+    // step. Each writes its own log, added to the build log when it ends; the first failure stops
+    // the others, and none is left running when this returns.
+    private static void compileAll(Context context, Path stage, List<List<String>> compiles, Consumer<String> progress)
+            throws IOException, InterruptedException {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        context.getSystemService(ActivityManager.class).getMemoryInfo(memory);
+        int jobs = Math.min(compiles.size(), DiscSheets.compileJobs(Runtime.getRuntime().availableProcessors(), memory.totalMem));
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, jobs));
+        AtomicInteger done = new AtomicInteger();
+        progress.accept("Compiling " + compiles.size() + " files, " + jobs + " at a time…");
+        List<Future<?>> running = new ArrayList<>();
+        try {
+            for (int i = 0; i < compiles.size(); ++i) {
+                List<String> compile = compiles.get(i);
+                File own = stage.resolve("chunk-" + i + ".log").toFile();
+                running.add(pool.submit(() -> {
+                    try {
+                        run(context, stage, "Native compilation", compile, own);
+                    } finally {
+                        appendLog(context, own.toPath());
+                    }
+                    progress.accept("Compiled " + done.incrementAndGet() + " of " + compiles.size() + " files…");
+                    return null;
+                }));
+            }
+            for (Future<?> compile : running) {
+                try {
+                    compile.get();
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof IOException) throw (IOException) cause;
+                    if (cause instanceof InterruptedException) throw (InterruptedException) cause;
+                    if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                    throw new IOException(cause);
+                }
+            }
+        } finally {
+            pool.shutdownNow();  // interrupts the others: run() ends their compilers
+            boolean interrupted = false;
+            for (;;) {
+                try {
+                    if (pool.awaitTermination(1, TimeUnit.MINUTES)) break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private static synchronized void appendLog(Context context, Path own) {
+        try {
+            if (Files.exists(own)) Files.write(log(context).toPath(), Files.readAllBytes(own), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            Log.w("QilinBuild", "Cannot add a compile's log to the build log", e);
+        }
     }
 
     // The toolchain on this device, end to end, on a few instructions of a program that isn't the
