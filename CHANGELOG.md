@@ -30,6 +30,9 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Launcher: an unpacked disc folder with a file manager's own files in it (`.DS_Store`, `._` copies, `Thumbs.db`, `desktop.ini`) is no longer taken as damaged and unpacked again; a wrong Dolphin row in RecompLauncher stops the setup only when a chosen disc needs Dolphin; an update replaces `recomplauncher.json` too, and an update stopped part-way keeps the previous kit instead of the next start removing it.
 - Android: the app has its own launcher icon (a toy plane; a themed icon on Android 13 and later).
 - Tools: `sync.py --to` carries a shared script's executable bit; the shell syntax test parses the master's shared scripts too; new tests for the sound mixer, the flash memory and the Android app's logic.
+- Recompiler: the Windows build (MSVC) no longer folds an FPU constant past the SH-4's denormal flush either (`x * 1` after fldi1 and a widened denormal literal kept a denormal the console flushes), and on every build a value made by `float` from a constant (`mov #1 ; lds ; float`) is no longer folded into `x * 1` or `x - 0`.
+- Recompiler: code after a call made by loading PR by hand (`lds rN,pr ; jmp`), whose return address the literal pool makes a function of its own, is analysed in the floating-point mode the call returns in and with the mode its caller saved, instead of the default mode alone, so its instructions are lifted instead of left unproven.
+- Sound chip: a channel's filter cutoff follows Yamaha's chart of the cutoff values (about an octave per 0x200: 30 Hz at 0x1000, 400 Hz at 0x1800, 7.7 kHz at 0x1E00) instead of opening far too soon (half the range was 15 kHz), and the filter keeps its level at cutoffs of a few hertz.
 
 ## [0.20.3] - 2026-12-21
 
