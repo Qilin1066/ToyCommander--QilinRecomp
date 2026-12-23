@@ -289,6 +289,7 @@ std::vector<fs::path> disc_places(const Kit& kit, const fs::path& image) {
 // The first of `places` with room for `need` bytes, made; or why there is none.
 std::expected<fs::path, std::string> place_with_room(const std::vector<fs::path>& places, std::uint64_t need, const std::string& what) {
     std::string blocked;
+    std::vector<fs::path> short_of_room;
     for (const fs::path& place : places) {
         std::error_code ec;
         fs::path probe = place;
@@ -299,15 +300,21 @@ std::expected<fs::path, std::string> place_with_room(const std::vector<fs::path>
             blocked = "Can't use the folder " + show(place) + (ec ? ": " + ec.message() : ": it isn't a directory") + ".";
             continue;
         }
-        if (free_space(long_path(probe)) < need) continue;
+        if (free_space(long_path(probe)) < need) {
+            short_of_room.push_back(place);
+            continue;
+        }
         fs::create_directories(long_path(place), ec);
         if (!ec) return place;
         blocked = "Can't make the folder " + show(place) + ": " + ec.message() + ".";
     }
-    if (!blocked.empty()) return std::unexpected(blocked);
+    if (short_of_room.empty() && !blocked.empty()) return std::unexpected(blocked);
+    // A place that only lacked room is the one the player can mend: said too, not hidden behind another's error.
     std::string where;
-    for (const fs::path& place : places) where += (where.empty() ? "" : " or ") + show(place.root_name().empty() ? place : place.root_name());
-    return std::unexpected(what + " needs about " + gigabytes(need) + " free on " + where + ". Make room and choose it again.");
+    for (const fs::path& place : short_of_room)
+        where += (where.empty() ? "" : " or ") + show(place.root_name().empty() ? place : place.root_name());
+    return std::unexpected((blocked.empty() ? std::string() : blocked + " ") + what + " needs about " + gigabytes(need) + " free on " + where +
+                           ". Make room and choose it again.");
 }
 
 bool nonempty_folder(const fs::path& path) {
