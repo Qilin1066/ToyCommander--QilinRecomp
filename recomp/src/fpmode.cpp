@@ -387,8 +387,12 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
     std::set<uint32_t> known_targets;
     for (const auto& [e, f] : cfg.functions)
         for (const auto& [site, targets] : f.indirect_targets) known_targets.insert(targets.begin(), targets.end());
+    std::vector<Context> roots;
     for (const auto& [e, f] : cfg.functions)
-        if (!replaced(e) && !known_targets.contains(e) && (taken.contains(e) || !called.contains(e))) contexts.try_emplace({e, kDefaultMode});
+        if (!replaced(e) && !known_targets.contains(e) && (taken.contains(e) || !called.contains(e))) {
+            contexts.try_emplace({e, kDefaultMode});
+            roots.emplace_back(e, kDefaultMode);
+        }
     // A context's summary follows from its function, its entry mode and what its calls' exits
     // were when it was analysed, nothing else: each analysis keeps what it saw of them, and a
     // context whose callees' exits are all still as it saw them is not analysed again (it would
@@ -442,10 +446,27 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
             throw std::runtime_error(std::format("the FPSCR modes don't converge across the call graph ({} contexts after 40 rounds)", contexts.size()));
     }
 
+    // The contexts the program enters: those the roots' final analyses call,
+    // and theirs. A context made while a callee's exit wasn't known yet (the
+    // call went on in the mode it was made in) may be one nothing enters once
+    // the exits are known: a function returning in double precision, say,
+    // whose caller then called the next function as if still in single. Its
+    // modes would be met with the real ones and leave the instructions there
+    // unproven (not lifted) for a mode the code never runs in.
+    std::set<Context, ContextLess> live;
+    for (std::vector<Context> todo = roots; !todo.empty();) {
+        const Context c = todo.back();
+        todo.pop_back();
+        if (!live.insert(c).second) continue;
+        if (const auto it = seen.find(c); it != seen.end())
+            for (const Seen& w : it->second) todo.push_back(w.callee);
+    }
+
     // The results per function, over its contexts.
     std::map<uint32_t, FpModes> out;
     std::map<uint32_t, std::vector<const Context*>> by_function;
-    for (const auto& [c, s] : contexts) by_function[c.first].push_back(&c);
+    for (const auto& [c, s] : contexts)
+        if (live.contains(c)) by_function[c.first].push_back(&c);
     for (const auto& [e, list] : by_function) {
         FpModes m;
         m.address_taken = taken.contains(e);

@@ -115,7 +115,11 @@ int main() {
                                [&](uint32_t a, uint32_t n) {
                                    return (a >= test::kBase && uint64_t(a) + n <= image_end) || (a >= kWin && uint64_t(a) + n <= kWin + kWinSize);
                                },
-                               is_function};
+                               is_function,
+                               {},
+                               {},
+                               0,
+                               {}};
     std::mt19937 rng(18112026);
     std::vector<uint8_t> window(kWinSize);
     unsigned failures = 0, runs = 0, shown = 0, stops = 0;

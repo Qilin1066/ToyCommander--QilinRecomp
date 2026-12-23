@@ -24,6 +24,10 @@ struct State {
     uint32_t fpul = 0, fpscr = 0x00040000u;
     uint32_t sr = 0x40000000u;  // SR but for T, S, Q and M: MD = 1, RB = BL = FD = 0, IMASK free
     uint32_t fr[16] = {}, xf[16] = {};  // the current and the back bank, as bit patterns
+    // FPU arithmetic that had more than one NaN operand: which NaN's bits the
+    // result carries is the host's (and its compiler's operand order's) choice
+    // there, so a test can't hold the lifted code to the reference's.
+    uint32_t nan_operands = 0;
 };
 
 // How a run ended: by the return at call depth 0 (to `value`), or by a stop
@@ -45,6 +49,20 @@ struct Machine {
     // Whether a function starts at an address (an indirect call or jump
     // anywhere else stops with bad_jump, as the lifted code's table does).
     std::function<bool(uint32_t)> is_function;
+    // Optional. Where a braf or jmp may go inside a function (a switch's
+    // cases, a far branch's label): there it jumps; anywhere else that isn't
+    // a function it stops with bad_jump.
+    std::function<bool(uint32_t)> is_code;
+    // Optional. The address in `mem` an access goes to (another view of RAM,
+    // a device the test models in memory): applied before the bounds check.
+    std::function<uint32_t(uint32_t)> translate;
+    // Optional (0: none). The return address the run was entered with: then
+    // only an rts or jmp to it at call depth 0 ends the run, and any other
+    // rts goes where PR points, as the hardware's does (a call made by
+    // loading PR by hand returns that way).
+    uint32_t exit = 0;
+    // Optional: called before each instruction runs (a test's debugging aid).
+    std::function<void(uint32_t pc, const State&)> trace;
 };
 
 // Runs from `entry` until the return at depth 0 (or a stop), at most `limit` instructions.

@@ -242,6 +242,37 @@ target_link_libraries(qilin_difftest PRIVATE qilin_core qilin_warnings)
 qilin_tool(qilin_difftest)
 add_test(NAME qilin_difftest COMMAND qilin_difftest)
 
+# ---- The whole-call-tree differential test (no game files needed) ----
+# qilin_calltree_gen writes multi-function programs (random from a fixed seed,
+# and hand-written ones) and lifts them as the game build does (write_lifted:
+# footprints and linked calls); qilin_calltree runs each against the
+# difftest's reference interpreter and compares registers and memory at the end.
+add_executable(qilin_calltree_gen recomp/tests/calltree/gen.cpp)
+target_include_directories(qilin_calltree_gen PRIVATE recomp/tests recomp/tests/calltree)
+target_link_libraries(qilin_calltree_gen PRIVATE qilin_core qilin_warnings)
+qilin_tool(qilin_calltree_gen)
+set(QILIN_CALLTREE_GEN ${CMAKE_BINARY_DIR}/calltree_gen)
+set(QILIN_CALLTREE_SOURCES ${QILIN_CALLTREE_GEN}/table.cpp ${QILIN_CALLTREE_GEN}/stubs.cpp ${QILIN_CALLTREE_GEN}/cases.cpp)
+foreach(i RANGE 3)
+    list(APPEND QILIN_CALLTREE_SOURCES ${QILIN_CALLTREE_GEN}/lifted_00${i}.cpp)
+endforeach()
+add_custom_command(
+    OUTPUT ${QILIN_CALLTREE_SOURCES} ${QILIN_CALLTREE_GEN}/functions.hpp
+    COMMAND qilin_calltree_gen ${QILIN_CALLTREE_GEN}
+    DEPENDS qilin_calltree_gen
+    COMMENT "Lifting the call-tree test's programs" VERBATIM)
+add_executable(qilin_calltree recomp/tests/calltree/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_CALLTREE_SOURCES})
+target_include_directories(qilin_calltree PRIVATE recomp/runtime recomp/tests recomp/tests/calltree recomp/tests/difftest ${QILIN_CALLTREE_GEN})
+target_compile_definitions(qilin_calltree PRIVATE QILIN_CHECKED_MEMORY)
+if(NOT MSVC)
+    target_compile_options(qilin_calltree PRIVATE -ffp-contract=off)
+else()
+    target_compile_options(qilin_calltree PRIVATE /bigobj)
+endif()
+target_link_libraries(qilin_calltree PRIVATE qilin_core qilin_warnings)
+qilin_tool(qilin_calltree)
+add_test(NAME qilin_calltree COMMAND qilin_calltree)
+
 # ---- The shared layers' builds: the same files in every Dreamcast port ----
 # host/host.cmake: the file store, and (QILIN_HOST) SDL3, Vulkan, volk, Dear ImGui, FSR 1 and
 # SMAA, and the host layer per game; dreamcast/dreamcast.cmake: the Dreamcast layer's sources,

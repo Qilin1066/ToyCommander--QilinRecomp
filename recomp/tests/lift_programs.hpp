@@ -33,8 +33,14 @@ public:
     void b8(uint16_t op, const std::string& to) { fix_.push_back({w_.size(), to, 8}), word(op); }
     void b12(uint16_t op, const std::string& to) { fix_.push_back({w_.size(), to, 12}), word(op); }
     // mov.l @(disp,PC),Rn of a 32-bit value; mova @(disp,PC),R0 of a label.
-    void movl(unsigned n, uint32_t value) { pool_.push_back({w_.size(), value, {}}), word(static_cast<uint16_t>(0xD000 | n << 8)); }
-    void movl_label(unsigned n, const std::string& to) { pool_.push_back({w_.size(), 0, to}), word(static_cast<uint16_t>(0xD000 | n << 8)); }
+    void movl(unsigned n, uint32_t value) { pool_.push_back({w_.size(), value, {}, {}}), word(static_cast<uint16_t>(0xD000 | n << 8)); }
+    void movl_label(unsigned n, const std::string& to) { pool_.push_back({w_.size(), 0, to, {}}), word(static_cast<uint16_t>(0xD000 | n << 8)); }
+    // mov.l @(disp,PC),Rn of a label's address minus another's (bsrf's offset).
+    void movl_diff(unsigned n, const std::string& to, const std::string& from) {
+        pool_.push_back({w_.size(), 0, to, from}), word(static_cast<uint16_t>(0xD000 | n << 8));
+    }
+    // A 16-bit word holding a label's address minus another's (a braf switch table's entry).
+    void word_diff(const std::string& to, const std::string& from) { diffs_.push_back({w_.size(), to, from}), word(0); }
     void mova(const std::string& to) { mova_.push_back({w_.size(), to}), word(0xC700); }
     // mov.l @(disp,PC),Rn of the word at a label (a literal placed by hand).
     void movl_at(unsigned n, const std::string& to) { mova_.push_back({w_.size(), to}), word(static_cast<uint16_t>(0xD000 | n << 8)); }
@@ -47,7 +53,7 @@ public:
             const uint32_t disp = (a - ((pc & ~3u) + 4)) / 4;
             if (disp > 255) throw std::logic_error("literal too far");
             w_[l.at] = static_cast<uint16_t>(w_[l.at] | disp);
-            lits_.push_back({w_.size(), l.label, l.value});
+            lits_.push_back({w_.size(), l.label, l.value, l.minus});
             word(0), word(0);
         }
         pool_.clear();
@@ -55,7 +61,7 @@ public:
     // A 32-bit word holding a label's address (a table entry).
     void long_of(const std::string& to) {
         if (w_.size() % 2) throw std::logic_error("unaligned long");
-        lits_.push_back({w_.size(), to, 0});
+        lits_.push_back({w_.size(), to, 0, {}});
         word(0), word(0);
     }
     void align4() {
@@ -77,8 +83,13 @@ public:
             w_[at] = static_cast<uint16_t>(w_[at] | d);
         }
         for (const Placed& p : lits_) {
-            const uint32_t v = p.label.empty() ? p.value : at(p.label);
+            const uint32_t v = (p.label.empty() ? p.value : at(p.label)) - (p.minus.empty() ? 0u : at(p.minus));
             w_[p.at] = static_cast<uint16_t>(v), w_[p.at + 1] = static_cast<uint16_t>(v >> 16);
+        }
+        for (const Diff& d : diffs_) {
+            const int64_t v = int64_t(at(d.to)) - int64_t(at(d.from));
+            if (v < -32768 || v > 32767) throw std::logic_error("offset too far: " + d.to);
+            w_[d.at] = static_cast<uint16_t>(v);
         }
         return w_;
     }
@@ -93,11 +104,17 @@ private:
         size_t at;
         uint32_t value;
         std::string label;
+        std::string minus;  // a label whose address is subtracted (or none)
     };
     struct Placed {
         size_t at;
         std::string label;
         uint32_t value;
+        std::string minus;
+    };
+    struct Diff {
+        size_t at;
+        std::string to, from;
     };
     std::vector<uint16_t> w_;
     std::map<std::string, uint32_t> labels_;
@@ -105,6 +122,7 @@ private:
     std::vector<Lit> pool_;
     std::vector<Placed> lits_;
     std::vector<std::pair<size_t, std::string>> mova_;
+    std::vector<Diff> diffs_;
 };
 
 // Encodings (n, m: register numbers).

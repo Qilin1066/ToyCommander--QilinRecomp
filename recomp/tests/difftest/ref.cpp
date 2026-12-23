@@ -33,8 +33,9 @@ struct Cpu {
     // ---- memory, byte by byte, little-endian ----
     uint32_t pc_now = 0;
     uint8_t* at(uint32_t a, uint32_t n) {
-        if (a < m.base || uint64_t(a) + n > uint64_t(m.base) + m.size || !m.allowed(a, n)) stop(Outcome::memory, pc_now, a);
-        return m.mem + (a - m.base);
+        const uint32_t x = m.translate ? m.translate(a) : a;  // (a stop names the address the code used)
+        if (x < m.base || uint64_t(x) + n > uint64_t(m.base) + m.size || !m.allowed(x, n)) stop(Outcome::memory, pc_now, a);
+        return m.mem + (x - m.base);
     }
     uint32_t load(uint32_t a, unsigned n) {
         const uint8_t* p = at(a, n);
@@ -88,9 +89,36 @@ struct Cpu {
         s.t = s.q == s.m;
     }
 
+    // NaN operands of FPU arithmetic, in the mode it runs in (State::nan_operands).
+    static bool nan32(uint32_t v) { return (v & 0x7F800000u) == 0x7F800000u && (v & 0x7FFFFFu); }
+    bool nan_dr(unsigned n) const {
+        const uint32_t hi = s.fr[n & 14], lo = s.fr[(n & 14) + 1];
+        return (hi & 0x7FF00000u) == 0x7FF00000u && ((hi & 0xFFFFFu) || lo);
+    }
+    void count_nans(const Insn& i) {
+        const unsigned n = i.n(), mm = i.m();
+        unsigned nans = 0;
+        switch (i.op) {
+        case Op::fadd: case Op::fsub: case Op::fmul: case Op::fdiv:
+            nans = pr() ? nan_dr(n) + nan_dr(mm) : nan32(s.fr[n]) + nan32(s.fr[mm]);
+            break;
+        case Op::fmac: nans = nan32(s.fr[0]) + nan32(s.fr[mm]) + nan32(s.fr[n]); break;
+        case Op::fipr:
+            for (unsigned k = 0; k < 4; ++k) nans += nan32(s.fr[(n & 12u) + k]) + nan32(s.fr[(n & 3u) * 4u + k]);
+            break;
+        case Op::ftrv:
+            for (unsigned k = 0; k < 4; ++k) nans += nan32(s.fr[(n & 12u) + k]);
+            for (unsigned k = 0; k < 16; ++k) nans += nan32(s.xf[k]);
+            break;
+        default: break;
+        }
+        if (nans > 1) ++s.nan_operands;
+    }
+
     // ---- one instruction that isn't a branch ----
     void exec(uint32_t pc, const Insn& i) {
         pc_now = pc;
+        count_nans(i);
         const unsigned n = i.n(), mm = i.m();
         uint32_t* r = s.r;
         const auto disp4 = i.disp4(), disp8 = i.disp8();
@@ -428,6 +456,7 @@ Outcome run(State& s, const Machine& m, uint32_t entry, unsigned limit) {
             const Insn i = sh4::decode(static_cast<uint16_t>(cpu.load(pc, 2)));
             if (!i.valid()) cpu.error(pc, "an invalid instruction");
             const uint32_t flags = sh4::spec(i.op).flags;
+            if (m.trace) m.trace(pc, s);
             if (!(flags & sh4::kBranch)) {
                 cpu.exec(pc, i);
                 pc += 2;
@@ -449,6 +478,7 @@ Outcome run(State& s, const Machine& m, uint32_t entry, unsigned limit) {
             if (delayed) {
                 const Insn slot = sh4::decode(static_cast<uint16_t>(cpu.load(pc + 2, 2)));
                 if (!slot.valid() || (sh4::spec(slot.op).flags & sh4::kBranch)) cpu.error(pc + 2, "a branch in a delay slot");
+                if (m.trace) m.trace(pc + 2, s);
                 cpu.exec(pc + 2, slot);
             }
             const uint32_t next = pc + (delayed ? 4 : 2);
@@ -464,11 +494,19 @@ Outcome run(State& s, const Machine& m, uint32_t entry, unsigned limit) {
                 pc = target;
                 break;
             case Op::braf: case Op::jmp:
-                // Indirect: through the function table, as a tail call.
-                if (!m.is_function(target)) cpu.stop(Outcome::bad_jump, pc, target);
+                if (m.exit && calls.empty() && target == m.exit) return {Outcome::returned, pc, target, {}};
+                // Indirect: through the function table, as a tail call, or
+                // to a place inside the function the test says is code.
+                if (!m.is_function(target) && !(m.is_code && m.is_code(target))) cpu.stop(Outcome::bad_jump, pc, target);
                 pc = target;
                 break;
             case Op::rts:
+                if (m.exit) {
+                    if (calls.empty() && target == m.exit) return {Outcome::returned, pc, target, {}};
+                    if (!calls.empty() && target == calls.back().back) calls.pop_back();
+                    pc = target;
+                    break;
+                }
                 if (calls.empty()) return {Outcome::returned, pc, target, {}};
                 if (target != calls.back().back) cpu.stop(Outcome::bad_return, calls.back().call_pc, target);
                 calls.pop_back();
