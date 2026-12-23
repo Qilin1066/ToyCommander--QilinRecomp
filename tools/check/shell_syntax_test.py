@@ -6,7 +6,8 @@ reads a quote inside ${...} as opening one even within double quotes, which
 once broke a build script under bash only (Simpsons Road Rage's). A script
 whose first line names bash is read by bash alone (dash would refuse what
 bash allows it). Files shared with the other ports (tools/shared/manifest.json,
-where there is one) are checked in their master's repository, not here.
+where there is one) are checked in their master's repository: here, those of
+the groups this repository masters.
 Skipped (exit 77) where neither shell runs (a Windows machine without Git's
 bash).
 """
@@ -20,11 +21,15 @@ root = pathlib.Path(__file__).resolve().parents[2]
 
 
 def shared_paths():
+    """The shared paths of the groups another repository masters (this one's are checked here: the
+    master's own scripts were left out too, so the shared ones were parsed nowhere)."""
     manifest = root / "tools" / "shared" / "manifest.json"
     if not manifest.is_file():
         return []
-    groups = json.loads(manifest.read_text(encoding="utf-8")).get("groups", {})
-    return [p for group in groups.values() for p in group.get("paths", [])]
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    repos, groups = data.get("repos", {}), data.get("groups", {})
+    here = [name for name, repo in repos.items() if repo.get("marker") and (root / repo["marker"]).exists()]
+    return [p for group in groups.values() if group.get("master") not in here for p in group.get("paths", [])]
 
 
 def listed_scripts():

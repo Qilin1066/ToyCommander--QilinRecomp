@@ -10,6 +10,9 @@ case "${1:-}" in
 env)
     printf 'PACKAGE=%s\nTITLE=%s\nDISC=%s\nCHANGELOG=%s\n' "$PACKAGE" "$TITLE" "$RELEASE" "$CHANGELOG"
     ;;
+notes)
+    release_notes "${2:?version}"
+    ;;
 version)
     case "${GITHUB_REF:-}" in
     refs/tags/*)
@@ -38,7 +41,7 @@ ci-checks)
     ci_checks
     ;;
 *)
-    echo "usage: game-info.sh env | version | flag <name> | ci-checks" >&2
+    echo "usage: game-info.sh env | notes <version> | version | flag <name> | ci-checks" >&2
     exit 2
     ;;
 esac
