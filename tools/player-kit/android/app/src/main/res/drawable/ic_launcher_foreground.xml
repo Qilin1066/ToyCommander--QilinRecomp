@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon: a toy plane seen from above, nose to the right, inside the adaptive icon's
+     safe circle (66 of 108 units across the centre). Drawn for this app, no game's artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- the wings, then the tailplane -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M50,30 h8 l5,24 l-5,24 h-8 l3,-24z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M33,42 h5 l3,12 l-3,12 h-5 l2,-12z" />
+    <!-- the fuselage -->
+    <path android:fillColor="#FFFFD23F" android:pathData="M31,54 a4,4 0 0 1 4,-4 h38 a4,4 0 0 1 0,8 h-38 a4,4 0 0 1 -4,-4z" />
+    <!-- the propeller -->
+    <path android:fillColor="#FFE8443A" android:pathData="M77,42 h3 v24 h-3z" />
+</vector>
