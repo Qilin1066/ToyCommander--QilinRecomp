@@ -31,18 +31,6 @@ std::unexpected<std::string> fail(std::string message) { return std::unexpected(
 constexpr uint32_t kMaxTracks = 99;                 // a CD's, and so a GD-ROM's, track numbers
 constexpr uintmax_t kMaxTrackSheet = 1024 * 1024;  // a .cue or .gdi: a few hundred bytes
 
-std::string ascii_upper(std::string text) {
-    for (char& c : text)
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    return text;
-}
-
-// Descriptive CUE fields carry no sector layout information.
-bool cue_metadata(std::string_view keyword) {
-    return keyword == "TITLE" || keyword == "PERFORMER" || keyword == "SONGWRITER" ||
-           keyword == "CDTEXTFILE";
-}
-
 // A track sheet (.cue, .gdi) no larger than any real one, read whole.
 std::expected<std::string, std::string> read_track_sheet(const std::filesystem::path& path) {
     std::error_code ec;
@@ -53,16 +41,12 @@ std::expected<std::string, std::string> read_track_sheet(const std::filesystem::
     std::string text(static_cast<size_t>(size), '\0');
     if (!f || !f.read(text.data(), static_cast<std::streamsize>(text.size()))) return fail("cannot read " + qilin::utf8_path(path));
     if (text.find('\0') != std::string::npos) return fail(qilin::utf8_path(path.filename()) + ": not a text track sheet (a NUL in it)");
-    // Lines that end in a CR alone (a sheet saved on a classic Mac) read as lines too; a CRLF is still one line end.
-    for (size_t i = 0; i < text.size(); ++i)
-        if (text[i] == '\r' && (i + 1 == text.size() || text[i + 1] != '\n')) text[i] = '\n';
     return text;
 }
 
-std::string trimmed(std::string_view s) {
-    const size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string_view::npos) return {};
-    return std::string(s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1));
+// The shared reading's complaint, after the sheet's name: "disc.cue line 4: ...", "disc.gdi: ...".
+std::unexpected<std::string> sheet_error(const std::string& name, const std::string& error) {
+    return fail(name + (error.starts_with("line ") ? " " : ": ") + error);
 }
 
 constexpr uint8_t kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
@@ -72,118 +56,43 @@ constexpr uint8_t kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
 std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue) {
     const auto text = read_track_sheet(cue);
     if (!text) return std::unexpected(text.error());
-    std::istringstream f(*text);
+    const std::string name = qilin::utf8_path(cue.filename());
+    const auto sheet = disc_sheet::parse(*text, disc_sheet::Kind::cue);
+    if (!sheet) return sheet_error(name, sheet.error());
     Disc disc;
-    bool high = false, area_marked = false;
-    std::filesystem::path file;
-    bool file_used = true;
-    Track* track = nullptr;
-    uint32_t index1 = 0, first_sector = 0;
-    bool have_index1 = false, shares_file = false;
-    std::optional<CueIndex> last_index;
-    std::optional<uint32_t> pregap, postgap;
     struct CueTrack { uint32_t first_sector, index1, pregap, postgap; bool shares_file; };
     std::vector<CueTrack> cue_tracks;
-    std::string raw;
-    unsigned line_no = 0;
-    const auto where = [&] { return qilin::utf8_path(cue.filename()) + " line " + std::to_string(line_no) + ": "; };
-    const auto finish_track = [&]() -> std::expected<void, std::string> {
-        if (!track) return {};
-        if (!have_index1) return fail(qilin::utf8_path(cue.filename()) + ": track " + std::to_string(track->number) + " has no INDEX 01");
-        cue_tracks.push_back({first_sector, index1, pregap.value_or(0), postgap.value_or(0), shares_file});
-        return {};
-    };
-    while (std::getline(f, raw)) {
-        ++line_no;
-        if (line_no == 1 && raw.starts_with("\xEF\xBB\xBF")) raw.erase(0, 3);
-        const std::string line = trimmed(raw);
-        if (line.empty()) continue;
-        std::istringstream words(line);
-        std::string key;
-        words >> key;
-        key = ascii_upper(std::move(key));
-        if (cue_metadata(key)) continue;
-        if (key == "REM") {
-            const auto remark = ascii_upper(trimmed(std::string_view(line).substr(3)));
-            if (remark == "HIGH-DENSITY AREA") high = area_marked = true;
-            if (remark == "SINGLE-DENSITY AREA") {
-                area_marked = true;
-                if (high && !disc.tracks_.empty() && disc.tracks_.back().high_density)
-                    return fail(where() + "single-density track area follows the high-density area");
-                high = false;
-            }
-        } else if (key == "FILE") {
-            const auto fields = parse_cue_file(std::string_view(line).substr(4));
-            if (!fields) return fail(where() + fields.error());
-            if (ascii_upper(std::string(fields->type)) != "BINARY") return fail(where() + "only BINARY files are supported");
-            if (!file_used) return fail(where() + "a FILE with no TRACK");
-            auto track_file = resolve_disc_track_reference(cue.parent_path(), fields->name);
+    std::vector<std::pair<std::string, std::filesystem::path>> resolved;  // each file the sheet names, found once
+    for (const disc_sheet::Track& entry : sheet->tracks) {
+        const auto where = [&] { return name + " line " + std::to_string(entry.line) + ": "; };
+        // What this reader plays: raw sectors (BINARY), the data tracks Mode 1.
+        if (entry.file_type != "BINARY") return fail(where() + "only BINARY files are supported");
+        if (entry.mode != "AUDIO" && entry.mode != "MODE1/2352") return fail(where() + "track mode '" + entry.mode + "' is not supported");
+        const CueIndex& first_index = entry.indexes.front();
+        if (!entry.shares_file && first_index.number == 0 && first_index.sector != 0)
+            return fail(where() + "INDEX 00 must be at the start of the file");
+        auto known = std::find_if(resolved.begin(), resolved.end(), [&](const auto& r) { return r.first == entry.file; });
+        if (known == resolved.end()) {
+            auto track_file = resolve_disc_track_reference(cue.parent_path(), entry.file);
             if (!track_file) return fail(where() + track_file.error());
-            file = std::move(*track_file);
-            file_used = false;
-        } else if (key == "TRACK") {
-            unsigned number = 0;
-            std::string mode, extra;
-            if (!(words >> number >> mode) || (words >> extra)) return fail(where() + "a malformed TRACK line");
-            if (auto r = finish_track(); !r) return std::unexpected(r.error());
-            if (file.empty()) return fail(where() + "TRACK before FILE");
-            shares_file = file_used;
-            first_sector = 0;
-            if (number != disc.tracks_.size() + 1 || number > kMaxTracks) return fail(where() + "tracks are not numbered in order");
-            mode = ascii_upper(std::move(mode));
-            if (mode != "AUDIO" && mode != "MODE1/2352") return fail(where() + "track mode '" + mode + "' is not supported");
-            Track t;
-            t.number = number;
-            t.audio = mode == "AUDIO";
-            t.high_density = high;
-            t.file = file;
-            file_used = true;
-            disc.tracks_.push_back(t);
-            track = &disc.tracks_.back();
-            have_index1 = false;
-            last_index.reset();
-            pregap.reset();
-            postgap.reset();
-        } else if (key == "PREGAP") {
-            if (!track || !file_used || last_index || pregap)
-                return fail(where() + "PREGAP must appear once per track before INDEX");
-            pregap = parse_cue_time(std::string_view(line).substr(6));
-            if (!pregap || *pregap > 600000) return fail(where() + "invalid CUE PREGAP time (expected MM:SS:FF)");
-        } else if (key == "POSTGAP") {
-            if (!track || !file_used || !have_index1 || postgap)
-                return fail(where() + "POSTGAP must appear once per track after INDEX");
-            postgap = parse_cue_time(std::string_view(line).substr(7));
-            if (!postgap) return fail(where() + "invalid CUE POSTGAP time (expected MM:SS:FF)");
-        } else if (key == "INDEX") {
-            if (!track || !file_used) return fail(where() + "INDEX before its TRACK");
-            if (postgap) return fail(where() + "INDEX after POSTGAP");
-            const auto entry = parse_cue_index(std::string_view(line).substr(5));
-            if (!entry) return fail(where() + entry.error());
-            if ((!last_index && entry->number > 1) ||
-                (last_index && entry->number != last_index->number + 1))
-                return fail(where() + "INDEX numbers are out of order");
-            if (last_index && entry->sector < last_index->sector)
-                return fail(where() + "INDEX positions go backwards");
-            if (!shares_file && entry->number == 0 && entry->sector != 0)
-                return fail(where() + "INDEX 00 must be at the start of the file");
-            if (!last_index && shares_file) first_sector = entry->sector;
-            last_index = *entry;
-            if (entry->number == 1) {
-                index1 = entry->sector;
-                have_index1 = true;
-            } else if (entry->number > 1) {
-                track->sub_indexes.push_back(entry->sector);
-            }
-        } else {
-            return fail(where() + "'" + key + "' is not supported");
+            resolved.emplace_back(entry.file, std::move(*track_file));
+            known = std::prev(resolved.end());
         }
+        Track t;
+        t.number = entry.number;
+        t.audio = entry.mode == "AUDIO";
+        t.high_density = entry.high_density;
+        t.file = known->second;
+        for (const CueIndex& index : entry.indexes)
+            if (index.number > 1) t.sub_indexes.push_back(index.sector);
+        disc.tracks_.push_back(std::move(t));
+        cue_tracks.push_back({entry.shares_file ? first_index.sector : 0, entry.index1(), entry.pregap.value_or(0),
+                              entry.postgap.value_or(0), entry.shares_file});
     }
-    if (auto r = finish_track(); !r) return std::unexpected(r.error());
-    if (!file_used) return fail(qilin::utf8_path(cue.filename()) + ": a FILE with no TRACK");
     // A sheet without the area remarks (written by a tool other than Redump's, or by hand from a
     // .gdi) is a GD-ROM laid out as every one is: tracks 1 and 2 in the single-density area, 3 on
     // in the high-density one, as a .gdi is read. It was refused as "not a GD-ROM dump".
-    if (!area_marked)
+    if (!sheet->area_marked)
         for (size_t i = 2; i < disc.tracks_.size(); ++i) disc.tracks_[i].high_density = true;
     if (disc.tracks_.size() < 3 || !disc.tracks_[2].high_density || disc.tracks_[1].high_density)
         return fail(qilin::utf8_path(cue.filename()) + ": not a GD-ROM dump (the high-density area must start at track 3)");
@@ -321,15 +230,6 @@ struct ChdFile {
     }
 };
 
-// A whole number, all of `s`.
-template <typename UInt = uint32_t>
-std::optional<UInt> whole_number(std::string_view s) {
-    UInt v = 0;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (r.ec != std::errc() || r.ptr != s.data() + s.size() || s.empty()) return std::nullopt;
-    return v;
-}
-
 // A raw data sector's header address (BCD minutes, seconds, frames from the
 // disc's start, 150 sectors before sector 0), if it holds a decodable one.
 std::optional<uint32_t> header_address(const uint8_t* raw) {
@@ -370,49 +270,31 @@ std::expected<Disc, std::string> Disc::open_gdi(const std::filesystem::path& gdi
     const std::string name = qilin::utf8_path(gdi.filename());
     const auto text = read_track_sheet(gdi);
     if (!text) return std::unexpected(text.error());
-    std::istringstream f(*text);
-    std::string raw;
-    unsigned line_no = 0;
-    std::optional<uint32_t> count;
+    const auto sheet = disc_sheet::parse(*text, disc_sheet::Kind::gdi);
+    if (!sheet) return sheet_error(name, sheet.error());
+    // A GD-ROM's tracks: 1 and 2 in the single-density area, the game from 3 on.
+    if (sheet->tracks.size() < 3) return fail(name + ": not a GD-ROM dump (it lists " + std::to_string(sheet->tracks.size()) +
+                                              " tracks; the high-density area starts at track 3)");
     Disc disc;
-    while (std::getline(f, raw)) {
-        ++line_no;
-        if (line_no == 1 && raw.starts_with("\xEF\xBB\xBF")) raw.erase(0, 3);
-        const std::string line = trimmed(raw);
-        if (line.empty()) continue;
-        const std::string where = name + " line " + std::to_string(line_no) + ": ";
-        if (!count) {
-            count = whole_number(line);
-            if (!count || *count < 3 || *count > kMaxTracks) return fail(where + "the first line must be the number of tracks");
-            continue;
+    std::vector<std::pair<std::string, std::filesystem::path>> resolved;  // each file the sheet names, found once
+    for (const disc_sheet::Track& entry : sheet->tracks) {
+        auto known = std::find_if(resolved.begin(), resolved.end(), [&](const auto& r) { return r.first == entry.file; });
+        if (known == resolved.end()) {
+            auto track_file = resolve_disc_track_reference(gdi.parent_path(), entry.file);
+            if (!track_file) return fail(name + " line " + std::to_string(entry.line) + ": " + track_file.error());
+            resolved.emplace_back(entry.file, std::move(*track_file));
+            known = std::prev(resolved.end());
         }
-        if (disc.tracks_.size() == *count)
-            return fail(where + "more track records than the declared count");
-        const auto fields = parse_gdi_track(line);
-        if (!fields) return fail(where + fields.error());
-        const auto n = whole_number(fields->number), lba = whole_number(fields->start);
-        const auto type = whole_number(fields->type), size = whole_number(fields->sector_size);
-        const auto offset = whole_number<uint64_t>(fields->offset);
-        if (!n || !lba || !type || !size || !offset) return fail(where + "a field that should be a number isn't");
-        if (*n != disc.tracks_.size() + 1) return fail(where + "tracks are not numbered in order");
-        if (*type != 0 && *type != 4) return fail(where + "track type " + std::string(fields->type) + " is not supported (0 is audio, 4 data)");
-        if (*size != kRawSector && !(*type == 4 && *size == kSectorData))
-            return fail(where + "sectors of " + std::string(fields->sector_size) + " bytes are not supported (2352, or 2048 for data)");
         Track t;
-        t.number = *n;
-        t.audio = *type == 0;
-        t.high_density = *n >= 3;
-        auto track_file = resolve_disc_track_reference(gdi.parent_path(), fields->name);
-        if (!track_file) return fail(where + track_file.error());
-        t.file = std::move(*track_file);
-        t.sector_bytes = *size;
-        t.file_offset = *offset;
-        t.file_start = t.start = *lba;
-        disc.tracks_.push_back(t);
+        t.number = entry.number;
+        t.audio = entry.audio;
+        t.high_density = entry.number >= 3;
+        t.file = known->second;
+        t.sector_bytes = entry.sector_bytes;
+        t.file_offset = entry.offset;
+        t.file_start = t.start = entry.start;
+        disc.tracks_.push_back(std::move(t));
     }
-    if (!count) return fail(name + ": empty");
-    if (disc.tracks_.size() != *count)
-        return fail(name + ": says " + std::to_string(*count) + " tracks but lists " + std::to_string(disc.tracks_.size()));
     // Each track's sectors: from its offset to the next track's in the same file, or the file's
     // end (Metropolis Street Racer's reader's rule: tracks may share a file).
     for (Track& t : disc.tracks_) {

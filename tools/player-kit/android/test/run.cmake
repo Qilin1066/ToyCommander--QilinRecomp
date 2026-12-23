@@ -9,7 +9,9 @@ execute_process(COMMAND "${JAVAC}" -encoding UTF-8 -Xlint:all -Werror -d "${OUT}
 if(NOT compiled EQUAL 0)
     message(FATAL_ERROR "javac failed (${compiled})")
 endif()
-execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.DiscSheetsTest RESULT_VARIABLE ran)
+# The track sheet cases the launcher's test reads too (the shared reading: launcher/disc_sheet.hpp).
+execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.DiscSheetsTest
+                        "${SOURCE}/tools/player-kit/launcher/disc_sheet_vectors.txt" RESULT_VARIABLE ran)
 if(NOT ran EQUAL 0)
     message(FATAL_ERROR "DiscSheetsTest failed (${ran})")
 endif()

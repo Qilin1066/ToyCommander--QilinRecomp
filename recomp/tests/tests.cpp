@@ -1394,7 +1394,11 @@ void test_gdrom() {
     CHECK(bad(replaced("INDEX 01 00:00:05", "INDEX 02 00:00:05")));
     CHECK(bad(replaced("FILE \"t4.bin\" BINARY", "FILE \"t4.bin\" WAVE")));
     CHECK(bad(replaced("FILE \"t4.bin\" BINARY\n", "")));  // two tracks in one file
-    CHECK(bad(replaced("REM SINGLE", "CATALOG 0 REM SINGLE")));
+    // Descriptive lines (CATALOG, FLAGS, ISRC) say nothing of the layout: read past, as the launcher
+    // and the app read past them (tools/player-kit/launcher/disc_sheet.hpp); another keyword is refused.
+    CHECK(!bad(replaced("REM SINGLE", "CATALOG 0000000000000\nREM SINGLE")));
+    CHECK(!bad(replaced("TRACK 04 AUDIO\n", "TRACK 04 AUDIO\n    FLAGS DCP\n    ISRC ABCDE1234567\n")));
+    CHECK(bad(replaced("REM SINGLE", "ARRANGER 0\nREM SINGLE")));
     CHECK(bad("REM HIGH-DENSITY AREA\n"));
     CHECK(bad(replaced("FILE \"t4.bin\"", "FILE \"\"")));               // no name
     CHECK(bad(replaced("FILE \"t4.bin\"", "FILE x \"t4.bin\"")));       // a word before the name

@@ -217,6 +217,32 @@ int main(int argc,char** argv) {
     auto past_end = combined;
     past_end.replace(past_end.find("INDEX 01 00:00:03"), 17, "INDEX 01 00:00:04");
     check("past-end.cue", past_end, false);
+    // The shared reading (tools/player-kit/launcher/disc_sheet.hpp): the same file named again for
+    // the next track goes on in it, as if no FILE line came between (its tracks were read from the
+    // file's start, over the track before); a file named again after another is refused, as the
+    // launcher and the app refuse it.
+    {
+        std::string renamed = combined;
+        for (const char* track : {"TRACK 02", "TRACK 03"})
+            renamed.insert(renamed.find(track), "FILE \"combined.bin\" BINARY\n");
+        check("renamed.cue", renamed, true);
+        const auto disc = qilin::gdrom::Disc::open(root / "renamed.cue");
+        if (!disc || disc->tracks()[1].file_offset != 2352 || disc->tracks()[1].start != 2 || disc->tracks()[2].file_offset != 7056) {
+            ++failed;
+            std::fprintf(stderr, "FAIL renamed.cue: the same file named again isn't read on from where it was\n");
+        }
+        std::string again = cue;
+        again.replace(again.find("three.bin"), 9, "one.bin");
+        check("named-again.cue", again, false);
+    }
+    // Descriptive lines (CATALOG, FLAGS, ISRC: written by many tools) say nothing of the layout:
+    // they were refused as unsupported.
+    {
+        std::string described = "CATALOG 0000000000000\n" + cue;
+        described.insert(described.find("INDEX 01", described.find("TRACK 02")), "FLAGS DCP\nISRC ABCDE1234567\n");
+        check("described.cue", described, true);
+        check("unknown-keyword.cue", "ARRANGER x\n" + cue, false);
+    }
     // A track name that isn't UTF-8 (a sheet saved in a legacy code page): an error, not an exception.
     check("legacy.cue",std::string(cue).replace(cue.find("three.bin"),9,"thr\xE9" "e.bin"),false);
     {

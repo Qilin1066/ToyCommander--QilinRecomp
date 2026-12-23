@@ -6,6 +6,9 @@
 //                                             what it is, for the launcher: one JSON object on
 //                                             stdout (identify.hpp); exit 0 the supported build,
 //                                             3 another, 2 unreadable
+//   qilin identify <.cue or .gdi> --json --sheet
+//                                             the track sheet as the launcher, the app and the
+//                                             disc reader read it (identify.hpp); exit 0 or 2
 //   qilin info    <boot file>   (any command taking a boot file also takes the disc image) [--json out.json]
 //                                             SHA-256, supported build, load address
 //   qilin insns   <boot file> [-o out.txt]    every word of the boot file, decoded (a linear
@@ -81,6 +84,7 @@ int usage() {
                "usage:\n"
                "  qilin disc    <disc image: .cue, .gdi or .chd>\n"
                "  qilin identify <disc image or boot file> --json [--build <title>]\n"
+               "  qilin identify <.cue or .gdi> --json --sheet\n"
                "  qilin extract <disc image> --out <dir>\n"
                "  qilin info    <boot file> [--json out.json]\n"
                "  qilin insns   <boot file> [-o out.txt]\n"
@@ -488,7 +492,7 @@ int cmd_hwaccess(const std::string& path, const std::optional<std::string>& json
 // exit codes 0, 3 and 2.
 int cmd_identify(int argc, char** argv) {
     std::optional<std::string> path, build;
-    bool json = false;
+    bool json = false, sheet = false;
     std::string problem;
     // The first problem is said (a later, more general one hid it: "identify a b" said only "needs --json").
     const auto say = [&](std::string text) {
@@ -497,6 +501,7 @@ int cmd_identify(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--json") json = true;
+        else if (a == "--sheet") sheet = true;
         else if (a == "--build" && i + 1 < argc) build = argv[++i];
         else if (a == "--build") say("identify: --build needs a build's name");
         else if (!a.starts_with("-") && !path) path = std::string(a);
@@ -504,6 +509,20 @@ int cmd_identify(int argc, char** argv) {
     }
     if (!path) say("identify takes one file");
     if (!json) say("identify needs --json");
+    if (sheet && build) say("identify: --sheet reads the sheet alone, without --build");
+    if (sheet && problem.empty()) {
+        SheetAnswer answer;
+        try {
+            answer = identify_sheet(native_path(*path));
+        } catch (const std::exception& e) {
+            Identity failed;
+            failed.message = std::format("The recompiler failed: {}.", e.what());
+            answer = SheetAnswer{2, to_json(failed)};
+        }
+        std::print("{}", answer.json);
+        std::fflush(stdout);
+        return answer.code;
+    }
     Identity id;
     if (!problem.empty()) {
         id.message = problem;

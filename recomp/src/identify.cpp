@@ -2,9 +2,11 @@
 #include "identify.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <system_error>
 #include <vector>
 
+#include "disc_track_path.hpp"
 #include "gdrom.hpp"
 #include "path.hpp"
 #include "sha256.hpp"
@@ -274,6 +276,42 @@ std::string to_json(const Identity& i) {
     return std::string("{\"ok\": ") + (i.ok ? "true" : "false") + ", \"title\": " + json_string(i.title) + ", \"id\": " + json_string(i.id) +
            ", \"version\": " + json_string(i.version) + ", \"message\": " + json_string(i.message) +
            ", \"checked\": " + (i.checked ? "true" : "false") + "}\n";
+}
+
+SheetAnswer identify_sheet(const fs::path& path) {
+    const auto refused = [](const std::string& message) {
+        return SheetAnswer{2, "{\"ok\": false, \"format\": \"\", \"files\": [], \"area_marked\": false, \"tracks\": [], \"message\": " +
+                                  json_string(message) + "}\n"};
+    };
+    const std::string name = utf8_path(path.filename());
+    const auto kind = disc_sheet::kind_of(name);
+    if (!kind) return refused(name + " isn't a track sheet: choose the disc's .cue or .gdi");
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    if (ec) return refused("Can't find " + utf8_path(path) + ".");
+    if (size > disc_sheet::kMaxSheetBytes) return refused(name + ": too large for a track sheet");
+    std::string text(static_cast<std::size_t>(size), '\0');
+    std::ifstream in(path, std::ios::binary);
+    if (!in || !in.read(text.data(), static_cast<std::streamsize>(text.size()))) return refused("Can't read " + utf8_path(path) + ".");
+    const auto sheet = disc_sheet::parse(text, *kind);
+    if (!sheet) return refused(name + (sheet.error().starts_with("line ") ? " " : ": ") + sheet.error());
+    const auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
+    std::string out = std::string("{\"ok\": true, \"format\": \"") + (*kind == disc_sheet::Kind::cue ? "cue" : "gdi") + "\", \"files\": [";
+    for (std::size_t i = 0; i < sheet->files.size(); ++i) out += (i ? ", " : "") + json_string(sheet->files[i]);
+    out += "], \"area_marked\": " + flag(sheet->area_marked) + ", \"tracks\": [";
+    for (std::size_t i = 0; i < sheet->tracks.size(); ++i) {
+        const disc_sheet::Track& t = sheet->tracks[i];
+        out += std::string(i ? ", " : "") + "{\"number\": " + std::to_string(t.number) + ", \"line\": " + std::to_string(t.line) +
+               ", \"file\": " + json_string(t.file) + ", \"type\": " + json_string(t.file_type) + ", \"mode\": " + json_string(t.mode) +
+               ", \"audio\": " + flag(t.audio) + ", \"sector_bytes\": " + std::to_string(t.sector_bytes) +
+               ", \"shares_file\": " + flag(t.shares_file) + ", \"high_density\": " + flag(t.high_density) +
+               ", \"pregap\": " + std::to_string(t.pregap.value_or(0)) + ", \"postgap\": " + std::to_string(t.postgap.value_or(0)) +
+               ", \"indexes\": [";
+        for (std::size_t k = 0; k < t.indexes.size(); ++k)
+            out += std::string(k ? ", " : "") + "[" + std::to_string(t.indexes[k].number) + ", " + std::to_string(t.indexes[k].sector) + "]";
+        out += "], \"start\": " + std::to_string(t.start) + ", \"offset\": " + std::to_string(t.offset) + "}";
+    }
+    return SheetAnswer{0, out + "], \"message\": \"\"}\n"};
 }
 
 }  // namespace qilin

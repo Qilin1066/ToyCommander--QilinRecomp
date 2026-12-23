@@ -39,8 +39,8 @@ final class DiscSet {
         return new File(folder, "missing");
     }
 
-    // The track files a GDI or CUE sheet names (DiscSheets).
-    static List<String> tracks(InputStream sheet, boolean gdi) throws IOException { return DiscSheets.tracks(sheet, gdi); }
+    // The track files a GDI or CUE sheet named `sheetName` names (DiscSheets): '/' between folders.
+    static List<String> tracks(InputStream sheet, String sheetName) throws IOException { return DiscSheets.tracks(sheet, sheetName); }
 
     interface Progress {
         void accept(long copied, long total);
@@ -49,35 +49,56 @@ final class DiscSet {
     // Copies the folder's disc into target (a new directory) and returns the bytes copied.
     static long copyFolder(ContentResolver resolver, Uri tree, File target, Progress progress) throws IOException {
         String root = DocumentsContract.getTreeDocumentId(tree);
-        Map<String, DocumentTree.Entry> files = new HashMap<>();
-        Map<String, DocumentTree.Entry> lower = new HashMap<>();
-        java.util.Set<String> twice = new java.util.HashSet<>();
-        for (DocumentTree.Entry entry : DocumentTree.children(resolver, tree, root, true, true))
-            if (!entry.folder) {
-                if (files.put(entry.name, entry) != null) twice.add(entry.name);
-                lower.put(entry.name.toLowerCase(Locale.ROOT), entry);
-            }
+        List<DocumentTree.Entry> top = DocumentTree.children(resolver, tree, root, true, true);
         List<DocumentTree.Entry> sheets = new ArrayList<>();
-        for (DocumentTree.Entry entry : files.values()) if (isImage(entry.name)) sheets.add(entry);
+        for (DocumentTree.Entry entry : top) if (!entry.folder && isImage(entry.name)) sheets.add(entry);
         if (sheets.isEmpty())
             throw new IOException("The folder has no .gdi, .cue or .chd disc image.");
+        java.util.Set<String> names = new java.util.HashSet<>();
         for (DocumentTree.Entry entry : sheets)
-            if (twice.contains(entry.name))
-                throw new IOException("The folder has two files named " + entry.name + ". Choose a folder with only this game's files.");
+            if (!names.add(entry.name)) throw new IOException(DiscSheets.twice(entry.name));
         if (sheets.size() > 1)
             throw new IOException("The folder has more than one disc image. Choose a folder with only this game's files.");
         DocumentTree.Entry sheet = sheets.get(0);
+        // Each entry copied, and where to: the sheet beside its tracks, a track in a subfolder in that subfolder.
         List<DocumentTree.Entry> copy = new ArrayList<>();
+        List<String> destinations = new ArrayList<>();
         copy.add(sheet);
+        destinations.add(sheet.name);
         String name = sheet.name.toLowerCase(Locale.ROOT);
         if (!name.endsWith(".chd")) {
+            Map<String, List<DocumentTree.Entry>> folders = new HashMap<>();
+            folders.put(root, top);
             try (InputStream in = open(resolver, tree, sheet)) {
-                for (String track : tracks(in, name.endsWith(".gdi"))) {
-                    DocumentTree.Entry file = files.containsKey(track) ? files.get(track) : lower.get(track.toLowerCase(Locale.ROOT));
+                for (String track : tracks(in, sheet.name)) {
+                    List<DocumentTree.Entry> entries = top;
+                    StringBuilder destination = new StringBuilder();
+                    String[] parts = track.split("/");
+                    DocumentTree.Entry file = null;
+                    for (int i = 0; i < parts.length; ++i) {
+                        if (parts[i].isEmpty() || parts[i].equals(".")) continue;
+                        boolean last = i == parts.length - 1;
+                        List<DocumentTree.Entry> kind = new ArrayList<>();
+                        for (DocumentTree.Entry entry : entries) if (entry.folder != last) kind.add(entry);
+                        DocumentTree.Entry found = DiscSheets.match(kind, entry -> entry.name, parts[i], track);
+                        if (found == null) throw new IOException(sheet.name + " needs " + track + ", which isn't in the folder.");
+                        if (destination.length() > 0) destination.append('/');
+                        destination.append(found.name);
+                        if (last) {
+                            file = found;
+                        } else {
+                            List<DocumentTree.Entry> inside = folders.get(found.id);
+                            if (inside == null) {
+                                inside = DocumentTree.children(resolver, tree, found.id, true, true);
+                                folders.put(found.id, inside);
+                            }
+                            entries = inside;
+                        }
+                    }
                     if (file == null) throw new IOException(sheet.name + " needs " + track + ", which isn't in the folder.");
-                    if (twice.contains(file.name))
-                        throw new IOException("The folder has two files named " + file.name + ". Choose a folder with only this game's files.");
+                    if (destinations.contains(destination.toString())) continue;
                     copy.add(file);
+                    destinations.add(destination.toString());
                 }
             }
         }
@@ -90,10 +111,13 @@ final class DiscSet {
         Files.createDirectory(target.toPath());
         byte[] buffer = new byte[1024 * 1024];
         long copied = 0;
-        for (DocumentTree.Entry entry : copy) {
+        for (int i = 0; i < copy.size(); ++i) {
+            DocumentTree.Entry entry = copy.get(i);
+            File output = new File(target, destinations.get(i));
+            File folder = output.getParentFile();
+            if (folder != null) Files.createDirectories(folder.toPath());
             try (InputStream in = open(resolver, tree, entry);
-                 OutputStream out = Files.newOutputStream(new File(target, entry.name).toPath(),
-                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                 OutputStream out = Files.newOutputStream(output.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 for (int n; (n = in.read(buffer)) != -1;) {
                     if (Thread.interrupted()) throw new InterruptedIOException("Stopped.");
                     out.write(buffer, 0, n);

@@ -43,4 +43,22 @@ inline Identity identify(const std::filesystem::path& input, std::string_view wa
 
 std::string to_json(const Identity& identity);
 
+// `qilin identify <.cue or .gdi> --json --sheet`: the track sheet as every part reads it (the
+// shared reading, tools/player-kit/launcher/disc_sheet.hpp), its track files not opened. One
+// JSON object:
+//
+//   {"ok": true, "format": "cue"|"gdi", "files": ["..."], "area_marked": true|false,
+//    "tracks": [{"number": 1, "line": 2, "file": "...", "type": "BINARY", "mode": "MODE1/2352",
+//                "audio": false, "sector_bytes": 2352, "shares_file": false, "high_density": false,
+//                "pregap": 0, "postgap": 0, "indexes": [[1, 0]], "start": 0, "offset": 0}],
+//    "message": ""}
+//
+// (indexes: [number, sector in the file]; type, pregap, postgap and indexes a .cue's, start and
+// offset a .gdi's), or {"ok": false, ..., "message": "what is wrong"}; exit 0 or 2.
+struct SheetAnswer {
+    int code = 2;
+    std::string json;
+};
+SheetAnswer identify_sheet(const std::filesystem::path& sheet);
+
 }  // namespace qilin
