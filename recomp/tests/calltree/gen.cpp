@@ -925,9 +925,26 @@ void hand_loop_calls(Asm& a, const std::string& p) {
     a.word(kRts), a.word(nm(0x6006, 14, 15));
 }
 
+// A shared tail that restores the FPSCR the function jumping to it saved: main
+// saves it, goes to double precision and tail-calls `tail` by bra, which
+// restores it from the stack and adds in single precision.
+void hand_fpu_tail(Asm& a, const std::string& p) {
+    a.label(p + "main");
+    a.word(0x4F62);                                  // sts.l fpscr,@-r15
+    a.movl(1, 0x000C0000u), a.word(n_(0x406A, 1));   // lds r1,fpscr (PR = 1)
+    a.word(nm(0xF000, 0, 2));                        // fadd dr2,dr0
+    a.b12(0xA000, p + "tail"), a.word(kNop);
+    a.pool();
+    a.label(p + "tail");  // (a prologue: a bra to it is a tail call)
+    a.word(nm(0x2006, 15, 14)), a.word(nm(0x6006, 14, 15));  // mov.l r14,@-r15 ; mov.l @r15+,r14
+    a.word(0x4F66), a.word(nm(0xF000, 0, 1));        // lds.l @r15+,fpscr ; fadd fr1,fr0
+    a.word(kRts), a.word(kNop);
+}
+
 const Hand kHand[] = {
     {"fib", hand_fib, 2},       {"mutual", hand_mutual, 3}, {"addr_table", hand_addr_table, 3}, {"far", hand_far, 2},
     {"prcall", hand_prcall, 2}, {"fpu", hand_fpu, 5},       {"state", hand_state, 3},           {"loop_calls", hand_loop_calls, 3},
+    {"fpu_tail", hand_fpu_tail, 2},
 };
 
 struct Planned {

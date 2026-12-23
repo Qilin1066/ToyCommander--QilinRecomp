@@ -6,6 +6,7 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace qilin {
@@ -81,12 +82,14 @@ KnownBits bxor(const KnownBits& a, const KnownBits& b) {
 KnownBits shl(const KnownBits& a, unsigned k) { return {a.mask << k | ((1u << k) - 1), a.value << k, 0, 0}; }
 KnownBits shr(const KnownBits& a, unsigned k) { return {a.mask >> k | ~(0xFFFFFFFFu >> k), a.value >> k, 0, 0}; }
 
+// FPSCR values saved with sts.l fpscr,@-rN and not yet restored with
+// lds.l @rN+,fpscr: (rN, value), innermost last.
+using Saved = std::vector<std::pair<unsigned, KnownBits>>;
+
 struct State {
     KnownBits fpscr = kEntryMode;
     std::array<KnownBits, 16> r{};
-    // FPSCR values saved with sts.l fpscr,@-rN and not yet restored with
-    // lds.l @rN+,fpscr: (rN, value), innermost last.
-    std::vector<std::pair<unsigned, KnownBits>> saved;
+    Saved saved;
     bool operator==(const State&) const = default;
 };
 
@@ -147,14 +150,16 @@ struct Summary {
     std::vector<std::tuple<uint32_t, uint32_t, std::vector<KnownBits>>> joins;
 };
 
-// `exit_of(target, mode)`: the mode a direct call to `target` made in `mode`
-// returns in.
+// `exit_of(target, mode, saved)`: the mode a direct call to `target` made in `mode`
+// returns in; `saved`, for a tail call, the FPSCR saves the jump leaves on the stack.
+// `inherited`: those of the function this one is tail-called from.
 template <typename ExitOf>
-Summary summarise(const BootFile& boot, const Function& f, const KnownBits& entry, ExitOf&& exit_of) {
+Summary summarise(const BootFile& boot, const Function& f, const KnownBits& entry, const Saved& inherited, ExitOf&& exit_of) {
     Summary out;
     std::map<uint32_t, State> in;
     State start;
     start.fpscr = entry;
+    start.saved = inherited;
     in[f.entry] = start;
     std::vector<uint32_t> work{f.entry};
     // `node` is an instruction's address, or a delay slot's with its low bit
@@ -245,14 +250,14 @@ Summary summarise(const BootFile& boot, const Function& f, const KnownBits& entr
         if ((bflags & sh4::kCall) || jmp_call) {
             if (const auto it = f.calls.find(site); it != f.calls.end()) {
                 if (report) out.sites.push_back({site, Site::call, it->second, mode});
-                s.fpscr = exit_of(it->second, mode);
+                s.fpscr = exit_of(it->second, mode, Saved{});
             } else if (const auto known = f.indirect_targets.find(site); known != f.indirect_targets.end()) {
                 // Targets the layout knows: each is called in this mode, and
                 // the call returns in what all of them return in.
                 std::optional<KnownBits> after;
                 for (const uint32_t target : known->second) {
                     if (report) out.sites.push_back({site, Site::call, target, mode});
-                    const KnownBits e = exit_of(target, mode);
+                    const KnownBits e = exit_of(target, mode, Saved{});
                     after = after ? meet(*after, e) : e;
                 }
                 if (after) s.fpscr = *after;
@@ -270,7 +275,7 @@ Summary summarise(const BootFile& boot, const Function& f, const KnownBits& entr
             leave(mode);
         } else if (const auto it = f.tail_jumps.find(site); it != f.tail_jumps.end()) {
             out.sites.push_back({site, Site::tail, it->second, mode});
-            leave(exit_of(it->second, mode));
+            leave(exit_of(it->second, mode, s.saved));
         } else if ((branch.op == Op::jmp || branch.op == Op::braf) && !f.computed_branches.contains(site) &&
                    std::ranges::none_of(f.switches, [&](const Switch& w) { return w.braf == site; })) {
             // An indirect tail call: like an indirect call, the callee keeps the mode.
@@ -363,10 +368,24 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
     // returns in its callee's exit for that context; one not yet known (and
     // a call to a function with no analysis: replaced, or never returning)
     // keeps the mode. Iterated until no context or exit changes.
-    using Context = std::pair<uint32_t, KnownBits>;
+    // A context: the function, the mode it is entered in, and the FPSCR saves its caller left on the
+    // stack when the entry is a tail call (code that jumps into a shared tail restoring the FPSCR the
+    // jumping function saved: analysed without them, that restore read as unknown, and so did
+    // everything after it, calls included).
+    struct Context {
+        uint32_t first = 0;
+        KnownBits second;
+        Saved saved;
+        Context() = default;
+        Context(uint32_t function, const KnownBits& mode, Saved stack = {}) : first(function), second(mode), saved(std::move(stack)) {}
+    };
     struct ContextLess {
         bool operator()(const Context& a, const Context& b) const {
-            return std::tie(a.first, a.second.mask, a.second.value) < std::tie(b.first, b.second.mask, b.second.value);
+            if (std::tie(a.first, a.second.mask, a.second.value) != std::tie(b.first, b.second.mask, b.second.value))
+                return std::tie(a.first, a.second.mask, a.second.value) < std::tie(b.first, b.second.mask, b.second.value);
+            return std::ranges::lexicographical_compare(a.saved, b.saved, [](const auto& x, const auto& y) {
+                return std::tie(x.first, x.second.mask, x.second.value) < std::tie(y.first, y.second.mask, y.second.value);
+            });
         }
     };
     std::map<Context, Summary, ContextLess> contexts;
@@ -422,15 +441,23 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
                 continue;
             std::vector<Context> wanted;
             std::vector<Seen> saw;
-            const auto exit_of = [&](uint32_t target, const KnownBits& mode) -> KnownBits {
+            const auto exit_of = [&](uint32_t target, const KnownBits& mode, const Saved& left) -> KnownBits {
                 if (replaced(target) || !cfg.functions.contains(target)) return mode;
                 const KnownBits m{mode.mask & kTracked, mode.value & kTracked, 0, 0};
-                wanted.emplace_back(target, m);
-                const Seen now = saw.emplace_back(look({target, m}));
+                // The saves the tail callee may restore, as concrete as its entry (the innermost few:
+                // a loop of tail calls that each save once can't make contexts without end; one that
+                // restores past them reads unknown, as before).
+                constexpr size_t kInherited = 4;
+                Saved stack;
+                for (size_t k = left.size() > kInherited ? left.size() - kInherited : 0; k < left.size(); ++k)
+                    stack.emplace_back(left[k].first, KnownBits{left[k].second.mask & kTracked, left[k].second.value & kTracked, 0, 0});
+                const Context callee(target, m, std::move(stack));
+                wanted.push_back(callee);
+                const Seen now = saw.emplace_back(look(callee));
                 if (now.state == 0) return m;           // not known yet: keeps the mode
                 return now.state == 2 ? now.exit : m;   // never returns: anything after is unreachable
             };
-            Summary s = summarise(boot, cfg.functions.at(c.first), c.second, exit_of);
+            Summary s = summarise(boot, cfg.functions.at(c.first), c.second, c.saved, exit_of);
             seen[c] = std::move(saw);
             for (const Context& w : wanted)
                 if (contexts.try_emplace(w).second) changed = true;
