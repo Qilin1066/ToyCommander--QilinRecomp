@@ -53,6 +53,9 @@ std::expected<std::string, std::string> read_track_sheet(const std::filesystem::
     std::string text(static_cast<size_t>(size), '\0');
     if (!f || !f.read(text.data(), static_cast<std::streamsize>(text.size()))) return fail("cannot read " + qilin::utf8_path(path));
     if (text.find('\0') != std::string::npos) return fail(qilin::utf8_path(path.filename()) + ": not a text track sheet (a NUL in it)");
+    // Lines that end in a CR alone (a sheet saved on a classic Mac) read as lines too; a CRLF is still one line end.
+    for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] == '\r' && (i + 1 == text.size() || text[i + 1] != '\n')) text[i] = '\n';
     return text;
 }
 
@@ -71,7 +74,7 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     if (!text) return std::unexpected(text.error());
     std::istringstream f(*text);
     Disc disc;
-    bool high = false;
+    bool high = false, area_marked = false;
     std::filesystem::path file;
     bool file_used = true;
     Track* track = nullptr;
@@ -102,8 +105,9 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
         if (cue_metadata(key)) continue;
         if (key == "REM") {
             const auto remark = ascii_upper(trimmed(std::string_view(line).substr(3)));
-            if (remark == "HIGH-DENSITY AREA") high = true;
+            if (remark == "HIGH-DENSITY AREA") high = area_marked = true;
             if (remark == "SINGLE-DENSITY AREA") {
+                area_marked = true;
                 if (high && !disc.tracks_.empty() && disc.tracks_.back().high_density)
                     return fail(where() + "single-density track area follows the high-density area");
                 high = false;
@@ -176,6 +180,11 @@ std::expected<Disc, std::string> Disc::open_cue(const std::filesystem::path& cue
     }
     if (auto r = finish_track(); !r) return std::unexpected(r.error());
     if (!file_used) return fail(qilin::utf8_path(cue.filename()) + ": a FILE with no TRACK");
+    // A sheet without the area remarks (written by a tool other than Redump's, or by hand from a
+    // .gdi) is a GD-ROM laid out as every one is: tracks 1 and 2 in the single-density area, 3 on
+    // in the high-density one, as a .gdi is read. It was refused as "not a GD-ROM dump".
+    if (!area_marked)
+        for (size_t i = 2; i < disc.tracks_.size(); ++i) disc.tracks_[i].high_density = true;
     if (disc.tracks_.size() < 3 || !disc.tracks_[2].high_density || disc.tracks_[1].high_density)
         return fail(qilin::utf8_path(cue.filename()) + ": not a GD-ROM dump (the high-density area must start at track 3)");
 

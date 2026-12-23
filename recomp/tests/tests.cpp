@@ -1288,6 +1288,10 @@ void test_gdrom() {
             << "5\n1 0 4 2352 t1.bin 0\n2 10 0 2352 t2.bin 0\n3 45000 4 2352 \"t3.bin\" 0\n4 45020 0 2352 t4.bin 0\n5 45070 4 2352 t5.bin 0\n";
         const auto g = Disc::open(fake.dir / "disc.gdi");
         CHECK(g.has_value());
+        std::ofstream(fake.dir / "mac.gdi", std::ios::binary)
+            << "5\r1 0 4 2352 t1.bin 0\r2 10 0 2352 t2.bin 0\r3 45000 4 2352 \"t3.bin\" 0\r4 45020 0 2352 t4.bin 0\r5 45070 4 2352 t5.bin 0\r";
+        const auto mac_gdi = Disc::open(fake.dir / "mac.gdi");
+        CHECK(mac_gdi.has_value() && mac_gdi->tracks().size() == 5 && mac_gdi->tracks()[2].start == 45000);
         if (g) {
             const std::vector<Track>& gt = g->tracks();
             CHECK(gt.size() == 5 && gt[2].start == 45000 && gt[4].file_start == FakeDisc::kTrack5File && gt[3].audio && !gt[4].audio);
@@ -1365,6 +1369,24 @@ void test_gdrom() {
     CHECK(bad(replaced("TRACK 03 MODE1/2352", "TRACK 03 MODE2/2352")));
     CHECK(bad(replaced("TRACK 03", "TRACK 04")));
     CHECK(bad(replaced("REM HIGH-DENSITY AREA\n", "")));
+    {   // No area remarks at all (another tool's sheet): laid out as a GD-ROM, as a .gdi is.
+        std::string plain = cue;
+        for (std::string_view remark : {std::string_view("REM SINGLE-DENSITY AREA\n"), std::string_view("REM HIGH-DENSITY AREA\n")})
+            plain.erase(plain.find(remark), remark.size());
+        const auto plain_disc = Disc::open(fake.write_cue(plain, "plain.cue"));
+        CHECK(plain_disc.has_value());
+        if (plain_disc) {
+            CHECK(!plain_disc->tracks()[0].high_density && !plain_disc->tracks()[1].high_density);
+            CHECK(plain_disc->tracks()[2].high_density && plain_disc->tracks()[4].high_density);
+            for (size_t k = 0; k < 5; ++k) CHECK(plain_disc->tracks()[k].file_start == FakeDisc::kFileStart[k]);
+        }
+    }
+    {   // Lines ended by a CR alone (a classic Mac sheet) read as the same sheet.
+        std::string mac = cue;
+        std::ranges::replace(mac, '\n', '\r');
+        const auto mac_disc = Disc::open(fake.write_cue(mac, "mac.cue"));
+        CHECK(mac_disc.has_value() && mac_disc->tracks().size() == 5 && mac_disc->tracks()[2].high_density);
+    }
     CHECK(bad(replaced("t4.bin", "missing.bin")));
     CHECK(bad(replaced("    INDEX 01 00:00:05\n", "")));
     CHECK(bad(replaced("INDEX 01 00:00:05", "INDEX 01 00:00:75")));
