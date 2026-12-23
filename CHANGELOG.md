@@ -6,6 +6,20 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Toy Racer: a high frame rate (F1 → Display → Frame rate, or `frame_rate` in the settings file): a race is drawn at 120, 144 … 1000 pictures a second, the display's rate or unlimited, and plays at the same speed at every rate; the menus and the pause stay at 60.
+- Saves: on a FAT or exFAT drive (a USB stick or SD card holding the data folder) the memory card, the save history's copies, F9 captures and a bad settings file's backup are written again; they failed every time because those drives have no hard links.
+- Crash reports: a used-up stack on the sound, interrupt-clock or a guest thread is reported in the log, as one on the main thread now is on Windows too, instead of the game closing without a word.
+- Display: full screen on a desktop whose refresh rate the system doesn't report (some Wayland and remote sessions) keeps the desktop's mode; a driver that keeps an empty pipeline cache no longer has the save retried all run.
+- Sound: a channel playing long-stream ADPCM (the chip's fourth format) plays instead of stopping the game, and the chip's mono switch plays every channel and the CD audio centred.
+- Memory card: the Visual Memory's clock gives the day of the week, which was always Monday.
+- Settings menu: Original also shows the console's draw distance (the Graphics tab's choice waits until it's unticked), and the list of previous saves is current each time the menu opens.
+- Graphics: 4444-format textures that should be opaque are no longer slightly see-through; exclusion modifier volumes shade outside the volume, not inside; bump-mapped textures are drawn, lit by the offset colour; a raster texture with the mip-map bit set is drawn from its own pixels; small polygons and sprites are culled in the "cull if small" mode; the graphics chip's YUV converter (YUV420 and YUV422 input), a reserved texture format, an object-list-set parameter, the reserved user tile clip mode and a two-volume background no longer stop the game.
+- Disc images: a `.cue` without Redump's density-area remarks is read as a GD-ROM, as a `.gdi` is, and a `.cue` or `.gdi` with classic Mac line endings is read by the launcher and the game.
+- Launcher: crash reports and F9 captures made on Linux and macOS write the home folder as `~`; a game Windows ends with a known error says what it means, not only the hex code; on Linux and macOS a failed download says "no such page or file (404)" or "the server is having trouble" as on Windows, and a program that can't start because its folder is missing keeps the last run's logs; a disc that fits no drive names the drive to clear even when another folder couldn't be used.
+- Android: the game is compiled on the device several files at a time; a copy or build can be stopped; a disc that won't fit, or a file that isn't a CHD, is said before anything is copied, and the copy shows its progress; a sheet with a byte-order mark no longer misses its first track; an unrelated odd entry beside the disc no longer refuses the folder; the app says which game the disc is; a screen re-made during a build still shows its progress and result; an error without a message names what went wrong; a game that can't start says why in a dialog.
+- Downloads: the release notes come from the project (`tools/game.conf`), and a release the macOS workflow creates lists every download; the Android APK's version is checked against `CMakeLists.txt`, only release tags build it, and a release that never appears is said.
+- Tools: `sync.py --to` carries a shared script's executable bit; the shell syntax test parses the master's shared scripts too; new tests for the sound mixer, the flash memory and the Android app's logic.
+
 ## [0.20.3] - 2026-12-21
 
 - Coalesce vertical blanks missed during a slow graphics interrupt and schedule the next future
