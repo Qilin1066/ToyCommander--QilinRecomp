@@ -631,8 +631,9 @@ private:
             line(std::format("{} = rt::opaque({});", F(n), i.op == Op::fldi0 ? "0.0f" : "1.0f"));
             break;
         case Op::float_:
-            if (pr) line(std::format("rt::set_dbl({}, {}, static_cast<double>(static_cast<int32_t>({})));", F(n & 14), F((n & 14) + 1), FPUL()));
-            else line(std::format("{} = static_cast<float>(static_cast<int32_t>({}));", F(n), FPUL()));
+            // (Opaque too: `mov #1 ; lds ; float` is a known 1.)
+            if (pr) line(std::format("rt::set_dbl({}, {}, rt::itod({}));", F(n & 14), F((n & 14) + 1), FPUL()));
+            else line(std::format("{} = rt::itof({});", F(n), FPUL()));
             break;
         case Op::ftrc: line(std::format("{} = rt::ftrc({}, {});", FPUL(), pr ? D(n, pc) : F(n), hex(pc))); break;
         case Op::fcnvsd:

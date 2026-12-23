@@ -941,10 +941,35 @@ void hand_fpu_tail(Asm& a, const std::string& p) {
     a.word(kRts), a.word(kNop);
 }
 
+// FPU values the host compiler could know: 1 and 0 made by `float` from a
+// small constant, fldi1, 1.0 through FPUL by fsts, and a literal denormal
+// widened by fcnvsd, each met by an operand that may be a denormal (the runs'
+// registers often are), which FPSCR.DN flushes: x * 1, x - 0, x / 1 in single
+// and double precision mustn't be folded away to x.
+void hand_fpu_consts(Asm& a, const std::string& p) {
+    a.label(p + "main");
+    a.movl(1, 0x00040000u), a.word(n_(0x406A, 1));  // lds r1,fpscr (single precision)
+    a.word(imm(0xE000, 2, 1)), a.word(n_(0x405A, 2)), a.word(n_(0xF02D, 4));  // mov #1,r2 ; lds r2,fpul ; float fpul,fr4
+    a.word(nm(0xF002, 5, 4));                                                  // fmul fr4,fr5
+    a.word(imm(0xE000, 2, 0)), a.word(n_(0x405A, 2)), a.word(n_(0xF02D, 6));  // mov #0,r2 ; lds r2,fpul ; float fpul,fr6
+    a.word(nm(0xF001, 7, 6));                                                  // fsub fr6,fr7
+    a.word(n_(0xF09D, 8)), a.word(nm(0xF003, 9, 8));                           // fldi1 fr8 ; fdiv fr8,fr9
+    a.word(n_(0xF09D, 10)), a.word(nm(0xF002, 11, 10));                        // fldi1 fr10 ; fmul fr10,fr11
+    a.movl(3, 0x3F800000u), a.word(n_(0x405A, 3)), a.word(n_(0xF00D, 12));    // lds r3,fpul ; fsts fpul,fr12 (1.0)
+    a.word(nm(0xF002, 13, 12));                                                // fmul fr12,fr13
+    a.movl(1, 0x000C0000u), a.word(n_(0x406A, 1));  // lds r1,fpscr (double precision)
+    a.word(imm(0xE000, 2, 1)), a.word(n_(0x405A, 2)), a.word(n_(0xF02D, 2));  // mov #1,r2 ; lds r2,fpul ; float fpul,dr2
+    a.word(nm(0xF002, 0, 2));                                                  // fmul dr2,dr0
+    a.movl(3, 0x807100B0u), a.word(n_(0x405A, 3)), a.word(n_(0xF0AD, 4));    // lds r3,fpul ; fcnvsd fpul,dr4 (a denormal)
+    a.word(nm(0xF002, 4, 2));                                                  // fmul dr2,dr4
+    a.movl(1, 0x00040000u), a.word(kRts), a.word(n_(0x406A, 1));              // rts ; lds r1,fpscr (single again)
+    a.pool();
+}
+
 const Hand kHand[] = {
     {"fib", hand_fib, 2},       {"mutual", hand_mutual, 3}, {"addr_table", hand_addr_table, 3}, {"far", hand_far, 2},
     {"prcall", hand_prcall, 2}, {"fpu", hand_fpu, 5},       {"state", hand_state, 3},           {"loop_calls", hand_loop_calls, 3},
-    {"fpu_tail", hand_fpu_tail, 2},
+    {"fpu_tail", hand_fpu_tail, 2}, {"fpu_consts", hand_fpu_consts, 1},
 };
 
 struct Planned {
@@ -1033,16 +1058,18 @@ Built build(const std::vector<Planned>& plan, uint32_t seed) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::println(stderr, "usage: qilin_calltree_gen <dir> [random-programs]");
+        std::println(stderr, "usage: qilin_calltree_gen <dir> [random-programs [first-seed]]");
         return 2;
     }
     const std::filesystem::path dir = argv[1];
     const int randoms = argc > 2 ? std::atoi(argv[2]) : 160;
+    // (Another first seed gives other random programs, for a longer look by hand; the test uses the default.)
+    const uint32_t first_seed = argc > 3 ? static_cast<uint32_t>(std::strtoul(argv[3], nullptr, 10)) : 20261223u;
     try {
         std::vector<Planned> plan;
         for (unsigned h = 0; h < std::size(kHand); ++h) plan.push_back({true, h});
         unsigned skipped_fit = 0;
-        for (uint32_t seed = 20261223; static_cast<int>(plan.size() - std::size(kHand)) < randoms; ++seed) {
+        for (uint32_t seed = first_seed; static_cast<int>(plan.size() - std::size(kHand)) < randoms; ++seed) {
             if (fits(seed)) plan.push_back({false, seed});
             else ++skipped_fit;
         }
@@ -1056,6 +1083,11 @@ int main(int argc, char** argv) {
         std::map<std::string, int> refused;
         {
             const Built b = build(plan, 1);
+            // (QILIN_CALLTREE_IMAGE=<file>: the programs as a boot file, for `qilin cfg` or `qilin fpmode --list`.)
+            if (const char* path = std::getenv("QILIN_CALLTREE_IMAGE"); path && *path) {
+                const auto bytes = to_bytes(b.image);
+                std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            }
             auto boot = BootFile::parse(to_bytes(b.image));
             if (!boot) throw std::runtime_error(boot.error());
             const Cfg cfg = analyse(*boot);

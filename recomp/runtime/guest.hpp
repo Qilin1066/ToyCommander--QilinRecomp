@@ -335,25 +335,52 @@ inline void set_dbl(float& hi, float& lo, double d) {
     lo = flt(static_cast<uint32_t>(v));
 }
 // A value the compiler can't see, for every float that enters an FPU register
-// from bits or a constant (fldi0, fldi1, fsts, fcnvsd, a load). Lifted code
-// leaves FPSCR.DN's flushing to the host's mode (host_fp_setup: DAZ and FTZ),
-// but GCC and Clang fold arithmetic on values they know at compile time in the
-// default mode, denormals kept: a literal denormal moved to FPUL and widened by
-// fcnvsd stayed a denormal, and `fldi0 fr5 ; fsub fr5,fr12` became no
-// subtraction at all, so a denormal FR12 wasn't flushed (the call-tree
-// differential test's programs found both). Free at run time: the value only
-// has to be in a register. (MSVC folds neither, and has no inline assembly on
-// x64 or ARM64.)
-inline float opaque(float x) {
-#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+// from bits, an integer or a constant (fldi0, fldi1, fsts, float, fcnvsd, a
+// load). Lifted code leaves FPSCR.DN's flushing to the host's mode
+// (host_fp_setup: DAZ and FTZ), but compilers fold arithmetic on values they
+// know at compile time in the default mode, denormals kept: a literal denormal
+// moved to FPUL and widened by fcnvsd stayed a denormal, `fldi0 fr5 ; fsub
+// fr5,fr12` became no subtraction at all, and `mov #1 ; lds ; float ; fmul`
+// no multiplication, so a denormal operand wasn't flushed (the call-tree
+// differential test's programs found these). MSVC folds x * 1 and the
+// widening too. GCC and Clang get an empty asm (free: the value only has to be
+// in a register); MSVC, which has no inline assembly on x64 or ARM64, a
+// volatile round trip through the stack (a store and a load: 0.4-0.7 ns a
+// use measured in a loop, at these few instructions only; a load from guest
+// memory makes its own read volatile instead, at no cost).
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__aarch64__))
+template <class F>
+inline F opaque(F x) {
+#if defined(__x86_64__)
     __asm__("" : "+x"(x));
-#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+#else
     __asm__("" : "+w"(x));
 #endif
     return x;
 }
+#else
+template <class F>
+inline F opaque(F x) {
+    volatile F kept = x;
+    return kept;
+}
+#endif
 inline float to_fpu(uint32_t v) { return opaque(flt(v)); }
+// float: FPUL as a signed integer.
+inline float itof(uint32_t v) { return opaque(static_cast<float>(static_cast<int32_t>(v))); }
+inline double itod(uint32_t v) { return opaque(static_cast<double>(static_cast<int32_t>(v))); }
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__aarch64__))
 inline float ldf(const uint8_t* mem, uint32_t a) { return to_fpu(ld32(mem, a)); }
+#else
+// (A store and a load of the same word in one function are forwarded at
+// compile time: the guest word is read with a volatile load, which costs
+// nothing more than the load.)
+inline float ldf(const uint8_t* mem, uint32_t a) {
+    if (!in_ram(a, 4)) [[unlikely]] return flt(bus_read(a, 4));
+    check(a, 4);
+    return flt(*reinterpret_cast<const volatile uint32_t*>(mem + a));
+}
+#endif
 inline void stf(uint8_t* mem, uint32_t a, float f) { st32(mem, a, bits(f)); }
 inline float ldf(uint32_t a) { return ldf(g_mem, a); }
 inline void stf(uint32_t a, float f) { stf(g_mem, a, f); }
