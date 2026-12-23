@@ -784,7 +784,12 @@ private:
             for (const auto& [site, target] : f.calls) referenced.insert(target);
             for (const auto& [site, target] : f.tail_jumps) referenced.insert(target);
         }
-        for (const auto& [guess, into] : ran_into_) {
+        for (const auto& [guess, at] : ran_into_) {
+            // The guess it ran into: the function starting there, or the one whose code that is (the
+            // return point of a call by loaded PR, taken as a function from its literal before the
+            // function holding the call, which continues there, was tried).
+            uint32_t into = at;
+            if (!cfg_.functions.contains(at) && kind(at) == Kind::code && cfg_.owner[index(at)]) into = cfg_.owner[index(at)];
             const auto it = cfg_.functions.find(into);
             if (it == cfg_.functions.end() || it->second.origin != Origin::pointer) continue;
             if (!is_prologue(boot_.u16(guess)) || is_prologue(boot_.u16(into)) || referenced.contains(into)) continue;
