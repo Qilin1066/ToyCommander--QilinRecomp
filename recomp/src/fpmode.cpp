@@ -265,6 +265,12 @@ Summary summarise(const BootFile& boot, const Function& f, const KnownBits& entr
                 // Checked to be the default in phase 2; the callee keeps it.
                 if (report) out.sites.push_back({site, Site::indirect, 0, mode});
             }
+            // A call by loaded PR returns to the address PR was given, which the literal pool's
+            // word makes a function of its own too: it is entered as this function goes on there,
+            // in the mode the call returns in and with the FPSCR saves this function left on the
+            // stack (analysed in the default mode alone, a restore of one read as unknown).
+            // (A call returning to this function's own entry, a loop's head, is no such case.)
+            if (jmp_call && report && f.call_returns.at(site) != f.entry) (void)exit_of(f.call_returns.at(site), tracked(s.fpscr), s.saved);
             for (unsigned k = 0; k < 8; ++k) r[k] = {};
             return;
         }
@@ -356,7 +362,7 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
             const auto targets = [&](const std::map<uint32_t, uint32_t>& m) {
                 return std::ranges::any_of(m, [&](const auto& kv) { return kv.second == v; });
             };
-            if (targets(owner.calls) || targets(owner.tail_jumps)) continue;
+            if (targets(owner.calls) || targets(owner.tail_jumps) || (v != owner.entry && targets(owner.call_returns))) continue;
         }
         taken.insert(v);
     }
@@ -397,6 +403,8 @@ std::map<uint32_t, FpModes> fp_modes(const BootFile& boot, const Cfg& cfg, std::
         if (replaced(e)) continue;
         for (const auto& [site, target] : f.calls) called.insert(target);
         for (const auto& [site, target] : f.tail_jumps) called.insert(target);
+        for (const auto& [site, back] : f.call_returns)
+            if (back != e) called.insert(back);
     }
     // A function the layout names as an indirect call's target is entered
     // the way that call enters it, not in the default mode its taken address
