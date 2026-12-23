@@ -93,6 +93,15 @@ public final class LauncherActivity extends Activity {
         });
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
+        // Android 15 draws an app that targets it (targetSdk 35) edge to edge: without the system
+        // bars' and the camera cutout's insets the title sat under the status bar and the last
+        // buttons under the navigation bar.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
         update();
         // CI's check of the toolchain in an emulator (a debug APK only): see DeviceBuild.selfTest.
         // Once per launch: not again when the activity is recreated (a rotation, say).
