@@ -9,6 +9,7 @@
 #include "volume_tree.hpp"
 
 #include <algorithm>
+#include <array>
 #include <new>
 #include <functional>
 #include <compare>
