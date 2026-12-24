@@ -77,7 +77,7 @@ public final class LauncherActivity extends Activity {
             Button play = new Button(this); play.setAllCaps(false); view.addView(play); games.add(play);
             play.setOnClickListener(v -> {
                 if (DeviceBuild.ready(this, game)) startGame(game);
-                else confirmBuild(game);
+                else buildGame(game);
             });
         }
         stop = new Button(this); stop.setAllCaps(false); stop.setText("Stop"); view.addView(stop);
@@ -214,7 +214,7 @@ public final class LauncherActivity extends Activity {
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
-            play.setEnabled(has);
+            play.setEnabled(VulkanSupport.enough(vulkan) && has);
         }
         status.setText(!VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
             : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
@@ -225,14 +225,6 @@ public final class LauncherActivity extends Activity {
             pendingTitle = pendingText = null;
             message(title, text);
         }
-    }
-    // A device declared below Vulkan 1.3 is told so before a long build, and decides.
-    private void confirmBuild(String game) {
-        int vulkan = vulkanVersion();
-        if (VulkanSupport.enough(vulkan)) { buildGame(game); return; }
-        new AlertDialog.Builder(this).setTitle("The game needs Vulkan 1.3").setMessage(VulkanSupport.beforeBuilding(vulkan))
-            .setPositiveButton("Cancel", null)
-            .setNegativeButton("Build anyway", (dialog, which) -> { if (worker == null) buildGame(game); }).show();
     }
     private void buildGame(String game) {
         Context app = getApplicationContext();
