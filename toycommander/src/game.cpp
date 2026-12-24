@@ -75,24 +75,29 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     if (program::unchecked()) return out;
     const uint32_t menu = ld32(kGame.menu);
     if (movie_playing()) return out;
-    if (menu & 0x800u) {
-        // This scene can have been submitted before the latest Screen Borders
-        // input updated the guest's temporary insets.
-        out.minimum_depth = flt(ld32(kGame.borders_depth)) - 0.02f;
-        const auto safe = hud::adjustment_frame_bounds(scene, {0, 0, 639, 479}, 50, out.minimum_depth);
-        if (!safe) return {};
+    // The Screen Borders page, from the submitted scene: the guest's insets can
+    // already be the next picture's, and its page bit is clear from the page's
+    // drawing (0x8C030FBA) to its next update, when a render can start too.
+    // Such a render took the page for another menu, and the HUD jumped to the
+    // 4:3 layout for one picture (issue #6).
+    static hud::AdjustmentPage borders;
+    const float borders_depth = flt(ld32(kGame.borders_depth)) - 0.02f;
+    const auto frame = borders.frame(menu & 0x800u, scene, {0, 0, 639, 479}, 50, borders_depth);
+    if ((menu & 0x800u) && !frame) return out;
+    if (frame) {
+        out.minimum_depth = borders_depth;
         out.player[0] = {0, 0, 640, 480};
-        out.safe[0] = *safe;
+        out.safe[0] = *frame;
         out.count = 1, out.preview = true;
 
         static hud::Rect last{};
         static float last_shape = 0;
         const float shape = video::screen_widening();
-        if (trace && (last != *safe || last_shape != shape)) {
-            last = *safe, last_shape = shape;
+        if (trace && (last != *frame || last_shape != shape)) {
+            last = *frame, last_shape = shape;
             std::fprintf(stderr, "hud preview: %.0f,%.0f,%.0f,%.0f factor %.6f\n",
-                         double(safe->x), double(safe->y), double(639 - safe->x - safe->width),
-                         double(479 - safe->y - safe->height), double(shape));
+                         double(frame->x), double(frame->y), double(639 - frame->x - frame->width),
+                         double(479 - frame->y - frame->height), double(shape));
         }
         return out;
     }

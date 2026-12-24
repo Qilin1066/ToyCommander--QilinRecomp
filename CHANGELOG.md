@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Toy Commander's Screen Borders preview no longer jumps to the 4:3 layout for a single picture now and then while a border is moved or the page is open (#6).
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window (#17).
 - Settings and captures: the settings saved by F3, full screen (F11, Alt+Enter), closing the menu and the game's own sound option, and F9's capture for a report, are written on a thread of their own. They were written, with a sync to the disk, on the thread that presents the picture, which stopped while the disk worked (a moment for the settings, longer for a capture of several pictures). The newest settings are the ones written; a failure is still said in the menu and the log; quitting and a fatal stop wait for what is being written.
 - Graphics: the device is made with shaderDemoteToHelperInvocation on where the GPU reports it, so a fragment shader whose discard was built as a demote is a valid module (the validation layer reported VUID-VkShaderModuleCreateInfo-pCode-08740); a GPU that doesn't report it is still used as before.
