@@ -16,7 +16,8 @@
     "Windows",
     "Linux",
     "macOS",
-    "iOS"
+    "iOS",
+    "Android"
   ],
   "maintainers": [
     {

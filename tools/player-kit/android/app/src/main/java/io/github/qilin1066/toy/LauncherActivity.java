@@ -34,10 +34,12 @@ public final class LauncherActivity extends Activity {
     private static File importDestination(Context c, String game) { return new File(discs(c), game + "/disc"); }
     // A chosen disc's copy, until it is told which game it is (DeviceBuild.importDisc).
     private static File incoming(Context c) { return new File(discs(c), "disc.incoming"); }
-    private boolean hasVulkan13() {
+    // The Vulkan version the device declares, 0 for none (VulkanSupport).
+    private int vulkanVersion() {
+        int version = 0;
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
-            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name) && f.version >= 0x00403000) return true;
-        return false;
+            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) version = Math.max(version, f.version);
+        return version;
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -201,7 +203,7 @@ public final class LauncherActivity extends Activity {
             if (workerStatus != null) status.setText(workerStatus);
             return;
         }
-        boolean supported = hasVulkan13();
+        int vulkan = vulkanVersion();
         int imported = 0, ready = 0;
         for (int i = 0; i < games.size(); ++i) {
             String game = DeviceRecipe.GAMES.get(i);
@@ -212,9 +214,9 @@ public final class LauncherActivity extends Activity {
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
-            play.setEnabled(supported && has);
+            play.setEnabled(VulkanSupport.enough(vulkan) && has);
         }
-        status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
+        status.setText(!VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
             : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
         choose.setText(imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)");
         if (doneStatus != null) status.setText(doneStatus);
