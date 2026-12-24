@@ -1436,6 +1436,13 @@ struct Renderer::Impl {
         t.generation = generation, t.palette_hash = palette_hash;
         raw.resize(t.bytes);
         src.read(texture::address(tcw), raw.data(), t.bytes);
+        // A mip-mapped 16-bit texture starts with 6 padding bytes before its
+        // smallest (1x1) level. The GPU never reads them and the game doesn't
+        // always write them, so they can hold leftover data. Zero them so the
+        // texture's hash depends only on its pixels.
+        if (constexpr size_t unused = 6; texture::mipmapped(tcw) && !texture::vq(tcw) && !texture::paletted(tcw) &&
+                                         raw.size() > unused)
+            std::fill_n(raw.begin(), unused, uint8_t{0});
         const uint32_t levels = texture::levels(p);
         const PackImage* replacement = nullptr;
         std::filesystem::path dump_file;
