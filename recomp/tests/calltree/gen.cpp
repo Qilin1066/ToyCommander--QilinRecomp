@@ -966,10 +966,25 @@ void hand_fpu_consts(Asm& a, const std::string& p) {
     a.pool();
 }
 
+// fneg and fabs of a double register just written (fcnvsd), then used: the
+// sign must change as the instruction says (MSVC joined the pair's halves with
+// the whole double where its low half belonged, so the sign bit stayed set).
+void hand_fpu_dsign(Asm& a, const std::string& p) {
+    a.label(p + "main");
+    a.movl(1, 0x000C0000u), a.word(n_(0x406A, 1));                            // lds r1,fpscr (double precision)
+    a.movl(3, 0xBFC00000u), a.word(n_(0x405A, 3)), a.word(n_(0xF0AD, 4));    // lds r3,fpul ; fcnvsd fpul,dr4 (-1.5)
+    a.word(n_(0xF04D, 4)), a.word(nm(0xF002, 4, 0));                           // fneg dr4 ; fmul dr0,dr4
+    a.word(n_(0xF0AD, 6)), a.word(n_(0xF05D, 6)), a.word(nm(0xF000, 6, 0));   // fcnvsd fpul,dr6 ; fabs dr6 ; fadd dr0,dr6
+    a.movl(3, 0x3FC00000u), a.word(n_(0x405A, 3)), a.word(n_(0xF0AD, 8));    // lds r3,fpul ; fcnvsd fpul,dr8 (1.5)
+    a.word(n_(0xF04D, 8)), a.word(nm(0xF002, 8, 2));                           // fneg dr8 ; fmul dr2,dr8
+    a.movl(1, 0x00040000u), a.word(kRts), a.word(n_(0x406A, 1));              // rts ; lds r1,fpscr (single again)
+    a.pool();
+}
+
 const Hand kHand[] = {
     {"fib", hand_fib, 2},       {"mutual", hand_mutual, 3}, {"addr_table", hand_addr_table, 3}, {"far", hand_far, 2},
     {"prcall", hand_prcall, 2}, {"fpu", hand_fpu, 5},       {"state", hand_state, 3},           {"loop_calls", hand_loop_calls, 3},
-    {"fpu_tail", hand_fpu_tail, 2}, {"fpu_consts", hand_fpu_consts, 1},
+    {"fpu_tail", hand_fpu_tail, 2}, {"fpu_consts", hand_fpu_consts, 1}, {"fpu_dsign", hand_fpu_dsign, 1},
 };
 
 struct Planned {

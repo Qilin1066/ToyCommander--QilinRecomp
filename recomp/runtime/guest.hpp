@@ -328,11 +328,20 @@ inline void pref(uint32_t a, uint32_t pc) {
 // fmov, as on the SH-4.
 inline uint32_t bits(float f) { return std::bit_cast<uint32_t>(f); }
 inline float flt(uint32_t v) { return std::bit_cast<float>(v); }
-inline double dbl(float hi, float lo) { return std::bit_cast<double>(uint64_t(bits(hi)) << 32 | bits(lo)); }
+// (The pair is put together and taken apart as two words, not with shifts:
+// MSVC 19.4x at /O2 joined `uint64_t(hi) << 32 | lo`, where lo was the low half
+// of a double just split, with the whole double instead of its low half, so
+// fneg or fabs of DRn after an operation that wrote it lost its effect on the
+// sign: (hi ^ sign) | hi. The call-tree test's seed 20400071 found it.)
+struct DoubleWords {
+    uint32_t lo, hi;  // (little-endian hosts)
+};
+static_assert(std::endian::native == std::endian::little);
+inline double dbl(float hi, float lo) { return std::bit_cast<double>(DoubleWords{bits(lo), bits(hi)}); }
 inline void set_dbl(float& hi, float& lo, double d) {
-    const uint64_t v = std::bit_cast<uint64_t>(d);
-    hi = flt(static_cast<uint32_t>(v >> 32));
-    lo = flt(static_cast<uint32_t>(v));
+    const auto w = std::bit_cast<DoubleWords>(d);
+    hi = flt(w.hi);
+    lo = flt(w.lo);
 }
 // A value the compiler can't see, for every float that enters an FPU register
 // from bits, an integer or a constant (fldi0, fldi1, fsts, float, fcnvsd, a
