@@ -862,6 +862,38 @@ void test_cfg_long_functions() {
     CHECK(kc.functions.contains(kB + 0x10) && kc.functions.at(kB + 0x10).origin == Origin::call);
 }
 
+// A call by loaded PR whose return point loops back to the call: the return point's literal
+// makes it a guess, whose own code (through the loop) loads that literal again. That load is
+// a return address, not a reference to a function, so the function holding the call, which runs
+// on into the guess's code, still evicts it (call-tree seeds 20500460 and 20600281).
+void test_cfg_return_loop() {
+    const BootFile boot = program({
+        0x000B, 0x0009,                // 00  rts ; nop
+        0x4F22,                        // 04  f: sts.l pr,@-r15 (nothing refers to it)
+        0xD105,                        // 06  loop: mov.l 0x1C,r1
+        0xD205,                        // 08  mov.l 0x20,r2
+        0x412A,                        // 0A  lds r1,pr
+        0x422B,                        // 0C  jmp @r2 (a call: it returns to back)
+        0x0009,                        // 0E   nop
+        0x4D10,                        // 10  back: dt r13
+        0x8BF8,                        // 12  bf loop
+        0x4F26,                        // 14  lds.l @r15+,pr
+        0x000B, 0x0009,                // 16  rts ; nop
+        0x0009,                        // 1A
+        lo(kB + 0x10), hi(kB + 0x10),  // 1C  .long back
+        lo(kB + 0x24), hi(kB + 0x24),  // 20  .long g
+        0x000B, 0x0009,                // 24  g: rts ; nop
+    });
+    const Cfg cfg = analyse(boot);
+    CHECK(cfg.functions.contains(kB + 4) && !cfg.functions.contains(kB + 0x10));
+    if (cfg.functions.contains(kB + 4)) {
+        const Function& f = cfg.functions.at(kB + 4);
+        CHECK(f.call_returns.size() == 1 && f.call_returns.contains(kB + 0x0C) && f.call_returns.at(kB + 0x0C) == kB + 0x10);
+        CHECK(std::ranges::binary_search(f.insns, kB + 0x10) && std::ranges::binary_search(f.insns, kB + 0x16));
+    }
+    CHECK(cfg.at(kB + 0x10) == Kind::code && cfg.owner[0x10 / 2] == kB + 4);
+}
+
 void test_fpmode() {
     using namespace fpscr;
     const auto sz = [](const KnownBits& b) { return b.known(kSZ) ? int((b.value & kSZ) != 0) : -1; };
@@ -1630,6 +1662,7 @@ int main() {
     test_hwaccess();
     test_cfg_pr();
     test_cfg_long_functions();
+    test_cfg_return_loop();
     test_fpmode();
     test_gdrom();
     test_identify();

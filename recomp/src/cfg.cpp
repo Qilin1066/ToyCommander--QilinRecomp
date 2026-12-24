@@ -779,8 +779,13 @@ private:
         if (ran_into_.empty()) return;
         std::set<uint32_t> referenced;
         for (const auto& [entry, f] : cfg_.functions) {
+            // A literal a function loads into PR for one of its own calls by loaded PR is that
+            // call's return address, not a reference to a function: a guess taken from it whose code
+            // loops back to the call (and so loads its own address) is still only a return point.
+            std::set<uint32_t> returns;
+            for (const auto& [site, back] : f.call_returns) returns.insert(back);
             for (const auto& [a, n] : f.literals)
-                if (n == 4) referenced.insert(boot_.u32(a));
+                if (n == 4 && !returns.contains(boot_.u32(a))) referenced.insert(boot_.u32(a));
             for (const auto& [site, target] : f.calls) referenced.insert(target);
             for (const auto& [site, target] : f.tail_jumps) referenced.insert(target);
         }
