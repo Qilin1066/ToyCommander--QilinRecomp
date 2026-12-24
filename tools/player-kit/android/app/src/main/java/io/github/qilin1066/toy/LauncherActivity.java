@@ -109,6 +109,15 @@ public final class LauncherActivity extends Activity {
         // Once per launch: not again when the activity is recreated (a rotation, say).
         if (BuildConfig.DEBUG && state == null && getIntent().getBooleanExtra("qilin.selftest", false)) selfTest();
     }
+    // "Restore and restart" in the game's menu: it ended and left this file (dreamcast/src/
+    // save_history.cpp), because an Android app can't start its own process again.
+    @Override protected void onResume() {
+        super.onResume();
+        if (worker != null || !new File(getFilesDir(), "restart-game").delete()) return;
+        String game = getSharedPreferences("launcher", MODE_PRIVATE).getString("last_game", "");
+        if (DeviceRecipe.GAMES.contains(game) && DeviceBuild.ready(this, game) && discFile(this, game).isFile()
+            && VulkanSupport.enough(vulkanVersion())) startGame(game);
+    }
     private void selfTest() {
         Context app = getApplicationContext();
         work("self-test", null, () -> {
@@ -234,6 +243,7 @@ public final class LauncherActivity extends Activity {
     // (DeviceBuild.endGameProcess), so that no process ever holds two games' libraries.
     private void startGame(String game) {
         Context app = getApplicationContext();
+        getSharedPreferences("launcher", MODE_PRIVATE).edit().putString("last_game", game).commit();
         work("game-start", "Could not start the game", () -> {
             progress("Starting " + DeviceRecipe.title(game) + "…");
             if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");

@@ -20,6 +20,7 @@
 
 #include "system.hpp"
 #include "qilin/host/crash_stack.hpp"
+#include "qilin/host/short_memory.hpp"
 
 namespace shinobi {
 
@@ -79,11 +80,11 @@ std::thread big_stack_thread(F f) {
 #if defined(_WIN32)
     // std::thread can't set a stack size; the default reserve is set by the
     // linker. MSVC builds link qilin_run with a large one (CMakeLists.txt).
-    return std::thread(std::move(f));
+    return qilin::host::needed_thread(f);
 #else
     // On macOS secondary threads get 512 KB: run the body on a pthread with
     // 16 MB, and let the std::thread wait for it.
-    return std::thread([f = std::move(f)]() mutable {
+    return qilin::host::needed_thread([f = std::move(f)]() mutable {
         pthread_attr_t attr;
         if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, 16u << 20) != 0)
             rt::fatal("cannot give a guest thread's host thread a 16 MB stack");

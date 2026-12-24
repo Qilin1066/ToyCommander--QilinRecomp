@@ -149,6 +149,8 @@ void show_on_android(const char* message) {
     qilin::host::ios::show_fatal("The game reached something this port doesn't do yet.");
 #elif defined(__ANDROID__)
     show_on_android("The game reached something this port doesn't do yet.");
+#else
+    dreamcast::program::tell_stop("The game reached something this port doesn't do yet.");
 #endif
     rt::end(3);  // the sound mixer and the display's threads still run: no static destructors
 }

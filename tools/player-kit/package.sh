@@ -48,7 +48,7 @@ printf '%s\n' "$version" > "$pkg/kit/VERSION"
 # Every licence of what's included, by component (games.sh), and llvm-mingw's.
 lic="$pkg/LICENSES"
 add_licences "$lic" "$build" "$root"
-sed 's/$/\r/' "$root/LICENSE" > "$lic/$PACKAGE/LICENSE.txt"  # GPL-3.0, with Windows line ends
+sed 's/$/\r/' "$root/LICENSE" > "$lic/$PACKAGE/LICENSE.txt"  # with Windows line ends
 mkdir -p "$lic/llvm-mingw"
 mv "$pkg/kit/toolchain/licenses/"* "$lic/llvm-mingw/"
 rmdir "$pkg/kit/toolchain/licenses"

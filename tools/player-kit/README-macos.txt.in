@@ -11,6 +11,12 @@ Each game's settings, saves, logs and disc choice use its own folder under
 download the combined kit manually once. Select Play on iPad in the Mac
 launcher to build and install the selected game's app using Xcode.
 
+The big files can go to another folder or drive: More, Room on the disk,
+"Keep them in another folder..." (another drive's, say).
+That moves build-cache, now and from then on, into a
+"QilinRecomp files" folder there, copied and checked before the old ones go.
+Your saves and settings stay where they are. So does the built game (work).
+
 Select the game you want and choose its disc, or drag the file onto the
 launcher. Supported releases: @RELEASE@. Another release of either game
 is built unchecked: it may stop early, and its message says what to report.

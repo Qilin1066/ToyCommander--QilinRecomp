@@ -6,6 +6,26 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Settings menu: "Quit the game" asks first; "Copy details for a report", "Save a screenshot" and "Open the data folder" on the Game page; on Android the phone's Back button opens and closes the menu instead of leaving the game.
+- F12 saves the picture as a PNG in `screenshots/` in the data folder, unless F12 is one of your controls.
+- The window opens where and as large as you left it (maximized too), always within the screen, and can't be made too small to use.
+- New on the Game page, off unless you tick them: pause when another window has the focus, when the computer sleeps, and when a playing controller is disconnected.
+- After the computer has slept the game goes on where it was; its clock used to jump ahead by the whole time.
+- The "F1 or Esc: settings" hint shows at the game's first start only.
+- Controllers: the Share button, back paddles and touch pad can be bound; steering wheels SDL has no layout for work as a controller; a `gamecontrollerdb.txt` in the data folder or beside the game is read; on Linux a controller your account may not read is named, with what to install.
+- Alt+Enter works with the keypad's Enter too, and the picture follows the window's size while you drag its edge.
+- Sound: when it keeps running dry a little more is held ready until it is calm again, so it stops crackling; changing the volume can't hold up the game; two devices of the same name can be told apart.
+- Graphics: if the best graphics card's driver won't start, the next card is used; a processor-drawn one is taken last.
+- Graphics: without enough graphics memory for the internal resolution, MSAA, SMAA or FSR you chose, the game lowers it or goes without and says so, instead of ending.
+- Graphics: AMD FSR 1 no longer reads past the picture's edges when it sharpens (a wrong line of pixels there on some cards); textures share memory, so new scenes load with fewer hitches; without vsync a G-Sync or FreeSync display keeps following the game.
+- After a start that never showed a picture, the next one leaves other programs' Vulkan overlays out; `QILIN_VULKAN_LAYERS=off` always does.
+- Crash reports say what kind of crash it was and where, and on Windows a box gives the reason when the game was started without the launcher. The log names the computer, the graphics driver, overlays and the settings you changed, and says when the game has stood still for ten seconds.
+- Short of memory, the game waits a moment for it instead of ending at once.
+- Ctrl+C, closing the console window, or signing out ends the game properly, with the save being written finished; on Linux and macOS closing the terminal it writes to no longer kills it.
+- The settings file isn't written when nothing changed; an edit you make while the game runs is kept as `.edited`; a settings file that is a link stays one.
+- "Restore and restart" on Android closes the game ready for the restore instead of failing.
+- The launcher is new (40): the big files can go to another folder or drive, split disc images are joined, the window speaks German, French, Spanish and Italian, and a stopped download goes on where it was. The first start after this update compiles the game once in full; later updates compile only what changed.
+- Building it yourself: a source file whose download is refused is tried again three times before the build stops.
 - Sound chip (shared with 18 Wheeler and Metropolis Street Racer): the lifted sound CPU's hooks (`set_sound_cpu`) are published atomically and read once per access. They were a plain struct, which a port unhooked at its exit while the sound CPU's thread still reached the chip's registers through the bus: a data race, in which an access could find a hook non-null at its check and null at its call.
 - Sound chip (shared with 18 Wheeler and Metropolis Street Racer): a thread can stamp its accesses to the chip with a sample of its own (`sound::set_access_time`, `sync_to`), and the mixer can be held a little behind the present (`hold_back`), so the lifted sound CPU's late interrupt handlers key their notes on at the right sample. Toy Commander and Toy Racer, without a sound CPU, are unchanged.
 - Toy Commander's Screen Borders preview no longer jumps to the 4:3 layout for a single picture now and then while a border is moved or the page is open (#6).

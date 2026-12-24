@@ -47,7 +47,7 @@ Both games have all of these.
 
 - **Up to four controllers** — any gamepads, the keyboard on player one, and the Jump Pack as rumble with its strength adjustable; every control rebindable in the game
 - **Low latency** — vsync with at most one picture waiting, or vsync off; even frames on 144 Hz-class displays (120 Hz in full screen) and G-Sync, FreeSync and VRR support
-- **Settings menu in the game** — F1, Esc or Back + Start
+- **Settings menu in the game** — F1, Esc or Back + Start; F12 saves a screenshot
 - **Save history** — a copy of each save is kept before it changes, and the menu puts an earlier one back
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your disc; and the iPad, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
@@ -111,7 +111,7 @@ The APK is built by `.github/workflows/android-apk.yml` (`tools/player-kit/build
 
 ### From the source
 
-Build the project, then the game's program from your boot file ([Using it](#using-it)). F1 or Esc (Back + Start on a controller) opens the settings menu; F9 captures frames for a bug report.
+Build the project, then the game's program from your boot file ([Using it](#using-it)). F1 or Esc (Back + Start on a controller) opens the settings menu; F12 saves a screenshot; F9 captures frames for a bug report.
 
 ## Building
 
@@ -207,7 +207,7 @@ Starting with `v0.19.9`, one `vX.Y.Z` tag and one release contain both games. Th
 
 ## Licence
 
-All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk, Dear ImGui, AMD FidelityFX FSR 1 and SMAA (both MIT, fetched by CMake at pinned commits and checked by SHA-256; their shaders compiled once to SPIR-V in `host/src/fsr/` and `host/src/smaa/`) keep their own licences, which the downloads carry in `LICENSES/`.
+All rights reserved. No licence is granted for this project's own code or documentation: nobody may use, copy, change or distribute it without the owner's explicit written permission ([LICENSE](LICENSE)). Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT. SDL3, the Vulkan headers, volk, Dear ImGui, AMD FidelityFX FSR 1 and SMAA (both MIT, fetched by CMake at pinned commits and checked by SHA-256; their shaders compiled once to SPIR-V in `host/src/fsr/` and `host/src/smaa/`) keep their own licences, which the downloads carry in `LICENSES/`.
 
 The games themselves are Sega's and are not covered by anything here: you need your own copy, and nothing built from it may be shared.
 
