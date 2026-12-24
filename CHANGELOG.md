@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Settings and captures: the settings saved by F3, full screen (F11, Alt+Enter), closing the menu and the game's own sound option, and F9's capture for a report, are written on a thread of their own. They were written, with a sync to the disk, on the thread that presents the picture, which stopped while the disk worked (a moment for the settings, longer for a capture of several pictures). The newest settings are the ones written; a failure is still said in the menu and the log; quitting and a fatal stop wait for what is being written.
 - Graphics: the device is made with shaderDemoteToHelperInvocation on where the GPU reports it, so a fragment shader whose discard was built as a demote is a valid module (the validation layer reported VUID-VkShaderModuleCreateInfo-pCode-08740); a GPU that doesn't report it is still used as before.
 - Recompiler: a function that makes a call by loading PR by hand, whose return point loops back to the call, is found as itself instead of being refused because the return point (taken first as a function of its own from its literal) loads that same literal again; its floating-point mode is then proven and its code lifted.
 - Sound chip: the 18-bit output mode (DAC18B) no longer turns the whole mix down by 12 dB: on the chip it only changes the digital output's format for an 18-bit converter, at the same full scale.
