@@ -34,10 +34,12 @@ public final class LauncherActivity extends Activity {
     private static File importDestination(Context c, String game) { return new File(discs(c), game + "/disc"); }
     // A chosen disc's copy, until it is told which game it is (DeviceBuild.importDisc).
     private static File incoming(Context c) { return new File(discs(c), "disc.incoming"); }
-    private boolean hasVulkan13() {
+    // The Vulkan version the device declares, 0 for none (VulkanSupport).
+    private int vulkanVersion() {
+        int version = 0;
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
-            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name) && f.version >= 0x00403000) return true;
-        return false;
+            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) version = Math.max(version, f.version);
+        return version;
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -75,7 +77,7 @@ public final class LauncherActivity extends Activity {
             Button play = new Button(this); play.setAllCaps(false); view.addView(play); games.add(play);
             play.setOnClickListener(v -> {
                 if (DeviceBuild.ready(this, game)) startGame(game);
-                else buildGame(game);
+                else confirmBuild(game);
             });
         }
         stop = new Button(this); stop.setAllCaps(false); stop.setText("Stop"); view.addView(stop);
@@ -201,7 +203,7 @@ public final class LauncherActivity extends Activity {
             if (workerStatus != null) status.setText(workerStatus);
             return;
         }
-        boolean supported = hasVulkan13();
+        int vulkan = vulkanVersion();
         int imported = 0, ready = 0;
         for (int i = 0; i < games.size(); ++i) {
             String game = DeviceRecipe.GAMES.get(i);
@@ -212,9 +214,9 @@ public final class LauncherActivity extends Activity {
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
-            play.setEnabled(supported && has);
+            play.setEnabled(has);
         }
-        status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
+        status.setText(!VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
             : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
         choose.setText(imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)");
         if (doneStatus != null) status.setText(doneStatus);
@@ -223,6 +225,14 @@ public final class LauncherActivity extends Activity {
             pendingTitle = pendingText = null;
             message(title, text);
         }
+    }
+    // A device declared below Vulkan 1.3 is told so before a long build, and decides.
+    private void confirmBuild(String game) {
+        int vulkan = vulkanVersion();
+        if (VulkanSupport.enough(vulkan)) { buildGame(game); return; }
+        new AlertDialog.Builder(this).setTitle("The game needs Vulkan 1.3").setMessage(VulkanSupport.beforeBuilding(vulkan))
+            .setPositiveButton("Cancel", null)
+            .setNegativeButton("Build anyway", (dialog, which) -> { if (worker == null) buildGame(game); }).show();
     }
     private void buildGame(String game) {
         Context app = getApplicationContext();

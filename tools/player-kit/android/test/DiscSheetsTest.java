@@ -117,7 +117,16 @@ public final class DiscSheetsTest {
         }
     }
 
+    private static void vulkan() {
+        check(VulkanSupport.enough(0x00403000) && VulkanSupport.enough(0x00404000), "Vulkan 1.3 and 1.4 are enough");
+        check(!VulkanSupport.enough(0x00402000) && !VulkanSupport.enough(0x00401000) && !VulkanSupport.enough(0), "below 1.3 is not");
+        check(VulkanSupport.name(0x00401080).equals("Vulkan 1.1") && VulkanSupport.name(0).equals("no Vulkan"), "the version's name");
+        check(VulkanSupport.status(0x00401000).equals("This device has Vulkan 1.1. The game needs Vulkan 1.3."), "the status line");
+        check(VulkanSupport.beforeBuilding(0x00401000).startsWith("Android reports Vulkan 1.1 "), "the question before a build");
+    }
+
     public static void main(String[] args) throws Exception {
+        vulkan();
         if (args.length != 1) throw new IllegalArgumentException("usage: DiscSheetsTest <disc_sheet_vectors.txt>");
         vectors(Path.of(args[0]));
         // An oversized sheet, as the launcher refuses one.
