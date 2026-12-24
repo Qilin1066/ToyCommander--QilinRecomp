@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Graphics: the device is made with shaderDemoteToHelperInvocation on where the GPU reports it, so a fragment shader whose discard was built as a demote is a valid module (the validation layer reported VUID-VkShaderModuleCreateInfo-pCode-08740); a GPU that doesn't report it is still used as before.
 - Recompiler: a function that makes a call by loading PR by hand, whose return point loops back to the call, is found as itself instead of being refused because the return point (taken first as a function of its own from its literal) loads that same literal again; its floating-point mode is then proven and its code lifted.
 - Sound chip: the 18-bit output mode (DAC18B) no longer turns the whole mix down by 12 dB: on the chip it only changes the digital output's format for an 18-bit converter, at the same full scale.
 - Sound chip: the effects DSP reads its program as the Dreamcast's chip lays it out, not the Saturn's: TEMP's read and write addresses, the ring-buffer address (MADRS, six bits) and each step's own coefficient were taken from the wrong bits, so every game's reverb and echo read and wrote the wrong places with the wrong gains (18 Wheeler's reverb came out two to four times louder than the dry sound and drove the limiter for seconds at a time); a quiet signal through the DSP's ring buffer keeps its low bits.
