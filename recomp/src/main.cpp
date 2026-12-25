@@ -354,7 +354,7 @@ int cmd_lift(const std::string& path, const std::string& out_dir, const std::opt
                                   "region's or version's disc, `qilin lift --unchecked` lifts it with the control flow found on its own",
                                   path, boot.sha256)};
     if (!known)
-        std::println("{}: unchecked: SHA-256 {} is none of the builds this port knows, so it is lifted with the control flow the "
+        std::println("{}: experimental build: SHA-256 {} is none of the builds this port knows, so it is lifted with the control flow the "
                      "recompiler finds on its own, without any build's layout, tables or native parts. The game stops at the first "
                      "indirect jump or call to code it didn't find: please report that message, with this hash and the disc's.",
                      path, boot.sha256);
@@ -536,7 +536,7 @@ int cmd_identify(int argc, char** argv) {
     }
     // An unchecked release: its boot file's and IP.BIN's hashes, to report (kept in the launcher's
     // work/logs/identify-errors.txt too).
-    if (!id.report.empty()) std::println(stderr, "qilin identify: unchecked release {} ({} {}): {}", id.title, id.id, id.version, id.report);
+    if (!id.report.empty()) std::println(stderr, "qilin identify: experimental release {} ({} {}): {}", id.title, id.id, id.version, id.report);
     std::print("{}", to_json(id));
     std::fflush(stdout);
     return id.code;

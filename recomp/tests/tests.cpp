@@ -1567,7 +1567,7 @@ void test_identify() {
         CHECK(unchecked.ok && unchecked.code == 0 && !unchecked.checked && unchecked.title == "Fixture (Japan, USA and Europe)" &&
               unchecked.id == "T-00000" && unchecked.version == "1.000");
         CHECK(unchecked.message.starts_with("This is Fixture (Japan, USA and Europe), T-00000 version 1.000 (1ST_READ.BIN): a release of "
-                                            "the game this port hasn't been checked with, so it is built unchecked."));
+                                            "the game this port has no description of, so it is built as an experimental build."));
         CHECK(unchecked.message.ends_with("please report it at https://example.invalid/issues, with the game's message or with these: " +
                                           unchecked.report + "."));
         // (This fixture's IP.BIN sectors after the first have no sector headers: "(unreadable)".)
@@ -1579,8 +1579,8 @@ void test_identify() {
         // Another game wanted: what this one is, exit 3.
         const Identity elsewise = identify(fake.cue(), "Other Game (Europe)", two_games);
         CHECK(!elsewise.ok && elsewise.code == 3 && elsewise.title == "Fixture (Japan, USA and Europe)");
-        CHECK(elsewise.message == "This is Fixture (Japan, USA and Europe), T-00000 version 1.000, a release this port hasn't been "
-                                  "checked with. This download is for Other Game (Europe), T-99999 version 2.010.");
+        CHECK(elsewise.message == "This is Fixture (Japan, USA and Europe), T-00000 version 1.000, a release this port has no "
+                                  "description of. This download is for Other Game (Europe), T-99999 version 2.010.");
         // The boot file alone names no game: not taken unchecked.
         CHECK(identify(fake.dir / "t3.bin", "Fixture (USA)", by_title).code == 3);
         // The JSON: one object, the message escaped.

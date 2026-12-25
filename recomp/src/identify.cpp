@@ -237,11 +237,11 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         if (wanted && game_name(wanted->title) != game_name(game->title)) {
             i.code = 3;
             i.ok = false;
-            i.message = "This is " + name + release + ", a release this port hasn't been checked with." + for_text;
+            i.message = "This is " + name + release + ", a release this port has no description of." + for_text;
             return i;
         }
         i.message = "This is " + name + release + " (" + ip.boot_file +
-                    "): a release of the game this port hasn't been checked with, so it is built unchecked. It plays only as far as the "
+                    "): a release of the game this port has no description of, so it is built as an experimental build. It plays only as far as the "
                     "recompiler's own analysis reaches, without widescreen and the port's other additions, and may stop early. If it "
                     "does, please report it" +
                     (game->issues.empty() ? std::string() : " at " + std::string(game->issues)) +

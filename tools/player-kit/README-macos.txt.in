@@ -19,7 +19,7 @@ Your saves and settings stay where they are. So does the built game (work).
 
 Select the game you want and choose its disc, or drag the file onto the
 launcher. Supported releases: @RELEASE@. Another release of either game
-is built unchecked: it may stop early, and its message says what to report.
+is an experimental build: it may stop early, and its message says what to report.
 A .chd is a single file.
 For .cue and .gdi dumps, keep all tracks beside the descriptor. You can
 set up either game first and add the other later.

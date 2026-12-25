@@ -63,8 +63,8 @@ public final class LauncherActivity extends Activity {
         instruction.setText("Choose your own disc of Toy Commander or Toy Racer: a CHD file, or a folder holding "
             + "its GDI or CUE file and the track files. The app tells which game it is; then build that game on this "
             + "device. With both discs, add each: every game keeps its own build and saves. Toy Commander's "
-            + "USA disc and Toy Racer's European one are checked: another release is built unchecked and may "
-            + "stop early. Connect a game controller to play.");
+            + "USA disc and Toy Racer's European one are supported: another release gives an experimental "
+            + "build and may stop early. Connect a game controller to play.");
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> {

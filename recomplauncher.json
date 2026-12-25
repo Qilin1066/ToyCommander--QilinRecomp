@@ -7,7 +7,7 @@
     {
       "id": "toycommander",
       "label": "Toy Commander (MK-57020, revision 1.022) — USA — CHD, GDI or .cue",
-      "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together. Another region's or version's disc of the game is built unchecked and may stop early.",
+      "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together. Another region's or version's disc of the game gives an experimental build and may stop early.",
       "role": "game",
       "formats": [
         {
@@ -23,7 +23,7 @@
     {
       "id": "toyracer",
       "label": "Toy Racer (MK-5114950, revision 1.050) — Europe — CHD, GDI or .cue",
-      "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together. Another region's or version's disc of the game is built unchecked and may stop early.",
+      "help": "Select your CHD, GDI or CUE. Keep the GDI or CUE and all its tracks together. Another region's or version's disc of the game gives an experimental build and may stop early.",
       "role": "game",
       "formats": [
         {

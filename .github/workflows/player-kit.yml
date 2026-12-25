@@ -33,7 +33,7 @@ jobs:
         with:
           fetch-depth: 0   # the tags, for the version of an untagged build
       - name: Release metadata
-        run: sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
+        run: sh tools/player-kit/game-info.sh env >> "$GITHUB_ENV"
       - name: Annotate compiler messages
         run: echo "::add-matcher::.github/matchers/compilers.json"
       - name: Ninja and zip (Linux, for the cross build)
@@ -106,7 +106,7 @@ jobs:
           fetch-depth: 0
       - name: Release metadata
         run: |
-          sh tools/player-kit/game-info.sh env | tee -a "$GITHUB_ENV"
+          sh tools/player-kit/game-info.sh env >> "$GITHUB_ENV"
           echo "VERSION=$(sh tools/player-kit/game-info.sh version)" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
