@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstring>
 #include <cwchar>
 #include <cwctype>
 #include <fstream>
@@ -229,6 +231,38 @@ DWORD move_file(const fs::path& from, const fs::path& to, DWORD flags) {
 std::expected<void, std::string> rename_over(const fs::path& from, const fs::path& to) {
     const DWORD error = move_file(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!error) return {};
+    return std::unexpected(system_message(error));
+}
+
+std::expected<void, std::string> rename_over_running(const fs::path& from, const fs::path& to) {
+    // FileRenameInfoEx (Windows 10 1607): the name changes hands in one step, while the file that had it runs on.
+    constexpr auto rename_info_ex = static_cast<FILE_INFO_BY_HANDLE_CLASS>(22);
+    constexpr DWORD replace_if_exists = 0x1, posix_semantics = 0x2, ignore_readonly = 0x40;
+    const std::wstring name = long_path(to).native();
+    // (Not FILE_RENAME_INFO's own size alone: it has room for one letter of the name.)
+    std::vector<std::max_align_t> room((sizeof(FILE_RENAME_INFO) + (name.size() + 1) * sizeof(wchar_t)) / sizeof(std::max_align_t) + 1);
+    const DWORD size = static_cast<DWORD>(room.size() * sizeof(std::max_align_t));
+    auto* info = reinterpret_cast<FILE_RENAME_INFO*>(room.data());
+    const DWORD flags = replace_if_exists | posix_semantics | ignore_readonly;
+    std::memcpy(room.data(), &flags, sizeof flags);  // (the union's Flags, which older headers don't name)
+    info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+    std::memcpy(info->FileName, name.c_str(), info->FileNameLength);
+    DWORD error = 0;
+    for (const DWORD wait_ms : {50ul, 100ul, 200ul, 400ul, 0ul}) {
+        const HANDLE file = CreateFileW(long_path(from).c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            const bool renamed = SetFileInformationByHandle(file, rename_info_ex, info, size);
+            error = renamed ? 0 : GetLastError();
+            CloseHandle(file);
+            if (renamed) return {};
+        } else {
+            error = GetLastError();
+        }
+        // (A virus scanner or the search indexer has one of the two open. Anything else stays as it is.)
+        if ((error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED) || !wait_ms) break;
+        Sleep(wait_ms);
+    }
     return std::unexpected(system_message(error));
 }
 

@@ -65,6 +65,11 @@ int main(int argc, char** argv) {
         }
         std::_Exit(0);
     }
+    // (update_swap_test.cpp's running launcher: it is ended by the test, or ends by itself.)
+    if (argc == 2 && std::string_view(argv[1]) == "--wait") {
+        std::this_thread::sleep_for(std::chrono::seconds(60));
+        return 0;
+    }
     if (argc > 3) return 2;
     const auto root = argc > 1 ? fs::absolute(argv[1]).lexically_normal()
                                : fs::current_path() / ("cleanup-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

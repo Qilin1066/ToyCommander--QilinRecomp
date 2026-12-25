@@ -18,6 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -32,6 +33,7 @@
 
 #include "kit.hpp"
 #include "platform.hpp"
+#include "process.hpp"
 #include "update.hpp"
 
 using namespace qilin::launcher;
@@ -98,6 +100,9 @@ struct Outcome {
     std::string why() const { return result ? "it was updated" : result.error(); }
 };
 
+// The launcher's end in the middle of a swap: nothing after it is done.
+struct Ended {};
+
 class Swap {
 public:
     explicit Swap(fs::path root) : root_(std::move(root)) {}
@@ -133,7 +138,7 @@ public:
 
     // `during`: called when the download is there, with the update's own folder.
     Outcome update(const Kit& kit, const std::string& title, const std::function<void(const fs::path&)>& during = {},
-                   std::atomic<bool>* stop = nullptr, bool stop_while_unpacking = false) {
+                   std::atomic<bool>* stop = nullptr, bool stop_while_unpacking = false, int end_after = 0, bool hard_links = true) {
         (void)next(title);
         const fs::path archive = root_ / "next.tar";
         std::error_code ec;
@@ -146,6 +151,10 @@ public:
         release.asset_name = "TestGame--QilinRecomp-2.0.0-test.tar";
         release.asset_size = static_cast<double>(fs::file_size(archive));
         UpdateProgress progress;
+        progress.no_hard_links = !hard_links;
+        progress.after_step = [&, steps = 0]() mutable {
+            if (++steps == end_after) throw Ended{};
+        };
         std::atomic<bool> own_stop{false};
         const std::atomic<bool>& cancel = stop ? *stop : own_stop;
         const Downloader fetch = [&](const std::string&, const fs::path& to, std::atomic<std::uint64_t>& received, const std::atomic<bool>& stopping,
@@ -290,6 +299,105 @@ int update_swap_test(const fs::path& root) {
         CloseHandle(file);
         unchanged(kit, before, outcome, launcher ? "Can't move this launcher aside" : "Can't move the kit folder aside");
         swap.check_tidy();
+    }
+#endif
+#if !defined(__APPLE__)
+    // The launcher is ended after each step of the swap in turn (power lost, Task Manager), with the
+    // same title, with another, and on a drive without hard links. Whatever the player then finds to
+    // start starts, and leaves one launcher and one whole kit.
+    struct Way {
+        std::string title;
+        bool hard_links;
+    };
+    for (const Way& way : {Way{"Test", true}, Way{"Test", false}, Way{"Test Two", true}}) {
+        const std::string which = way.title + (way.hard_links ? "" : ", no hard links");
+        int steps = 0;
+        // (Up to the launcher's own steps all three are alike.)
+        for (int end_after = way.title == "Test" && way.hard_links ? 1 : 4;; ++end_after) {
+            const Kit kit = swap.installed();
+            const auto old_kit = contents(kit.kit);
+            bool ended = false;
+            try {
+                (void)swap.update(kit, way.title, {}, nullptr, false, end_after, way.hard_links);
+            } catch (const Ended&) {
+                ended = true;
+            }
+            if (!ended) break;
+            steps = end_after;
+            const std::string at = which + ", ended after step " + std::to_string(end_after) + ": ";
+            // Every program there that starts, each tried on a copy of the folder's state as it is now.
+            const auto startable = [&] {
+                std::vector<fs::path> out;
+                for (const auto& entry : fs::directory_iterator(kit.top)) {
+                    const std::string name = show(entry.path().filename());
+                    if (entry.is_regular_file() && name.starts_with("Play ") && name.ends_with(executable_suffix()) && !name.ends_with(".old"))
+                        out.push_back(entry.path());
+                }
+                return out;
+            };
+            const auto found = startable();
+            check(!found.empty(), at + "there is no \"Play ...\" to start");
+            const fs::path state = swap.place().parent_path() / "state";
+            fs::remove_all(state);
+            fs::copy(swap.place(), state, fs::copy_options::recursive);
+            for (const fs::path& launcher : found) {
+                fs::remove_all(swap.place());
+                fs::copy(state, swap.place(), fs::copy_options::recursive);
+                const std::string started = at + show(launcher.filename()) + " started: ";
+                const bool own_name_gone = !fs::exists(kit.top / play(way.title));
+                const auto launcher_text = contents(kit.top)[show(launcher.filename())];
+                if (!fs::exists(kit.kit)) check(restore_cut_off_update(launcher), started + "the kit isn't put back");
+                Kit now = kit;
+                now.launcher = launcher;
+                clean_after_update(now);
+                const auto leftover = [&] {
+                    int launchers = 0;
+                    for (const auto& entry : fs::directory_iterator(kit.top)) {
+                        const std::string name = show(entry.path().filename());
+                        if (name.ends_with(".old") || name.ends_with(".qilin-new")) return true;
+                        if (name.starts_with("Play ") && entry.path() != launcher) ++launchers;
+                    }
+                    // (Started by a stand-in's name, the launcher's own is there again too; the next start leaves one.)
+                    const bool stand_in = show(launcher.filename()).find(".qilin-next") != std::string::npos;
+                    return stand_in ? launchers != 1 : launchers > (way.title == "Test" ? 0 : 1);
+                };
+                for (int i = 0; i < 80 && leftover(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                check(!leftover(), started + "the folder isn't put in order");
+                const auto kit_now = contents(kit.kit);
+                check(kit_now == old_kit || kit_now == contents(swap.next(way.title) / "kit"), started + "the kit is neither version, whole");
+                if (own_name_gone && show(launcher.filename()).find(".qilin-next") != std::string::npos)
+                    check(contents(kit.top)[play(way.title)] == launcher_text, started + "the launcher's own name isn't back");
+            }
+            fs::remove_all(state);
+        }
+        check(steps >= 5, which + ": only " + std::to_string(steps) + " steps");
+    }
+    {
+        // A launcher that runs is replaced in one step, and its other name goes once it has ended.
+        const Kit kit = swap.installed();
+        std::error_code ec;
+        fs::copy_file(own_path(), kit.launcher, fs::copy_options::overwrite_existing, ec);
+        Command c;
+        c.exe = kit.launcher;
+        c.args = {"--wait"};
+        c.cwd = kit.top;
+        c.build_tool = false;
+        auto running = Process::start(c);
+        check(running.has_value(), "the test's launcher doesn't start");
+        if (running) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            check(running->running(), "the test's launcher ended by itself");
+            const Outcome done = swap.update(kit, "Test");
+            check(done.result.has_value(), "a running launcher can't be updated: " + done.why());
+            check(running->running(), "the update ended the running launcher");
+            check(contents(kit.top)[play("Test")] == "2.0.0 launcher", "the running launcher wasn't replaced");
+            running->terminate();
+            running->wait();
+            clean_after_update(kit);
+            const fs::path old = kit.top / (play("Test") + ".old");
+            for (int i = 0; i < 80 && fs::exists(old); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            check(!fs::exists(old), "the old launcher stayed after it had ended");
+        }
     }
 #endif
     // And after all of those, in the same launcher, an update still works.
