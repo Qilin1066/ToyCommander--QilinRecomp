@@ -341,6 +341,13 @@ if(QILIN_HOST)
     qilin_host_library(toyracer "Toy Racer" DATA_BESIDE)
     qilin_dreamcast_menu(toyracer ${PROJECT_VERSION})
     qilin_host_tests(toycommander DATA_BESIDE)
+    # Extra environment for the tests that draw (VAR=value;...). CI's sanitizer run preloads the
+    # Vulkan driver, so the loader's dlclose at vkDestroyInstance doesn't unmap it before the leak
+    # check, which then can't name (or suppress) what the driver keeps.
+    set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
+    if(QILIN_GRAPHICS_TEST_ENV)
+        set_property(TEST qilin_vktest qilin_padtest qilin_pipeline_cache_test dreamcast_render_test APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+    endif()
 
     # The downloads' launcher, `Play <Title>` (Windows: .exe; macOS: the app's
     # program): one program for both games, which reads kit/game.txt
