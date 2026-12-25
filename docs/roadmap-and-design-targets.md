@@ -69,3 +69,20 @@ All enhancements live behind a settings file (`toycommander.ini`) with presets, 
 7. **Widescreen 16:9 → 21:9:** 🔨 the picture is as wide as the screen (from 4:3 to three times as wide), nothing stretched: the games' cameras widened by their own switch (now a native) as far as the screen asks, the 3D drawn that much wider and the 2D overlays kept their shape in the middle, the movies 4:3 (`docs/runtime.md`, steps 45 to 47). Checked at 21:9 in Toy Commander's introduction and demo play and in a Toy Racer race (step 48). Still to do: split-screen HUDs checked one by one.
 8. **High refresh rate:** 🔨 ✅ Toy Commander: the tick model is variable. The engine takes each picture's milliseconds from timer 0 and everything that moves goes by them; how often it draws is Kamui 2's wait for vertical blanks, 2 a picture (30 a second) in a mission. With `frame_rate` set, a mission is drawn every blank and the blank comes at the chosen rate (60, 120, 144 ... 1000, the display's or unlimited): real pictures, no interpolation, the plane's speed the same at every rate (`docs/runtime.md`, "Frame rate"). The menus, the pause and movies stay at 60. To do: Toy Racer's (its races run at 60).
 9. **Extras:** 🔨 ✅ texture packs: every texture dumped as a PNG named by its size and a hash of the game's data for it, and replacements so named drawn in its place at any size (`texture_packs`, `dump_textures`; `docs/runtime.md` step 57). To do: more.
+
+## Later
+
+Wanted, and what each takes. The shared parts (`host/`, `dreamcast/`) are done once, in Toy Commander, for the three Dreamcast ports:
+
+- **A graphics card that is lost** (a driver update or reset): the game ends with the reason. Going on takes making the device, the display, the menu's pictures and the renderer anew, with the textures taken from the console's memory again (pictures drawn to a texture are lost until drawn again), and a switch that pretends the loss to test it.
+- **Touch controls** on Android and the iPad: one overlay in the shared menu and display, a layout for each game, and an editor or at least a size.
+- **The menu in the player's language**: about 97 texts through a table, and each game's page, in the languages the launcher has; the Android app's own texts moved to `strings.xml` with them.
+- **At most 30 pictures a second while a phone is hot**: the system's thermal state read once a second, and the extra pictures held back while the game keeps its speed.
+- **Brightness, contrast, gamma, saturation and a colour blindness aid**: a term in the shared display's last pass.
+- **Sound**: a night mode, mono for one ear and balance at the end of the mixer; the volume changed over 10 ms instead of in one step; the sound device opened on a thread of its own.
+- **The display**: vsync changed without making the swapchain again, and present fences instead of waiting for the card to be idle before one goes. Both want trying on several drivers.
+- **After a crash**: the callers listed in the report, and outside Windows, where no box is shown, a word about it and where the log is at the next start.
+- **More memory on an iPad** (an entitlement): only if a game turns out short of it, as a free Apple account may not be able to sign it.
+- **Jump tables' bounds** (`recomp/src/cfg.cpp`, `find_switch`): check the register the comparison is made of and the branch after it, not only the nearest comparison, as 18 Wheeler's recompiler does. It changes lifted code, so it wants both discs lifted before and after and the functions compared.
+- **Fewer system headers in the lifted code** (`recomp/runtime/guest.hpp`): shorter builds on the player's computer; measure one file first.
+- **RetroAchievements**, which Metropolis Street Racer's port has: first whether sets exist for the two games.
