@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- RecompLauncher shows a copy of Toy Commander (USA) or Toy Racer (Europe) that matches Redump's record (a `.cue` with one `.bin` per track) as verified, and knows both games' saves.
+
 ## [0.21.1] - 2026-12-25
 
 - Windows: a memory card that a virus scanner or a cloud folder is using at that moment is waited for, two seconds at most, where the game stopped at once with a message.
