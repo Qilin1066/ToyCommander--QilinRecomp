@@ -62,6 +62,7 @@ What a game's own code calls of the host layer around its loop (`dreamcast/src/p
 - `writes_under_way.hpp`: `settle_writes()` in every crash handler, after its report; a thread that writes files calls `write_posted` and `WriteRunning` (`FileWriter` does).
 - `start_mark.hpp`: `begin_start(data folder)` before the window is made, `start_done()` once a picture is shown.
 - `Display::Options`' `x`, `y`, `maximized` and `controller_db_folder`, `Display::window_geometry` at the end, `Display::set_live_resize`.
+- `vulkan.hpp`: every submission goes through `queue_submit` (it waits for memory and tries again); a graphics card is chosen, saved and shown by its label (`Gpu::label`, `usable`), which tells two of one name apart; `pipeline_cache::own_file` for a renderer that writes its own cache file.
 - `audio_cushion.hpp`: the push queue (`AudioOut::push`) grows by itself; a game that paces its own queue feeds the cushion and adds its `ms()` to the target.
 
 A Dreamcast port's `main` calls `program::tell_stop` after it has printed a stop's report.

@@ -18,6 +18,12 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Graphics: if the best graphics card's driver won't start, the next card is used; a processor-drawn one is taken last.
 - Graphics: without enough graphics memory for the internal resolution, MSAA, SMAA or FSR you chose, the game lowers it or goes without and says so, instead of ending.
 - Graphics: AMD FSR 1 no longer reads past the picture's edges when it sharpens (a wrong line of pixels there on some cards); textures share memory, so new scenes load with fewer hitches; without vsync a G-Sync or FreeSync display keeps following the game.
+- Graphics: short of graphics memory, a texture pack's picture gives way to the game's own and a texture is drawn smaller, and a frame's work waits a moment for its memory, where the game ended.
+- Graphics: a window whose picture is refused for a moment (the screen changing mode, the graphics driver restarting, another program full screen) no longer ends the game: it is asked for again; and the log says when no picture has reached the window for three seconds.
+- Graphics: two graphics cards of the same name can be told apart, and each card keeps its own file of compiled shaders, so changing between two no longer brings the first start's stutter back. Without a graphics driver the log says plainly that the picture is drawn on the processor, and slow isn't taken for hung.
+- Graphics: at exactly the window's size the picture is no longer softened in places; on a phone held sideways it can't come out squeezed.
+- Mac: with vsync in full screen, a mode of the desktop's size but a quarter of its sharpness is never chosen.
+- Windows: a save, a memory card or settings file copied with a read-only mark is written all the same; every save to it failed.
 - After a start that never showed a picture, the next one leaves other programs' Vulkan overlays out; `QILIN_VULKAN_LAYERS=off` always does.
 - Crash reports say what kind of crash it was and where, and on Windows a box gives the reason when the game was started without the launcher. The log names the computer, the graphics driver, overlays and the settings you changed, and says when the game has stood still for ten seconds.
 - Short of memory, the game waits a moment for it instead of ending at once.
