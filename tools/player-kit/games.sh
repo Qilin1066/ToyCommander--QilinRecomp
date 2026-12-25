@@ -12,7 +12,8 @@ build_desktop_kit() (
     destination=$2
     set -- qilin qilin_launcher
     for g in $GAMES; do set -- "$@" "${g}_kit" "${g}_kit_link_check"; done
-    cmake --build "$build_dir" --target "$@" --parallel
+    # (A number: without one, make starts a compiler for every file at once.)
+    cmake --build "$build_dir" --target "$@" --parallel "$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
     cmake --install "$build_dir" --component kit --prefix "$destination"
 )
 
@@ -43,6 +44,7 @@ add_licences() {
     [ -n "$imgui" ] || imgui="$build/_deps/imgui-src"
     cp "$imgui/LICENSE.txt" "$lic/Dear ImGui/"
     cp "$build/_deps/vulkanheaders-src/LICENSE.md" "$lic/Vulkan-Headers/" 2>/dev/null || cp "$build/_deps/vulkanheaders-src/LICENSE"* "$lic/Vulkan-Headers/"
+    cp -R "$build/_deps/vulkanheaders-src/LICENSES" "$lic/Vulkan-Headers/"  # (LICENSE.md only names them)
     cp "$build/_deps/volk-src/LICENSE.md" "$lic/volk/"
     cp "$build/third_party/fsr1/LICENSE.txt" "$lic/AMD FidelityFX FSR 1/LICENSE.txt"
     cp "$build/third_party/smaa/LICENSE.txt" "$lic/SMAA/LICENSE.txt"

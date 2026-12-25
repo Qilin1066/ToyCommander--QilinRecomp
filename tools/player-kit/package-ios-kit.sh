@@ -67,7 +67,8 @@ fi
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
 set -- qilin_kit_runtime
 for g in $GAMES; do set -- "$@" "${g}_ios_kit"; done
-cmake --build "$build" --target "$@" --parallel
+# (A number: without one, make starts a compiler for every file at once.)
+cmake --build "$build" --target "$@" --parallel "$(sysctl -n hw.ncpu)"
 
 # Put the kit together beside its destination before touching the previous copy.
 stage=$(mktemp -d "$(dirname "$destination")/.qilin-ios-kit.XXXXXXXX")
