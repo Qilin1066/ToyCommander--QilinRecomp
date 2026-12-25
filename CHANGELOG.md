@@ -22,6 +22,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Crash reports say what kind of crash it was and where, and on Windows a box gives the reason when the game was started without the launcher. The log names the computer, the graphics driver, overlays and the settings you changed, and says when the game has stood still for ten seconds.
 - Short of memory, the game waits a moment for it instead of ending at once.
 - Ctrl+C, closing the console window, or signing out ends the game properly, with the save being written finished; on Linux and macOS closing the terminal it writes to no longer kills it.
+- Windows: signing out, restarting or shutting down with the game open ends it properly too, the save and the settings written first; a cancelled sign-out leaves it running. Windows doesn't tell a program with a window this the way it tells of Ctrl+C.
+- A crash waits, two seconds at most, for a save or the settings being written at that moment, which were lost with it.
 - The settings file isn't written when nothing changed; an edit you make while the game runs is kept as `.edited`; a settings file that is a link stays one.
 - "Restore and restart" on Android closes the game ready for the restore instead of failing.
 - The launcher is new (40): the big files can go to another folder or drive, split disc images are joined, the window speaks German, French, Spanish and Italian, and a stopped download goes on where it was. The first start after this update compiles the game once in full; later updates compile only what changed.

@@ -58,7 +58,8 @@ What a game's own code calls of the host layer around its loop (`dreamcast/src/p
 
 - `crash_report.hpp`: `begin_crash_report`, then `describe_exception` (Windows) or `describe_signal`; `report_c_library_stops`; `show_stop_reason` for the box on Windows.
 - `short_memory.hpp`: `watch_memory` once at the start; `needed_thread` for a thread the game can't do without.
-- `quit_request.hpp`: `take_quit_requests(window)` before the window is made, `quit_requested()` beside every `Display::poll()`.
+- `quit_request.hpp`: `take_quit_requests(window)` before the window is made, `watch_session_end()` right after it (not before: SDL couldn't set the DPI awareness any more), `quit_requested()` beside every `Display::poll()`, `quit_done()` last, once the saves and settings are on the disk.
+- `writes_under_way.hpp`: `settle_writes()` in every crash handler, after its report; a thread that writes files calls `write_posted` and `WriteRunning` (`FileWriter` does).
 - `start_mark.hpp`: `begin_start(data folder)` before the window is made, `start_done()` once a picture is shown.
 - `Display::Options`' `x`, `y`, `maximized` and `controller_db_folder`, `Display::window_geometry` at the end, `Display::set_live_resize`.
 - `audio_cushion.hpp`: the push queue (`AudioOut::push`) grows by itself; a game that paces its own queue feeds the cushion and adds its `ms()` to the target.

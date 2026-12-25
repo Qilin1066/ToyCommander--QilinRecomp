@@ -24,10 +24,11 @@ set(QILIN_HOST_DIR ${CMAKE_CURRENT_LIST_DIR})
 
 # ---- Checked file storage: whole files through a temporary, read with their size checked ----
 # Independent of SDL and Vulkan: the settings, the saves' history, flash memory.
-# With them, waiting for memory another program has taken (short_memory.hpp), and the file writer: the files written during play (settings, F9's capture) on a thread of their own.
+# With them, waiting for memory another program has taken (short_memory.hpp), and the file writer: the files written during play (settings, F9's capture) on a thread of their own,
+# counted for a crash to wait for (writes_under_way.hpp).
 find_package(Threads REQUIRED)
 add_library(qilin_file_store STATIC ${QILIN_HOST_DIR}/src/file_store.cpp ${QILIN_HOST_DIR}/src/file_writer.cpp
-    ${QILIN_HOST_DIR}/src/short_memory.cpp)
+    ${QILIN_HOST_DIR}/src/short_memory.cpp ${QILIN_HOST_DIR}/src/writes_under_way.cpp)
 target_include_directories(qilin_file_store PUBLIC ${QILIN_HOST_DIR}/include)
 target_link_libraries(qilin_file_store PRIVATE qilin_warnings PUBLIC Threads::Threads)
 add_executable(qilin_file_store_test ${QILIN_HOST_DIR}/tests/file_store_test.cpp)
