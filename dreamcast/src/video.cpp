@@ -245,7 +245,9 @@ void pause_for_player() {
     if (!g_menu) return;
     if (computer_slept()) {
         rt::log("the computer slept (or the game was held for seconds): that time is left out of the game's");
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)  // (there the app is paused and resumed by the system, every time the phone is put down)
         if (g_settings.pause_asleep) g_menu->open_for("Paused: the computer slept.");
+#endif
     }
     static unsigned playing = 0;
     unsigned now = 0;

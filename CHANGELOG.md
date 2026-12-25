@@ -7,6 +7,9 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 ## [Unreleased]
 
 - Settings menu: "Quit the game" asks first; "Copy details for a report", "Save a screenshot" and "Open the data folder" on the Game page; on Android the phone's Back button opens and closes the menu instead of leaving the game.
+- Settings menu: "Menu size" (60 to 200%) makes the menu's text larger or smaller, "Picture settings back to the defaults" undoes the Display page's picture settings alone, and "Try it" beside the rumble's strength shakes the controller. Going back to the default controls now asks first, as one press threw away every key and button you had set.
+- A settings file a power cut left empty or full of zeros no longer means starting from the defaults: the last good start's settings are used, and the damaged file is kept beside it.
+- Turning vsync on in full screen picks the even refresh rate at once, not only after leaving full screen.
 - F12 saves the picture as a PNG in `screenshots/` in the data folder, unless F12 is one of your controls.
 - The window opens where and as large as you left it (maximized too), always within the screen, and can't be made too small to use.
 - After the computer has slept the game waits, its settings open (Game page: *Pause when the computer sleeps*, on). Off unless you tick them: pause when another window has the focus, and when a playing controller is disconnected.
