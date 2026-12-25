@@ -23,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -523,12 +524,25 @@ std::expected<void, Failure> http_get(const std::string& url, const std::vector<
     if (status != 200 && !(begin && status == 206)) return refused("the server answered " + std::to_string(status));
     if (begin && !begin(status == 206)) return refused("stopped");
 
-    std::vector<char> buffer(1 << 16);
-    for (;;) {
+    // How long the answer is (of a range: that range), where the server says so. As text: a number would end at 4 GB.
+    std::optional<std::uint64_t> length;
+    wchar_t text[32] = {};
+    DWORD text_size = sizeof text;
+    if (WinHttpQueryHeaders(request.h, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, text, &text_size, WINHTTP_NO_HEADER_INDEX)) {
+        wchar_t* end = nullptr;
+        const unsigned long long value = std::wcstoull(text, &end, 10);
+        if (end != text && *end == L'\0') length = value;
+    }
+    const auto end = read_body(length, [&](char* to, std::size_t room) -> std::optional<std::size_t> {
         DWORD got = 0;
-        if (!WinHttpReadData(request.h, buffer.data(), static_cast<DWORD>(buffer.size()), &got)) return broken();
-        if (got == 0) break;
-        if (!sink(buffer.data(), got)) return refused("stopped");
+        if (!WinHttpReadData(request.h, to, static_cast<DWORD>(room), &got)) return std::nullopt;
+        return got;
+    }, sink);
+    switch (end) {
+        case BodyEnd::Lost: return broken();
+        case BodyEnd::CutShort: return std::unexpected(Failure{network_error(ERROR_WINHTTP_CONNECTION_ERROR), true});
+        case BodyEnd::Stopped: return refused("stopped");
+        case BodyEnd::Whole: break;
     }
     return {};
 }

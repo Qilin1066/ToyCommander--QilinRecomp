@@ -246,6 +246,19 @@ void test_kit() {
         CHECK(broken.again(100, 2000 + kLong) == 4000);               // begun again from the start: not more than ever
         CHECK(!broken.again(400, 1000 + 2 * kLong));
     }
+    // An answer from a server that says how long it is: closed before that, the connection broke, and the rest is asked for.
+    {
+        const auto body = [](std::optional<std::uint64_t> size, std::vector<int> pieces, bool taken = true) {
+            std::size_t at = 0;
+            return read_body(size, [&](char*, std::size_t) -> std::optional<std::size_t> {
+                if (at == pieces.size()) return std::size_t{0};
+                const int piece = pieces[at++];
+                return piece < 0 ? std::nullopt : std::optional(static_cast<std::size_t>(piece));
+            }, [&](const char*, std::size_t) { return taken; });
+        };
+        CHECK(body(300, {100, 200}) == BodyEnd::Whole && body(300, {100, 199}) == BodyEnd::CutShort && body(1, {}) == BodyEnd::CutShort);
+        CHECK(body({}, {100}) == BodyEnd::Whole && body(0, {}) == BodyEnd::Whole && body(300, {100, -1}) == BodyEnd::Lost && body(300, {100}, false) == BodyEnd::Stopped);
+    }
     CHECK(duration_text(0) == "1 second" && duration_text(89) == "89 seconds" && duration_text(372) == "6 minutes" && duration_text(3900) == "1 hour 5 minutes");
     // The game's options as switches, and the line they make.
     {
