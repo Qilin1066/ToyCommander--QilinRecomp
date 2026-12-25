@@ -2,6 +2,7 @@ package io.github.qilin1066.toy;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.FeatureInfo;
@@ -18,8 +19,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 public final class LauncherActivity extends Activity {
-    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_FOLDER = 3;
-    private Button choose, chooseFolder, log, stop;
+    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_FOLDER = 3, BACK_UP = 4, RESTORE = 5, NOTIFICATIONS = 6;
+    private Button choose, chooseFolder, log, stop, backUp, restore, remove;
     // Each game's Build or Play button (DeviceRecipe.GAMES), shown once its disc is imported.
     private final java.util.List<Button> games = new java.util.ArrayList<>();
     private TextView status;
@@ -68,11 +69,11 @@ public final class LauncherActivity extends Activity {
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(i, IMPORT);
+            pick(i, IMPORT);
         });
         chooseFolder = new Button(this); chooseFolder.setAllCaps(false);
         chooseFolder.setText("Choose a GDI or CUE folder"); view.addView(chooseFolder);
-        chooseFolder.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT_FOLDER));
+        chooseFolder.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT_FOLDER));
         for (String game : DeviceRecipe.GAMES) {
             Button play = new Button(this); play.setAllCaps(false); view.addView(play); games.add(play);
             play.setOnClickListener(v -> {
@@ -90,9 +91,24 @@ public final class LauncherActivity extends Activity {
         log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Build or start the game first."); return; }
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+            pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
         });
+        backUp = new Button(this); backUp.setText("Back up saves"); backUp.setAllCaps(false); view.addView(backUp);
+        backUp.setOnClickListener(v -> {
+            if (!saveFolder(this).isDirectory()) { message("No saves yet", "Start a game first."); return; }
+            pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "toycommander-saves.zip"), BACK_UP);
+        });
+        restore = new Button(this); restore.setText("Restore saves"); restore.setAllCaps(false); view.addView(restore);
+        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Restore saves")
+            .setMessage("Replace both games' saves and settings on this device with those in a zip made by \"Back up saves\"?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose zip", (dialog, which) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), RESTORE)).show());
+        // A game's disc copy and build take gigabytes: they can be taken off the device, its saves kept.
+        remove = new Button(this); remove.setText("Remove a game from this device…"); remove.setAllCaps(false); view.addView(remove);
+        remove.setOnClickListener(v -> chooseGameToRemove());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // Android 15 draws an app that targets it (targetSdk 35) edge to edge: without the system
@@ -113,10 +129,51 @@ public final class LauncherActivity extends Activity {
     // save_history.cpp), because an Android app can't start its own process again.
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        MAIN.postDelayed(this::tellGameExit, 1000);  // (Android notes a process's end a moment after it)
         if (worker != null || !new File(getFilesDir(), "restart-game").delete()) return;
         String game = getSharedPreferences("launcher", MODE_PRIVATE).getString("last_game", "");
         if (DeviceRecipe.GAMES.contains(game) && DeviceBuild.ready(this, game) && discFile(this, game).isFile()
             && VulkanSupport.enough(vulkanVersion())) startGame(game);
+    }
+    // A game that has just stopped by itself, said once.
+    private void tellGameExit() {
+        if (!resumed || worker != null) return;
+        java.util.List<ApplicationExitInfo> runs = GameExit.last(this);
+        if (runs.isEmpty()) return;
+        ApplicationExitInfo run = runs.get(0);
+        android.content.SharedPreferences seen = getSharedPreferences("launcher", MODE_PRIVATE);
+        if (run.getTimestamp() <= seen.getLong("exit", 0)) return;
+        seen.edit().putLong("exit", run.getTimestamp()).apply();
+        String text = GameExit.text(run.getReason(), run.getStatus(), run.getImportance());
+        if (!text.isEmpty() && System.currentTimeMillis() - run.getTimestamp() < 10 * 60 * 1000) message("The game stopped", text);
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+    // What a backup holds (SaveArchive leaves some of it out), and the saves a restore replaced, for its Undo.
+    private static File saveFolder(Context c) { return new File(c.getFilesDir(), "qilin"); }
+    private static File replacedSaves(Context c) { return new File(c.getFilesDir(), "saves-before-restore.zip"); }
+    private void restored() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this).setTitle("Saves restored").setMessage("The games use them the next time they start.")
+            .setPositiveButton("OK", null).setNegativeButton("Undo", (dialog, which) -> {
+                try (InputStream in = new FileInputStream(replacedSaves(this))) {
+                    SaveArchive.restore(in, getFilesDir().toPath());
+                    message("Undone", "The saves from before are back.");
+                } catch (java.io.IOException e) {
+                    message("Could not undo", DiscSheets.describe(e));
+                }
+            }).show();
+    }
+    // The system's file picker; a device without one (some TV boxes, a stripped-down system) says so.
+    private void pick(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException e) {
+            message("No file picker", "This device has no app for choosing files. Install a file manager, then try again.");
+        }
     }
     private void selfTest() {
         Context app = getApplicationContext();
@@ -143,6 +200,9 @@ public final class LauncherActivity extends Activity {
     private static LauncherActivity current;
     private static Thread worker;
     private static String workerStatus, doneStatus, pendingTitle, pendingText;
+    private static final java.util.Set<String> LONG_WORK = java.util.Set.of("disc-copy", "device-build");
+    private static boolean askedNotifications;
+    private boolean resumed;
 
     interface Work {
         void run() throws Exception;
@@ -153,6 +213,7 @@ public final class LauncherActivity extends Activity {
     private static void progress(String text) {
         post(() -> {
             workerStatus = text;
+            if (worker != null) WorkService.progress(text);
             if (current != null && worker != null) current.status.setText(text);
         });
     }
@@ -175,6 +236,7 @@ public final class LauncherActivity extends Activity {
             post(() -> {
                 worker = null;
                 workerStatus = null;
+                WorkService.stop();
                 if (wasStopped) doneStatus = "Stopped.";
                 if (shownTitle != null) { pendingTitle = shownTitle; pendingText = shownText; }
                 if (current != null) current.update();
@@ -183,6 +245,17 @@ public final class LauncherActivity extends Activity {
         worker = thread;
         workerStatus = null;
         doneStatus = null;
+        if (LONG_WORK.contains(name)) {
+            // Android 13 shows the work's notification only once the player allows it: asked once a launch.
+            if (!askedNotifications && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                askedNotifications = true;
+                requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, NOTIFICATIONS);
+            }
+            // The work goes on with the player in another app (or the screen off): WorkService keeps the
+            // process from being ended as an idle background app's would be.
+            WorkService.start(this, "");
+        }
         update();
         thread.start();
     }
@@ -205,6 +278,10 @@ public final class LauncherActivity extends Activity {
     private void update() {
         boolean busy = worker != null;
         choose.setEnabled(!busy); chooseFolder.setEnabled(!busy); log.setEnabled(!busy);
+        backUp.setEnabled(!busy); restore.setEnabled(!busy); remove.setEnabled(!busy);
+        // A copy or build takes minutes with nothing touched: the screen kept on, where the device would lock.
+        if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         stop.setVisibility(busy ? android.view.View.VISIBLE : android.view.View.GONE);
         stop.setEnabled(busy && !worker.isInterrupted());
         if (busy) {
@@ -225,6 +302,7 @@ public final class LauncherActivity extends Activity {
             play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
             play.setEnabled(VulkanSupport.enough(vulkan) && has);
         }
+        remove.setVisibility(imported > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
         status.setText(!VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
             : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
         choose.setText(imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)");
@@ -253,6 +331,31 @@ public final class LauncherActivity extends Activity {
             });
         });
     }
+    private void chooseGameToRemove() {
+        if (worker != null) return;
+        java.util.List<String> present = new java.util.ArrayList<>();
+        for (String game : DeviceRecipe.GAMES) if (discFile(this, game).isFile()) present.add(game);
+        if (present.isEmpty()) return;
+        if (present.size() == 1) { confirmRemove(present.get(0)); return; }
+        String[] titles = new String[present.size()];
+        for (int i = 0; i < titles.length; ++i) titles[i] = DeviceRecipe.title(present.get(i));
+        new AlertDialog.Builder(this).setTitle("Remove which game?")
+            .setItems(titles, (d, which) -> confirmRemove(present.get(which))).setNegativeButton("Cancel", null).show();
+    }
+    private void confirmRemove(String game) {
+        new AlertDialog.Builder(this).setTitle("Remove " + DeviceRecipe.title(game) + "?")
+            .setMessage("Its disc copy and build are taken off this device. Its saves are kept: add the disc again to play on where you were.")
+            .setPositiveButton("Remove", (d, which) -> removeGame(game)).setNegativeButton("Cancel", null).show();
+    }
+    private void removeGame(String game) {
+        if (worker != null) return;
+        Context app = getApplicationContext();
+        work("game-removal", "Could not remove the game", () -> {
+            progress("Removing " + DeviceRecipe.title(game) + "…");
+            if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
+            DeviceBuild.removeGame(app, game, importDestination(app, game));
+        });
+    }
     private void message(String title, String text) {
         // A build or copy finishing after this screen was recreated (a font size, display size or
         // language change) or closed: a dialog on it would crash the app.
@@ -278,13 +381,38 @@ public final class LauncherActivity extends Activity {
             });
             return;
         }
+        if (request == BACK_UP) {
+            work("saves-backup", "Could not back up the saves", () -> {
+                progress("Backing up saves…");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) throw new java.io.IOException("Cannot write the saves' file.");
+                    SaveArchive.write(saveFolder(app), out);
+                }
+                post(() -> doneStatus = "Saves backed up.");
+            });
+            return;
+        }
+        if (request == RESTORE) {
+            work("saves-restore", "Could not restore the saves", () -> {
+                progress("Restoring saves…");
+                // (A game still ending writes its saves last: they would replace the restored ones.)
+                if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
+                try (OutputStream out = new FileOutputStream(replacedSaves(app))) { SaveArchive.write(saveFolder(app), out); }
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) throw new java.io.IOException("Cannot read the saves' file.");
+                    SaveArchive.restore(in, app.getFilesDir().toPath());
+                }
+                post(() -> { if (current != null) current.restored(); });
+            });
+            return;
+        }
         if (request != IMPORT && request != IMPORT_FOLDER) return;
         work("disc-copy", "Could not complete the copy", () -> {
             progress("Copying disc image…");
             String game;
             if (request == IMPORT_FOLDER) {
                 game = DeviceBuild.importDisc(app, incoming(app), g -> importDestination(app, g), "disc.importing", temporary -> {
-                    DiscSet.copyFolder(resolver, uri, temporary, (copied, total) ->
+                    DiscSet.copyFolder(app, uri, temporary, (copied, total) ->
                         progress("Preparing your game… " + DiscSheets.copied(copied, total)));
                     progress("Checking which game it is…");
                     return DiscSet.image(temporary);
@@ -294,8 +422,9 @@ public final class LauncherActivity extends Activity {
                     if (!folder.mkdir()) throw new java.io.IOException("Cannot create the game folder.");
                     File temporary = new File(folder, "disc.chd");
                     long total = size(resolver, uri);
-                    String shortfall = DiscSheets.spaceShortfall(total, folder.getUsableSpace());
+                    String shortfall = DiscSheets.spaceShortfall(total, DeviceBuild.freeSpace(app, folder));
                     if (shortfall != null) throw new java.io.IOException(shortfall);
+                    if (total > 0) DeviceBuild.makeRoom(app, folder, total);
                     try (InputStream in = resolver.openInputStream(uri);
                          OutputStream out = new FileOutputStream(temporary)) {
                         if (in == null) throw new java.io.IOException("Cannot open the selected file.");

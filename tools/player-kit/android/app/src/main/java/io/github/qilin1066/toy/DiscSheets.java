@@ -467,6 +467,10 @@ final class DiscSheets {
         return Math.max(1, jobs);
     }
 
+    // Whether a program's exit code says a signal ended it (128 + its number, as Process reports it): with several
+    // compilers running, most likely Android, short of memory. Its file is compiled again on its own.
+    static boolean killed(int code) { return code > 128 && code < 160; }
+
     // Null when `needed` bytes fit in `usable` with room to spare (64 MB for the build's own
     // files beside it); otherwise what to tell the player.
     static String spaceShortfall(long needed, long usable) {

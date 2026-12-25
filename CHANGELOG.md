@@ -13,6 +13,12 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - A slow or sleeping drive, or a .chd's decompression, no longer holds up the picture and the sound at every read: the disc is read ahead on a thread of its own.
 - The Windows download is started on Windows before it is released, and each game can use folders deeper than 260 characters where Windows allows it. The Mac app tells Finder which macOS it needs (14.5), so an older one says so before you start.
 - The downloads' README says what to do about Windows 11's Smart App Control, drives formatted as FAT, a controller Linux doesn't find, and how to set the games up on a Steam Deck (not tried on one yet).
+- Android: "Back up saves" and "Restore saves" in the app write and read a zip of both games' memory cards, flash memory, earlier saves and settings, for a new phone or before uninstalling; a restore can be undone.
+- Android: copying a disc and building go on with the screen off or another app open, with a notification saying how far they are; Android could end them halfway.
+- Android: what a build has compiled is kept, so a stopped build goes on where it was and an update compiles only what changed. A file whose compiler Android ended for want of memory is compiled again on its own.
+- Android: when a game stopped with an error or for want of memory, the app says so when you are back in it.
+- Android: "Remove a game from this device" frees its disc copy and build, gigabytes; its saves stay.
+- Android: a cloud folder still loading is waited for instead of being read half; room Android can free itself counts as free; a device without a file picker is told so. A controller's rumble has the permission it needs.
 - F12 saves the picture as a PNG in `screenshots/` in the data folder, unless F12 is one of your controls.
 - The window opens where and as large as you left it (maximized too), always within the screen, and can't be made too small to use.
 - After the computer has slept the game waits, its settings open (Game page: *Pause when the computer sleeps*, on). Off unless you tick them: pause when another window has the focus, and when a playing controller is disconnected.

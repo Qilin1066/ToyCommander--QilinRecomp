@@ -1,6 +1,7 @@
 package io.github.qilin1066.toy;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import java.io.File;
@@ -47,7 +48,8 @@ final class DiscSet {
     }
 
     // Copies the folder's disc into target (a new directory) and returns the bytes copied.
-    static long copyFolder(ContentResolver resolver, Uri tree, File target, Progress progress) throws IOException {
+    static long copyFolder(Context context, Uri tree, File target, Progress progress) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
         String root = DocumentsContract.getTreeDocumentId(tree);
         List<DocumentTree.Entry> top = DocumentTree.children(resolver, tree, root, true, true);
         List<DocumentTree.Entry> sheets = new ArrayList<>();
@@ -106,8 +108,9 @@ final class DiscSet {
         for (DocumentTree.Entry entry : copy) total = entry.size < 0 || total < 0 ? -1 : total + entry.size;
         // Too little space said before the copy, not as "No space left on device" gigabytes into it.
         File parent = target.getAbsoluteFile().getParentFile();
-        String shortfall = parent != null ? DiscSheets.spaceShortfall(total, parent.getUsableSpace()) : null;
+        String shortfall = parent != null ? DiscSheets.spaceShortfall(total, DeviceBuild.freeSpace(context, parent)) : null;
         if (shortfall != null) throw new IOException(shortfall);
+        if (parent != null && total > 0) DeviceBuild.makeRoom(context, parent, total);
         Files.createDirectory(target.toPath());
         byte[] buffer = new byte[1024 * 1024];
         long copied = 0;

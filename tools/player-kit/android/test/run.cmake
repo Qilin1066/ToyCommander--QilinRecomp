@@ -4,7 +4,10 @@ set(app "${SOURCE}/tools/player-kit/android/app/src/main/java/io/github/qilin106
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 execute_process(COMMAND "${JAVAC}" -encoding UTF-8 -Xlint:all -Werror -d "${OUT}"
-                        "${app}/DiscSheets.java" "${app}/VulkanSupport.java" "${SOURCE}/tools/player-kit/android/test/DiscSheetsTest.java"
+                        "${app}/DiscSheets.java" "${app}/VulkanSupport.java" "${app}/SaveArchive.java" "${app}/ObjectCache.java"
+                        "${SOURCE}/tools/player-kit/android/test/DiscSheetsTest.java"
+                        "${SOURCE}/tools/player-kit/android/test/SaveArchiveTest.java"
+                        "${SOURCE}/tools/player-kit/android/test/ObjectCacheTest.java"
                 RESULT_VARIABLE compiled)
 if(NOT compiled EQUAL 0)
     message(FATAL_ERROR "javac failed (${compiled})")
@@ -15,3 +18,10 @@ execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.DiscSheet
 if(NOT ran EQUAL 0)
     message(FATAL_ERROR "DiscSheetsTest failed (${ran})")
 endif()
+foreach(test SaveArchiveTest ObjectCacheTest)
+    file(MAKE_DIRECTORY "${OUT}/${test}")
+    execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.${test} "${OUT}/${test}" RESULT_VARIABLE ran)
+    if(NOT ran EQUAL 0)
+        message(FATAL_ERROR "${test} failed (${ran})")
+    endif()
+endforeach()

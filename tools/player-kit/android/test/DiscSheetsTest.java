@@ -149,6 +149,7 @@ public final class DiscSheetsTest {
         check(DiscSheets.compileJobs(1, 1L << 30) == 1, "1 core, 1 GB");
         check(DiscSheets.compileJobs(4, 16L << 30) == 2, "4 cores");
         check(DiscSheets.compileJobs(16, 64L << 30) == 4, "at most four");
+        check(DiscSheets.killed(137) && !DiscSheets.killed(1) && !DiscSheets.killed(0), "a compiler ended by a signal is told from one that failed");
         // Space: fits with the margin, or a message naming both sizes; an unknown size isn't refused.
         check(DiscSheets.spaceShortfall(1L << 30, 2L << 30) == null, "fits");
         String short_ = DiscSheets.spaceShortfall(1L << 30, 512L << 20);
