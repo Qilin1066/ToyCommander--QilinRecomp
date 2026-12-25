@@ -6,16 +6,16 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
-- The launcher's Update button finishes: the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. The version you have now still does that when it updates to this one: end it (on Windows with Task Manager; restarting the computer does it too), then start the launcher again, and the new version is there.
+- The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.21.0 and 0.21.1 still do that when they update to this version: end the launcher (on Windows with Task Manager; restarting the computer does it too), then start it again, and the new version is there.
 - RecompLauncher shows a copy of Toy Commander (USA) or Toy Racer (Europe) that matches Redump's record (a `.cue` with one `.bin` per track) as verified, and knows both games' saves.
 - Sound on a device of a low rate, above all a Bluetooth headset whose microphone is in use, no longer has false notes and hiss in it: what such a device can't play came back mirrored, as loud as it was. On every other device the sound is exactly as before.
 - The downloads hold the full licence texts of the Vulkan headers, beside the file that only names them.
-- macOS: packaging the app and the iPad app starts as many compilers at once as the Mac has cores, not one for every file.
-- Android: a built game cut short on the storage (a phone that switched off just after the build) no longer counts as ready to play and then never starts: the app offers to build it again, from the files it has. A finished build, and a copied disc before the older copy goes, is now on the storage for certain.
+- Android: a phone whose battery ends, or that restarts, just after the game was built or copied no longer leaves half a game that counts as ready and ends as it starts. The app sees that it isn't whole and offers to build it.
 - Android: when the device runs short of memory and Android ends the recompiler or the linker, that step starts again by itself, twice at most, where the whole build stopped. If it still doesn't fit, the message says so instead of "failed (137)".
 - Android: a build or a copy that was cut off with the app is told the next time you open it, and what to do.
 - Android: a notification says when a build or a copy has ended while you are in another app, or why it failed.
 - Windows: a disc given as a `.gdi` or `.cue` in a folder with a very long path is read. Its track files were said not to open, though they were there.
+- Windows: a saved copy of the memory card can be restored where you have put the data folder very deep inside others (paths of more than 260 characters). The game said it couldn't look at the copy, and the save stayed as it was.
 
 ## [0.21.1] - 2026-12-25
 
