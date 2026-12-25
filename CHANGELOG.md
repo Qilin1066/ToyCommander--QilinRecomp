@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- The folder of an update that was cut off (over 1 GB, beside the game's) goes at a later start, once the game's own files are whole. It stayed for good.
 - An update that is cut off (the power, Task Manager) always leaves a "Play ..." file to start. In one short moment there was none.
 - The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.21.0 and 0.21.1 still do that when they update to this version: end the launcher (on Windows with Task Manager; restarting the computer does it too), then start it again, and the new version is there.
 - RecompLauncher shows a copy of Toy Commander (USA) or Toy Racer (Europe) that matches Redump's record (a `.cue` with one `.bin` per track) as verified, and knows both games' saves.

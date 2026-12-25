@@ -13,6 +13,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <source_location>
 #include <string>
 #include <string_view>
@@ -52,6 +53,12 @@ void check(bool ok, std::string_view message, std::source_location at = std::sou
 void put(const fs::path& p, std::string_view text) {
     fs::create_directories(p.parent_path());
     std::ofstream(p, std::ios::binary) << text;
+}
+
+// (Windows answers "access denied" for a file on its way out, which exists() without an error code throws.)
+bool there(const fs::path& p) {
+    std::error_code ec;
+    return fs::symlink_status(p, ec).type() != fs::file_type::not_found;
 }
 
 std::string play(std::string_view title) { return "Play " + std::string(title) + std::string(executable_suffix()); }
@@ -212,8 +219,8 @@ int update_swap_test(const fs::path& root) {
         check(fs::exists(old), "the old launcher isn't aside");
         swap.check_tidy();
         clean_after_update(updated);
-        for (int i = 0; i < 150 && fs::exists(old); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        check(!fs::exists(old), "the next start left the old launcher");
+        for (int i = 0; i < 150 && there(old); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        check(!there(old), "the next start left the old launcher");
         check(contents(updated.top) == contents(swap.next(title)), "an updated folder isn't the new version, whole");
     }
 
@@ -357,6 +364,8 @@ int update_swap_test(const fs::path& root) {
                         if (name.ends_with(".old") || name.ends_with(".qilin-new")) return true;
                         if (name.starts_with("Play ") && entry.path() != launcher) ++launchers;
                     }
+                    for (const auto& entry : fs::directory_iterator(swap.place()))
+                        if (entry.path() != kit.top) return true;  // the update's own folder, over 1 GB of a real one
                     // (Started by a stand-in's name, the launcher's own is there again too; the next start leaves one.)
                     const bool stand_in = show(launcher.filename()).find(".qilin-next") != std::string::npos;
                     return stand_in ? launchers != 1 : launchers > (way.title == "Test" ? 0 : 1);
@@ -371,6 +380,28 @@ int update_swap_test(const fs::path& root) {
             fs::remove_all(state);
         }
         check(steps >= 5, which + ": only " + std::to_string(steps) + " steps");
+    }
+    // An update's folder that holds something the player may need stays.
+    for (const std::string_view way : {"a file of the kit is missing", "kept for another reason", "in use"}) {
+        const Kit kit = swap.installed();
+        try {
+            (void)swap.update(kit, "Test", {}, nullptr, false, 3);
+        } catch (const Ended&) {
+        }
+        fs::path staging;
+        for (const auto& entry : fs::directory_iterator(swap.place()))
+            if (entry.path() != kit.top) staging = entry.path();
+        check(fs::exists(staging / "previous-kit" / "game.txt") && fs::exists(staging / "KEPT.txt"), "the test's cut-off update left no folder");
+        std::optional<FileLock> held;
+        if (way == "a file of the kit is missing") put(kit.kit / "files.txt", "kit/game.txt\nkit/files.txt\nkit/lib/gone.a\n");
+        else if (way == "in use") held = FileLock::try_hold(staging / "in-use.lock");
+        else put(staging / "KEPT.txt", "The previous licence files couldn't be put back: they are in previous-licenses.\n");
+        // (The clean-up has been through the folder once this is gone.)
+        const fs::path last = kit.top / (play("Test") + ".old");
+        put(last, "old");
+        clean_after_update(kit);
+        for (int i = 0; i < 80 && there(last); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        check(!there(last) && fs::exists(staging / "previous-kit" / "game.txt"), "the previous kit was removed: " + std::string(way));
     }
     {
         // A launcher that runs is replaced in one step, and its other name goes once it has ended.
@@ -395,8 +426,8 @@ int update_swap_test(const fs::path& root) {
             running->wait();
             clean_after_update(kit);
             const fs::path old = kit.top / (play("Test") + ".old");
-            for (int i = 0; i < 80 && fs::exists(old); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            check(!fs::exists(old), "the old launcher stayed after it had ended");
+            for (int i = 0; i < 80 && there(old); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            check(!there(old), "the old launcher stayed after it had ended");
         }
     }
 #endif

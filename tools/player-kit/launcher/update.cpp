@@ -1,6 +1,7 @@
 // The Update button (update.hpp).
 #include "update.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <functional>
@@ -48,6 +49,10 @@ fs::path with_suffix(fs::path p, std::string_view suffix) {
 // it stays for the player.
 constexpr std::string_view kStagingInfix = ".qilin-update-";
 constexpr std::string_view kKeptFile = "KEPT.txt";
+// What it says while the kit and the launcher change places. Only while the folder beside it has no
+// whole kit does it hold the only copy of anything: once it has, a later start removes it (over 1 GB).
+constexpr std::string_view kStoppedPartWay = "An update was stopped part-way: the previous kit is in previous-kit. "
+                                             "Put previous-kit back as the kit folder beside the launcher, or unpack a new download.";
 // Held (platform.hpp's FileLock) by the launcher whose download it is, for as long as it uses the
 // folder: another launcher's cleanup of the same download (another user's, or one with another
 // data folder, whose claim_folder doesn't see this one) leaves such a folder alone. Before, it
@@ -187,6 +192,24 @@ struct ProgressStage {
     explicit ProgressStage(std::atomic<bool>& active) : flag(active) { flag = true; }
     ~ProgressStage() { flag = false; }
 };
+
+// Every file of the kit that the release's list names is there. (The list names the launcher and
+// the licences too, which aren't the kit's.) Without a list nobody can say.
+[[maybe_unused]] bool whole_kit(const fs::path& top, const fs::path& kit) {
+    const auto list = read_file(kit / "files.txt", 64 << 20);
+    if (!list) return false;
+    bool named = false;
+    for (std::string_view rest = *list; !rest.empty();) {
+        const std::size_t end = std::min(rest.find('\n'), rest.size());
+        const std::string_view line = trim(rest.substr(0, end));
+        rest.remove_prefix(std::min(end + 1, rest.size()));
+        if (!line.starts_with("kit/")) continue;
+        named = true;
+        std::error_code ec;
+        if (!fs::is_regular_file(long_path(top / from_utf8(line)), ec)) return false;
+    }
+    return named;
+}
 
 // Moves `from` to `to`; on a failure, says so. A rename on Windows fails for
 // a moment while a virus scanner or the search indexer holds a file in the
@@ -578,8 +601,7 @@ std::expected<fs::path, std::string> install_update(const Kit& kit, const Releas
     // Marked as kept until the swap is done: a launcher ended between these moves (power
     // lost, Task Manager) left the only copy of the old kit here, and the next start
     // removed it as a stale download.
-    keep_staging(staging, "An update was stopped part-way: the previous kit is in previous-kit. "
-                          "Put previous-kit back as the kit folder beside the launcher, or unpack a new download.");
+    keep_staging(staging, kStoppedPartWay);
     const auto step = [&] {
         if (progress.after_step) progress.after_step();
     };
@@ -764,8 +786,15 @@ void clean_after_update(const Kit& kit) {
                             continue;
                         std::error_code kept_error;
                         if (fs::symlink_status(long_path(sibling / from_utf8(kKeptFile)), kept_error).type() != fs::file_type::not_found ||
-                            (kept_error && kept_error != std::errc::no_such_file_or_directory))
+                            (kept_error && kept_error != std::errc::no_such_file_or_directory)) {
+#if defined(__APPLE__)
                             continue;
+#else
+                            // Kept for the player, but for one of an update cut short whose folder is whole again.
+                            const auto why = read_file(sibling / from_utf8(kKeptFile), 4096);
+                            if (!why || trim(*why) != kStoppedPartWay || !whole_kit(top, live_kit)) continue;
+#endif
+                        }
 #if defined(__APPLE__)
                         if (may_hold_mount(sibling)) continue;
 #endif
