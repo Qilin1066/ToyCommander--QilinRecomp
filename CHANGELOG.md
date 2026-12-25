@@ -14,7 +14,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Turning vsync on in full screen picks the even refresh rate at once, not only after leaving full screen.
 - A slow or sleeping drive, or a .chd's decompression, no longer holds up the picture and the sound at every read: the disc is read ahead on a thread of its own.
 - The Windows download is started on Windows before it is released, and each game can use folders deeper than 260 characters where Windows allows it. The Mac app tells Finder which macOS it needs (14.5), so an older one says so before you start.
-- The downloads' README says what to do about Windows 11's Smart App Control, drives formatted as FAT, a controller Linux doesn't find, and how to set the games up on a Steam Deck (not tried on one yet).
+- The downloads' README says what to do about Windows 11's Smart App Control, drives formatted as FAT, a controller Linux doesn't find, and how to set the games up on a Steam Deck.
 - Android: "Back up saves" and "Restore saves" in the app write and read a zip of both games' memory cards, flash memory, earlier saves and settings, for a new phone or before uninstalling; a restore can be undone.
 - Android: copying a disc and building go on with the screen off or another app open, with a notification saying how far they are; Android could end them halfway.
 - Android: what a build has compiled is kept, so a stopped build goes on where it was and an update compiles only what changed. A file whose compiler Android ended for want of memory is compiled again on its own.
