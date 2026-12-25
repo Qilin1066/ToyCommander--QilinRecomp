@@ -1,3 +1,4 @@
+#include "disc_track_path.hpp"
 #include "gdrom.hpp"
 #include <array>
 #include <cstring>
@@ -6,6 +7,7 @@
 #include <fstream>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 namespace {
 
@@ -153,6 +155,47 @@ unsigned check_iso(const std::filesystem::path& root) {
     }
     return failed;
 }
+
+#if defined(_WIN32)
+// A disc in a folder too deep for Windows' 260 characters, given as the launcher gives it
+// (\\?\C:\...): the tracks beside a .gdi and a .cue are found and read.
+unsigned check_deep(const std::filesystem::path& root, const std::string& gdi, const std::string& cue) {
+    namespace fs = std::filesystem;
+    unsigned failed = 0;
+    const auto wrong = [&](const std::string& what) {
+        ++failed;
+        std::fprintf(stderr, "FAIL deep folder: %s\n", what.c_str());
+    };
+    if (qilin::keep_long_form(L"\\\\?\\C:\\a", L"C:\\a\\one.bin") != fs::path(L"\\\\?\\C:\\a\\one.bin") ||
+        qilin::keep_long_form(L"\\\\?\\UNC\\pc\\discs", L"\\\\pc\\discs\\one.bin") != fs::path(L"\\\\?\\UNC\\pc\\discs\\one.bin") ||
+        qilin::keep_long_form(L"\\\\?\\C:\\a", L"\\\\?\\C:\\a\\one.bin") != fs::path(L"\\\\?\\C:\\a\\one.bin") ||
+        qilin::keep_long_form(L"C:\\a", L"C:\\a\\one.bin") != fs::path(L"C:\\a\\one.bin"))
+        wrong("a found path's form");
+
+    const fs::path top = fs::path(L"\\\\?\\" + root.native()) / "deep";
+    struct Cleanup { fs::path top; ~Cleanup() { std::error_code ec; fs::remove_all(top, ec); } } cleanup{top};
+    fs::path folder = top;
+    std::error_code ec;
+    fs::create_directory(folder, ec);
+    while (!ec && folder.native().size() < 300) {
+        folder /= std::string(40, 'd');
+        fs::create_directory(folder, ec);
+    }
+    if (ec) {
+        wrong("cannot be made: " + ec.message());
+        return failed;
+    }
+    for (const char* name : {"one.bin", "two.bin", "three.bin"}) fs::copy_file(root / name, folder / name, ec);
+    for (const auto& [name, text] : {std::pair<const char*, const std::string&>{"disc.gdi", gdi}, {"disc.cue", cue}}) {
+        std::ofstream(folder / name, std::ios::binary) << text;
+        const auto disc = qilin::gdrom::Disc::open(folder / name);
+        std::vector<int16_t> pcm;
+        if (!disc) wrong(std::string(name) + ": " + disc.error());
+        else if (!qilin::gdrom::AudioReader(*disc).read(1, 1, pcm)) wrong(std::string(name) + ": the second track isn't read");
+    }
+    return failed;
+}
+#endif
 
 } // namespace
 
@@ -345,5 +388,8 @@ int main(int argc,char** argv) {
         if (!reader.read(1, 1, pcm) || pcm.empty() || pcm.front() != 22) {++failed;std::fprintf(stderr,"FAIL shared.gdi: the second track's samples\n");}
     }
     failed += check_iso(root);
+#if defined(_WIN32)
+    failed += check_deep(root, gdi, cue);
+#endif
     return failed?1:0;
 }
