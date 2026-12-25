@@ -5,9 +5,9 @@ name: Android app
 on:
   push:
     branches: ['**']
-    paths: ['tools/player-kit/android/**', '.github/workflows/android-java.yml', 'tools/player-kit/launcher/disc_sheet_vectors.txt']
+    paths: ['tools/player-kit/android/**', 'host/tests/android/**', '.github/workflows/android-java.yml', 'tools/player-kit/launcher/disc_sheet_vectors.txt']
   pull_request:
-    paths: ['tools/player-kit/android/**', '.github/workflows/android-java.yml', 'tools/player-kit/launcher/disc_sheet_vectors.txt']
+    paths: ['tools/player-kit/android/**', 'host/tests/android/**', '.github/workflows/android-java.yml', 'tools/player-kit/launcher/disc_sheet_vectors.txt']
 
 permissions:
   contents: read

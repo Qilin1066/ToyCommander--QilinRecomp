@@ -97,7 +97,7 @@ final class DeviceRecipe {
     static void generate(Context context, String game, File disc, Path kit, Path stage, Path output)
             throws IOException, InterruptedException {
         String qilin = DeviceBuild.tool(context, "qilin_lift").getPath();
-        DeviceBuild.run(context, stage, "Game recompiler", List.of(qilin,
-            "lift", disc.getPath(), "--out", output.toString(), "--files", "24", "--unchecked"));
+        DeviceBuild.runAgain(context, stage, "Game recompiler", List.of(qilin,
+            "lift", disc.getPath(), "--out", output.toString(), "--files", "24", "--unchecked"), output);
     }
 }
