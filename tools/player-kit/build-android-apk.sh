@@ -32,7 +32,7 @@ here=$root/tools/player-kit
 builds=${QILIN_ANDROID_BUILD:-$root/build-android}
 
 # This project's part: the games' archives, the runtime they share and the programs the APK carries.
-kit_targets="toycommander_kit toyracer_kit qilin"
+kit_targets="toycommander_kit toyracer_kit qilin toycommander_android_link_check toyracer_android_link_check"
 
 . "$here/games.sh"
 case $version in
@@ -49,12 +49,16 @@ build_kit() {
     abi=$1
     build=$builds/$abi
     # shellcheck disable=SC2086
-    cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    "$here/try-again.sh" cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
         -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS
     # shellcheck disable=SC2086
     cmake --build "$build" --target $kit_targets --parallel "$(nproc)"
+    # Each game's library as a phone links it (tools/player-kit/link_check.cpp for the lifted code): one Android can load.
+    for game in $GAMES; do
+        python3 "$here/check-android-libs.py" --ndk "$ANDROID_NDK" --abi "$abi" "$build/lib${game}_android_link_check.so"
+    done
     rm -rf "$stage/licences-$abi"
     add_licences "$stage/licences-$abi" "$build" "$root"
 }
@@ -73,7 +77,7 @@ build_apk() {
     fi
     cp "$build/_deps/sdl3-src/android-project/gradlew" "$project/"
     chmod +x "$project/gradlew"
-    (cd "$project" && ./gradlew --no-daemon --max-workers 2 -PqilinVersion="$version" -PqilinVersionCode="$code" \
+    (cd "$project" && "$here/try-again.sh" ./gradlew --no-daemon --max-workers 2 -PqilinVersion="$version" -PqilinVersionCode="$code" \
         -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" -PqilinTitle="$TITLE" "$@")
 }
 

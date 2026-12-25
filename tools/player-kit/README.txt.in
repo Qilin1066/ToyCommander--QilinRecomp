@@ -4,6 +4,13 @@ Unzip the download and open "Play @TITLE@.exe". If
 Windows SmartScreen intervenes, select More info, then Run anyway.
 Windows 10 or 11 x64 and a Vulkan 1.3 driver are required.
 
+If Windows 11's Smart App Control blocks the launcher or a game: it refuses
+programs nobody has signed, this download and the games it builds among
+them, and has no exception for a single one. It can only be turned off as a
+whole (Windows Security, App & browser control). It protects the whole
+computer, and some versions of Windows can't turn it on again without being
+reset: that is for you to decide.
+
 The data\toycommander and data\toyracer folders beside the launcher
 hold each game's saves, settings, disc choice, logs and build cache.
 To move from a separate release, download this kit manually and copy

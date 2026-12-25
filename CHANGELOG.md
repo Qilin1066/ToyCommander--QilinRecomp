@@ -10,6 +10,9 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Settings menu: "Menu size" (60 to 200%) makes the menu's text larger or smaller, "Picture settings back to the defaults" undoes the Display page's picture settings alone, and "Try it" beside the rumble's strength shakes the controller. Going back to the default controls now asks first, as one press threw away every key and button you had set.
 - A settings file a power cut left empty or full of zeros no longer means starting from the defaults: the last good start's settings are used, and the damaged file is kept beside it.
 - Turning vsync on in full screen picks the even refresh rate at once, not only after leaving full screen.
+- A slow or sleeping drive, or a .chd's decompression, no longer holds up the picture and the sound at every read: the disc is read ahead on a thread of its own.
+- The Windows download is started on Windows before it is released, and each game can use folders deeper than 260 characters where Windows allows it. The Mac app tells Finder which macOS it needs (14.5), so an older one says so before you start.
+- The downloads' README says what to do about Windows 11's Smart App Control, drives formatted as FAT, a controller Linux doesn't find, and how to set the games up on a Steam Deck (not tried on one yet).
 - F12 saves the picture as a PNG in `screenshots/` in the data folder, unless F12 is one of your controls.
 - The window opens where and as large as you left it (maximized too), always within the screen, and can't be made too small to use.
 - After the computer has slept the game waits, its settings open (Game page: *Pause when the computer sleeps*, on). Off unless you tick them: pause when another window has the focus, and when a playing controller is disconnected.

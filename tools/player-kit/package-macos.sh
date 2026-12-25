@@ -53,7 +53,7 @@ kit="$contents/Resources/kit"
 launcher="Play $TITLE"
 
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
+"$here/try-again.sh" cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS ${CMAKE_EXTRA:-}
 build_desktop_kit "$build" "$contents/Resources"
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
@@ -107,7 +107,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.3</string>
+	<string>$MACOS_MINIMUM</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

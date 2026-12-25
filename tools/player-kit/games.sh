@@ -1,5 +1,8 @@
 # Shared metadata and kit layout. The release identity is separate from each
 # title's build and save paths.
+# The oldest macOS the download is for, which the README names and Finder checks (Info.plist): that of the
+# command line tools the game is compiled with (Xcode 16's). check-macos.sh sees that no part needs a newer one.
+MACOS_MINIMUM=14.5
 . "$here/../game.conf"
 
 game_list() { printf '%s\n' $GAMES | paste -sd ';' - | sed 's/;/; /g'; }
@@ -15,7 +18,8 @@ build_desktop_kit() (
 
 # The download READMEs share the release title and requirements.
 fill() {
-    sed -e "s|@TITLE@|$TITLE|g" -e "s|@REPO@|$REPO|g" -e "s|@RELEASE@|$RELEASE|g" "$1"
+    sed -e "s|@TITLE@|$TITLE|g" -e "s|@REPO@|$REPO|g" -e "s|@RELEASE@|$RELEASE|g" \
+        -e "s|@MACOS_MINIMUM@|$MACOS_MINIMUM|g" "$1"
 }
 
 # The licences of what every download holds, by component, into <lic>

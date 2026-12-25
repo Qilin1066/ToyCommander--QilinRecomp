@@ -1,8 +1,8 @@
 @TITLE@ QilinRecomp
 
 Open the disk image and drag "@TITLE@.app" to
-Applications. The app supports Apple silicon and Intel Macs. If macOS
-blocks it, open System Settings > Privacy & Security, select Open Anyway
+Applications. It needs macOS @MACOS_MINIMUM@ (Sonoma) or newer, on an Apple
+silicon or Intel Mac. If macOS blocks it, open System Settings > Privacy & Security, select Open Anyway
 and confirm. The launcher offers to install Apple's Command Line Tools
 if they are missing.
 

@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
 
 #include "build.hpp"
 #include "chain.hpp"
@@ -15,6 +19,7 @@
 #include "heap.hpp"
 #include "library.hpp"
 #include "memory.hpp"
+#include "read_ahead.hpp"
 #include "rtc.hpp"
 #include "system.hpp"
 #include "threads.hpp"
@@ -296,6 +301,35 @@ void test_library() {
     CHECK(rt::ld32(kTo) == 3);
 }
 
+// The disc's next sectors read ahead: what is ready is given, a part too; a failure is given as nothing,
+// and not tried again until another place is asked for.
+void test_read_ahead() {
+    using shinobi::ReadAhead;
+    std::atomic<int> reads{0}, bad{0};
+    ReadAhead ahead([&](uint32_t sector, uint32_t count, uint8_t* out) {
+        ++reads;
+        if (sector >= 9000) return ++bad, false;
+        for (uint32_t k = 0; k < count; ++k) std::memset(out + size_t{k} * ReadAhead::kSector, int((sector + k) & 0xFF), ReadAhead::kSector);
+        return true;
+    });
+    std::vector<uint8_t> out(size_t{8} * ReadAhead::kSector);
+    CHECK(ahead.copy(100, 4, out.data()) == 0);  // nothing is ready before it is asked for
+    ahead.request(100, 6);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    uint32_t got = 0;
+    while ((got = ahead.copy(100, 4, out.data())) == 0 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(got == 4 && out[0] == 100 && out[size_t{4} * ReadAhead::kSector - 1] == 103);  // the sectors asked for
+    CHECK(ahead.copy(104, 8, out.data()) == 2 && out[0] == 104 && out[ReadAhead::kSector] == 105);  // as many as are ready
+    CHECK(ahead.copy(106, 1, out.data()) == 0 && ahead.copy(99, 1, out.data()) == 0);  // none outside them
+    ahead.request(102, 8);
+    CHECK(ahead.copy(102, 1, out.data()) == 1 && reads == 1);  // what is ready isn't read again
+    ahead.request(9000, 4);
+    while (bad == 0 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ahead.request(9001, 4);
+    CHECK(ahead.copy(9000, 1, out.data()) == 0 && bad == 1);  // a failed read gives nothing and isn't tried again there
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +354,7 @@ int main() {
     test_clock();
     test_scheduler();
     test_gdrom();
+    test_read_ahead();
     test_library();
     if (g_failures) {
         std::fprintf(stderr, "shinobi_test: %d failed\n", g_failures);

@@ -2,16 +2,21 @@
 
 #include "build.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <exception>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "chain.hpp"
 #include "gdrom.hpp"
 #include "guest.hpp"
+#include "read_ahead.hpp"
 #include "sound.hpp"
 #include "system.hpp"
 
@@ -73,6 +78,8 @@ constexpr uint32_t kFrameOffset = 150;
 // twice, and the buffer kept the largest request's size, megabytes, for the
 // rest of the run.)
 std::optional<qilin::gdrom::DataReader> g_reader;
+std::unique_ptr<ReadAhead> g_ahead;  // null before the first read, or where it can't start
+bool g_ahead_tried = false;
 
 // A disc image that can't be read mid-game (a track file moved, deleted or damaged since the
 // start, a drive unplugged): what went wrong, and what the player can do about it.
@@ -80,6 +87,31 @@ std::optional<qilin::gdrom::DataReader> g_reader;
     rt::fatal("the disc image can't be read (%s). Check that its files are all still there and "
               "readable (a .cue's or .gdi's track files beside it), then start the game again.",
               error.c_str());
+}
+
+// `count` sectors to `out`: what was read ahead is copied, the rest read now, and what follows asked
+// for ahead of the game's next request.
+void read_disc(uint32_t sector, uint32_t count, std::span<uint8_t> out) {
+    const uint32_t had = g_ahead ? g_ahead->copy(sector, count, out.data()) : 0;
+    if (had < count)
+        if (auto r = g_reader->read(sector + had, count - had, out.subspan(size_t{had} * ReadAhead::kSector)); !r) unreadable(r.error());
+    if (!std::exchange(g_ahead_tried, true)) {
+        try {
+            // (A disc and a reader of its own: files, and a .chd's decompression.)
+            struct Own {
+                explicit Own(const qilin::gdrom::Disc& of) : disc(of), reader(disc) {}
+                qilin::gdrom::Disc disc;
+                qilin::gdrom::DataReader reader;
+            };
+            g_ahead = std::make_unique<ReadAhead>([own = std::make_shared<Own>(*g_disc)](uint32_t from, uint32_t sectors, uint8_t* to) {
+                return own->reader.read(from, sectors, {to, size_t{sectors} * ReadAhead::kSector}).has_value();
+            });
+        } catch (const std::exception& e) {
+            rt::log("gdrom: the disc's read-ahead can't start (%s): it is read as the game asks", e.what());
+        }
+    }
+    // (At least 128 KB: the games read a file's head, then the rest.)
+    if (g_ahead) g_ahead->request(sector + count, std::max(count, 64u));
 }
 
 uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
@@ -94,11 +126,11 @@ uint32_t read_sectors(uint32_t frame, uint32_t count, uint32_t to) {
     if (!g_reader) g_reader.emplace(*g_disc);
     if (rt::in_ram(to, bytes)) {
         rt::check(to, bytes);
-        if (auto r = g_reader->read(frame - kFrameOffset, count, std::span(rt::g_mem + to, bytes)); !r) unreadable(r.error());
+        read_disc(frame - kFrameOffset, count, std::span(rt::g_mem + to, bytes));
         return bytes;
     }
     std::vector<uint8_t> sectors(bytes);
-    if (auto r = g_reader->read(frame - kFrameOffset, count, sectors); !r) unreadable(r.error());
+    read_disc(frame - kFrameOffset, count, sectors);
     for (uint32_t i = 0; i < bytes; i += 4) {
         uint32_t w;
         std::memcpy(&w, sectors.data() + i, 4);
@@ -309,7 +341,7 @@ constexpr rt::Provided kCalls[] = {
 
 }  // namespace
 
-void insert_disc(const qilin::gdrom::Disc& disc) { g_disc = &disc, g_reader.reset(); }
+void insert_disc(const qilin::gdrom::Disc& disc) { g_ahead.reset(), g_ahead_tried = false, g_disc = &disc, g_reader.reset(); }
 
 void provide_gdrom_bios() { rt::provide(kCalls); }
 
