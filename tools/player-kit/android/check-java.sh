@@ -40,6 +40,7 @@ classes="$scratch/out:$jar"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) classes="$(cygpath -m "$scratch/out");$(cygpath -m "$jar")" ;; esac  # Git Bash: a Windows java
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.DiscSheetsTest "$here/../launcher/disc_sheet_vectors.txt"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.SaveArchiveTest
+"${bin}java" -cp "$classes" io.github.qilin1066.toy.LostSourceTest
 mkdir -p "$scratch/objects"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.ObjectCacheTest "$(cd "$scratch/objects" && { pwd -W 2>/dev/null || pwd; })"
 mkdir -p "$scratch/build-out" "$scratch/phones"

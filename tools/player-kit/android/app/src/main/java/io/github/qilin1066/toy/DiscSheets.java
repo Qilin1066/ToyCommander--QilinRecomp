@@ -490,6 +490,7 @@ final class DiscSheets {
 
     // An exception as the player is told it: its message, or its kind where it has none.
     static String describe(Throwable e) {
+        if (LostSource.is(e)) return LostSource.TEXT;
         String text = e.getMessage();
         return text != null && !text.isBlank() ? text : e.toString();
     }

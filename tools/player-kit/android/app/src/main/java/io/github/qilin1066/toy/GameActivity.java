@@ -13,6 +13,10 @@ public final class GameActivity extends SDLActivity {
         return game != null ? game : DeviceRecipe.GAMES.get(0);
     }
 
+    // Opened again from the recent apps after the game was removed, or after an update that needs a new build: there is
+    // nothing to start, and the app's own screen says what to do.
+    private boolean stale;
+
     @Override public void loadLibraries() {
         String library = getMainSharedObject();
         // LauncherActivity starts a game only once the last game's process has ended; should this
@@ -20,9 +24,18 @@ public final class GameActivity extends SDLActivity {
         // finishing, ends the process) instead of loading a second game into it.
         if (loaded != null && !loaded.equals(library))
             throw new UnsatisfiedLinkError("The last game was still closing. Start this one again.");
+        stale = !DeviceBuild.ready(this, game());
+        if (stale) throw new UnsatisfiedLinkError("The game has to be built first.");  // (SDL starts nothing then)
         System.load(library);
         loaded = library;
         nativeSetenv("XDG_DATA_HOME", getFilesDir().getAbsolutePath());
+    }
+
+    @Override protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        if (!stale) return;
+        if (isTaskRoot()) startActivity(new android.content.Intent(this, LauncherActivity.class));
+        finish();
     }
 
     @Override protected String getMainSharedObject() {

@@ -134,6 +134,7 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        leaving = false;
         WorkService.seen(this);
         MAIN.postDelayed(this::tellGameExit, 1000);  // (Android notes a process's end a moment after it)
         if (worker != null || !new File(getFilesDir(), "restart-game").delete()) return;
@@ -208,6 +209,7 @@ public final class LauncherActivity extends Activity {
     private static final java.util.Set<String> LONG_WORK = java.util.Set.of("disc-copy", "device-build");
     private static boolean askedNotifications;
     private boolean resumed;
+    private boolean leaving;  // a game was started and its screen isn't there yet: a second tap ended it again
     // There while a copy or a build is under way (Durable): one the app was ended in is told at the next start.
     private static File underway(Context c) { return new File(c.getFilesDir(), "work-underway"); }
 
@@ -291,6 +293,12 @@ public final class LauncherActivity extends Activity {
         }
         return newest;
     }
+    // The game was built here and its disc's copy is on the shared storage, which Android doesn't give now. The app
+    // asked for the disc again, as if it had never been there.
+    private boolean storageAway() {
+        return getExternalFilesDir(null) == null && DeviceRecipe.GAMES.stream().anyMatch(game -> DeviceBuild.library(this, game).isFile());
+    }
+    static final String STORAGE_AWAY = "The device's storage isn't available right now, and the game is on it. If this stays so, restart the device.";
     private void update() {
         boolean busy = worker != null;
         choose.setEnabled(!busy); chooseFolder.setEnabled(!busy); log.setEnabled(!busy);
@@ -316,11 +324,13 @@ public final class LauncherActivity extends Activity {
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             play.setText((DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game));
-            play.setEnabled(VulkanSupport.enough(vulkan) && has);
+            play.setEnabled(VulkanSupport.enough(vulkan) && has && !leaving);
         }
+        boolean away = imported == 0 && storageAway();
+        if (away) { choose.setEnabled(false); chooseFolder.setEnabled(false); }
         remove.setVisibility(imported > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
         status.setText(!VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
-            : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
+            : away ? STORAGE_AWAY : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game");
         choose.setText(imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)");
         if (doneStatus != null) status.setText(doneStatus);
         if (pendingTitle != null) {
@@ -343,7 +353,9 @@ public final class LauncherActivity extends Activity {
             if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
             // (Only onto the screen still shown: a game doesn't open over whatever the player went to meanwhile.)
             post(() -> {
-                if (current != null) current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game));
+                if (current == null || !current.resumed) return;
+                current.leaving = true;
+                current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game));
             });
         });
     }
