@@ -48,9 +48,9 @@ void hang(uint32_t pc) { throw Stop{Stop::Hang, pc, 0}; }
 // idle_wait's sleep and request_irq_poll's wake (Metropolis Street Racer's
 // scheme): the waiter counts itself, then checks for a pending interrupt
 // under the lock; a requester sets g_irq_pending first and then looks for
-// waiters, so one of the two sees the other and no wake is lost. The wait
-// keeps its 2 ms bound: an idle loop here tests words only interrupt
-// handlers should change, but a bound costs little and covers anything else.
+// waiters, so one of the two sees the other and no wake is lost. In the game
+// the port's own wait takes its place (g_sleep_idle: the interrupt clock's,
+// which is in time for the vertical blank); this one is bound to 2 ms.
 namespace {
 std::mutex g_idle_lock;
 dreamcast::FineCondition g_idle;  // (its timed waits sleep on Windows too)
@@ -60,12 +60,14 @@ std::atomic<unsigned> g_idle_waiters{0};
 void request_irq_poll() {
     if (g_exact_expire) g_exact_expire();
     g_irq_pending.store(true, std::memory_order_seq_cst);
+    if (g_wake_idle) g_wake_idle();
     if (g_idle_waiters.load(std::memory_order_seq_cst) == 0) return;
     { std::lock_guard<std::mutex> held(g_idle_lock); }
     g_idle.notify_all();
 }
 
 void idle_wait() {
+    if (g_sleep_idle) return g_sleep_idle();
     std::unique_lock<std::mutex> held(g_idle_lock);
     g_idle_waiters.fetch_add(1, std::memory_order_seq_cst);
     g_idle.wait_for(held, std::chrono::milliseconds(2), [] { return g_irq_pending.load(std::memory_order_seq_cst); });

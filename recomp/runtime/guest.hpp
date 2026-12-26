@@ -583,12 +583,20 @@ inline void (*g_irq_service)(Context&) = nullptr;
 // service gets. 0 in every other run. Raising something gives the rest up (g_exact_expire).
 inline uint32_t g_exact_left = 0;
 inline void (*g_exact_expire)() = nullptr;
+// How often interrupts were let in, and that number at the last wait's end: a wait sleeps only if none was let in since,
+// that is, since what the loop asks for was last looked at. (One let in by something the loop calls, after its look, was
+// slept over: a whole picture late.) The guest's thread's own.
+inline uint32_t g_irq_served = 0, g_idle_seen = 0;
+// How the port sleeps until something is pending, and wakes that sleeper (InterruptClock); none: a plain wait.
+inline void (*g_sleep_idle)() = nullptr;
+inline void (*g_wake_idle)() = nullptr;
 inline void poll_irq(Context& c, uint32_t r15) {
     if (g_exact_left > 1) {
         --g_exact_left;
         return;
     }
     g_irq_pending.store(false, std::memory_order_relaxed);
+    ++g_irq_served;
     if (!g_irq_service) return;
     const Context saved = c;
     c.r[15] = r15;
@@ -603,8 +611,8 @@ inline void poll_irq(Context& c, uint32_t r15) {
 // Ask the guest thread to service interrupts at its next poll, from any
 // thread, and wake it if it is asleep in idle_wait.
 void request_irq_poll();
-// Sleeps until an interrupt is requested, or 2 ms at most (a bound, should
-// anything a waiting loop tests change some other way).
+// Sleeps until an interrupt is requested (g_sleep_idle; 2 ms at most without
+// one).
 void idle_wait();
 // The backward branch of a loop that only waits for an interrupt (the
 // layout's IdleLoop, `branch`): while none is pending and the idle callback
@@ -613,9 +621,10 @@ void idle_wait();
 // again. The guest sees what it would have: nothing it tests changes until
 // an interrupt, which is then taken as at any backward branch.
 inline void idle_poll(Context& c, uint32_t r15, uint32_t callback) {
-    if (!g_irq_pending.load(std::memory_order_relaxed) && ld16(ld32(callback)) == 0x000Bu) idle_wait();
+    if (g_irq_served == g_idle_seen && !g_irq_pending.load(std::memory_order_relaxed) && ld16(ld32(callback)) == 0x000Bu) idle_wait();
     if (g_exact_left > 1 && ld16(ld32(callback)) == 0x000Bu) g_exact_left = 1;  // (the wait, in an exact run)
     if (g_irq_pending.load(std::memory_order_relaxed)) poll_irq(c, r15);
+    g_idle_seen = g_irq_served;
 }
 #define QILIN_IDLE(r15, callback, branch) ::qilin::rt::idle_poll(c, (r15), (callback))
 

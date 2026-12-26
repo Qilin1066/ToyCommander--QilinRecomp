@@ -329,6 +329,30 @@ void test_idle_wait() {
     rt::g_irq_pending.store(false);
 }
 
+// A wait loop sleeps only if no interrupt was let in since it last looked: what one changed after the look is seen at once.
+void test_idle_after_interrupt() {
+    namespace rt = qilin::rt;
+    static unsigned slept;
+    slept = 0;
+    Context c = fresh();
+    const uint32_t callback = (c.r[15] - 0x400u) & ~3u;  // (free stack: an empty function, and the word that names it)
+    rt::st32(callback, callback + 8);
+    rt::st16(callback + 8, 0x000B);
+    rt::g_irq_pending.store(false);
+    rt::g_idle_seen = rt::g_irq_served;
+    rt::g_sleep_idle = [] { ++slept, rt::g_irq_pending.store(true); };
+    rt::idle_poll(c, c.r[15], callback);
+    eq("a wait sleeps, and lets the interrupt in", slept == 1 && !rt::g_irq_pending.load() ? 1u : 0u, 1u);
+    rt::idle_poll(c, c.r[15], callback);
+    eq("a wait sleeps again", slept == 2 ? 1u : 0u, 1u);
+    rt::poll_irq(c, c.r[15]);  // by something the loop calls
+    rt::idle_poll(c, c.r[15], callback);
+    eq("not after an interrupt it has not looked behind", slept == 2 ? 1u : 0u, 1u);
+    rt::idle_poll(c, c.r[15], callback);
+    eq("then it does", slept == 3 ? 1u : 0u, 1u);
+    rt::g_sleep_idle = nullptr;
+}
+
 // A literal the code rewrites is read from memory, not folded from the image.
 void test_patched_literal() {
     Context c = fresh();
@@ -819,6 +843,7 @@ int main() {
     test_control();
     test_interrupt_poll();
     test_idle_wait();
+    test_idle_after_interrupt();
     test_patched_literal();
     test_stops();
     test_memory();
