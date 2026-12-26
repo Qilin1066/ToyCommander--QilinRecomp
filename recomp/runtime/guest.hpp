@@ -575,7 +575,16 @@ inline void host_fp_setup() {
 inline std::atomic<bool> g_irq_pending{false};
 inline bool g_irq_waiting = false;
 inline void (*g_irq_service)(Context&) = nullptr;
+// An exact run (dreamcast/src/clock.hpp, tests only): g_irq_pending stays set, so that every poll
+// comes to poll_irq and is counted: this many until something is due, the last of which the
+// service gets. 0 in every other run. Raising something gives the rest up (g_exact_expire).
+inline uint32_t g_exact_left = 0;
+inline void (*g_exact_expire)() = nullptr;
 inline void poll_irq(Context& c, uint32_t r15) {
+    if (g_exact_left > 1) {
+        --g_exact_left;
+        return;
+    }
     g_irq_pending.store(false, std::memory_order_relaxed);
     if (!g_irq_service) return;
     const Context saved = c;
@@ -602,6 +611,7 @@ void idle_wait();
 // an interrupt, which is then taken as at any backward branch.
 inline void idle_poll(Context& c, uint32_t r15, uint32_t callback) {
     if (!g_irq_pending.load(std::memory_order_relaxed) && ld16(ld32(callback)) == 0x000Bu) idle_wait();
+    if (g_exact_left > 1 && ld16(ld32(callback)) == 0x000Bu) g_exact_left = 1;  // (the wait, in an exact run)
     if (g_irq_pending.load(std::memory_order_relaxed)) poll_irq(c, r15);
 }
 #define QILIN_IDLE(r15, callback, branch) ::qilin::rt::idle_poll(c, (r15), (callback))
@@ -612,7 +622,7 @@ inline void idle_poll(Context& c, uint32_t r15, uint32_t callback) {
 // follow: stop. T, S, Q and M go to their fields (the lifter does that).
 inline void set_sr(Context& c, uint32_t v, uint32_t pc) {
     if ((v & kSrSystem) != kSrFixed) unsupported(pc, v);
-    if (g_irq_waiting && ((v >> 4) & 15u) < ((c.sr >> 4) & 15u)) g_irq_pending.store(true, std::memory_order_relaxed);
+    if (g_irq_waiting && ((v >> 4) & 15u) < ((c.sr >> 4) & 15u)) request_irq_poll();
     c.sr = v & ~kSrTSQM;
 }
 

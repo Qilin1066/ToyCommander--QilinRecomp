@@ -58,6 +58,7 @@ std::atomic<unsigned> g_idle_waiters{0};
 }  // namespace
 
 void request_irq_poll() {
+    if (g_exact_expire) g_exact_expire();
     g_irq_pending.store(true, std::memory_order_seq_cst);
     if (g_idle_waiters.load(std::memory_order_seq_cst) == 0) return;
     { std::lock_guard<std::mutex> held(g_idle_lock); }

@@ -42,6 +42,7 @@ std::optional<int64_t> fixed_start() {
     using namespace std::chrono;
     static const std::optional<int64_t> start = []() -> std::optional<int64_t> {
         const char* text = std::getenv("QILIN_CLOCK");
+        if ((!text || !*text) && dreamcast::exact_time()) text = "2000-11-30T12:00:00";  // (an exact run: clock.hpp)
         if (!text || !*text) return std::nullopt;
         int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
         char end = 0;
