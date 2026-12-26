@@ -122,6 +122,7 @@ inline constexpr uint32_t kRamLo = 0x8C000000u, kRamBytes = 0x01000000u;
 inline bool in_ram(uint32_t a, uint32_t n) { return n <= kRamBytes && a - kRamLo <= kRamBytes - n; }
 uint32_t bus_read(uint32_t a, unsigned n);
 void bus_write(uint32_t a, uint32_t v, unsigned n);
+void bus_store32(uint32_t a, uint32_t v);
 
 // Each with the base passed in (`mem`: g_mem), as lifted code calls them:
 // it takes g_mem into a local once, on entry. A store through a byte
@@ -162,13 +163,7 @@ inline void st16(uint8_t* mem, uint32_t a, uint32_t v) {
     std::memcpy(mem + a, &h, 2);
 }
 inline void st32(uint8_t* mem, uint32_t a, uint32_t v) {
-    if (!in_ram(a, 4)) [[unlikely]] {
-        // A store queue's word is kept here, not sent through the bus: eight of them make each 32
-        // bytes of what the game draws.
-        if ((a & 0xFC000003u) != 0xE0000000u) return bus_write(a, v, 4);
-        std::memcpy(g_store_queues + (a & 0x3Cu), &v, 4);
-        return;
-    }
+    if (!in_ram(a, 4)) [[unlikely]] return bus_store32(a, v);
     check(a, 4);
     std::memcpy(mem + a, &v, 4);
 }

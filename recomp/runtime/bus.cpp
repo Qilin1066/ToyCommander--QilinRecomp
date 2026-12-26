@@ -148,15 +148,17 @@ void bus_write(uint32_t a, uint32_t v, unsigned n) {
     }
 }
 
+// A word stored outside RAM. The store queues first: eight of these make each 32 bytes of what the
+// game draws. (A call, not inline: the program would be a tenth larger for it.)
+void bus_store32(uint32_t a, uint32_t v) {
+    if ((a & 0xFC000003u) != 0xE0000000u || g_trace) [[unlikely]] return bus_write(a, v, 4);
+    std::memcpy(g_store_queues + (a & 0x3Cu), &v, 4);
+}
+
 void bus_flush_store_queue(uint32_t a, uint32_t pc) {
     const uint8_t* q = g_store_queues + (a & 32u);
     const uint32_t target = store_queue_target(a);
-    if (g_trace) {  // with its words: whole ones are stored without the bus (guest.hpp's st32)
-        uint32_t w[8];
-        std::memcpy(w, q, sizeof w);
-        std::fprintf(stderr, "bus: %08X store queue %u -> %08X: %08X %08X %08X %08X %08X %08X %08X %08X\n", pc, (a >> 5) & 1u, target, w[0], w[1],
-                     w[2], w[3], w[4], w[5], w[6], w[7]);
-    }
+    if (g_trace) std::fprintf(stderr, "bus: %08X store queue %u -> %08X\n", pc, (a >> 5) & 1u, target);
     if (uint8_t* p = ram_view(target, 32)) {
         std::memcpy(p, q, 32);
         return;
