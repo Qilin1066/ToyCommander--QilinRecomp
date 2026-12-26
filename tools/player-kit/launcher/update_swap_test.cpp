@@ -419,6 +419,12 @@ int update_swap_test(const fs::path& root) {
         clean_after_update(kit);
         for (int i = 0; i < 80 && there(last); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         check(!there(last) && fs::exists(staging / "previous-kit" / "game.txt"), "the previous kit was removed: " + std::string(way));
+        // The disk's page names it, and removes it when the player says so: not one in use, nor while a file is missing here.
+        const bool missing = way == "a file of the kit is missing", in_use = way == "in use";
+        check(update_leftovers(kit).size() == (in_use ? 0u : 1u), "what an update left isn't found: " + std::string(way));
+        const std::string problem = remove_update_leftovers(kit);
+        check(problem.empty() == !missing && there(staging) == (missing || in_use), "what an update left: " + std::string(way) + ": " + problem);
+        check(fs::exists(kit.kit / "game.txt") && fs::exists(kit.launcher), "a file of the download went with what an update left");
     }
     {
         // Another launcher is between the two moves of its update: its folder is left alone, and the kit it
