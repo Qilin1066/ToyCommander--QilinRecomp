@@ -103,6 +103,8 @@ void graphics_interrupt(qilin::rt::Context& c) { shinobi::graphics_interrupt(c);
 void system_bus_interrupt(qilin::rt::Context& c) { shinobi::system_bus_interrupt(c); }
 void timer_interrupt(qilin::rt::Context& c, uint32_t intevt) { shinobi::timer_interrupt(c, intevt); }
 void set_console(unsigned language, bool stereo) { shinobi::set_console(language, stereo); }
+// (Its text files: English, French, German and Spanish. A build the port doesn't know may have others.)
+bool has_language(unsigned language) { return !program::unchecked() && language >= 1 && language <= 4; }
 void on_sound_mode(void (*save)(bool stereo)) { shinobi::on_sound_mode(save); }
 // The factor the projection reads (1, or what the screen mode switch, a native, widened it by).
 // (1 for another build: unchecked, the game's places aren't known.)
