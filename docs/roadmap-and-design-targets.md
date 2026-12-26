@@ -75,7 +75,7 @@ All enhancements live behind a settings file (`toycommander.ini`) with presets, 
 Wanted, and what each takes. The shared parts (`host/`, `dreamcast/`) are done once, in Toy Commander, for the three Dreamcast ports:
 
 - **A graphics card that is lost** (a driver update or reset): the game ends with the reason. Going on takes making the device, the display, the menu's pictures and the renderer anew, with the textures taken from the console's memory again (pictures drawn to a texture are lost until drawn again), and a switch that pretends the loss to test it.
-- **Touch controls** on Android and the iPad: one overlay in the shared menu and display, a layout for each game, and an editor or at least a size.
+- ✅ **Touch controls** on Android and the iPad: the Dreamcast controller drawn on the screen (`dreamcast/src/touch_controls.hpp`, drawn by `menu.cpp`), one layout for the four games, with its size, strength and a left-handed one in the settings.
 - **The menu in the player's language**: about 97 texts through a table, and each game's page, in the languages the launcher has; the Android app's own texts moved to `strings.xml` with them.
 - **At most 30 pictures a second while a phone is hot**: the system's thermal state read once a second, and the extra pictures held back while the game keeps its speed.
 - **Brightness, contrast, gamma, saturation and a colour blindness aid**: a term in the shared display's last pass.
