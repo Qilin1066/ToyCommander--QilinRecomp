@@ -76,7 +76,7 @@ Wanted, and what each takes. The shared parts (`host/`, `dreamcast/`) are done o
 
 - **A graphics card that is lost** (a driver update or reset): the game ends with the reason. Going on takes making the device, the display, the menu's pictures and the renderer anew, with the textures taken from the console's memory again (pictures drawn to a texture are lost until drawn again), and a switch that pretends the loss to test it.
 - ✅ **Touch controls** on Android and the iPad: the Dreamcast controller drawn on the screen (`dreamcast/src/touch_controls.hpp`, drawn by `menu.cpp`), one layout for the four games, with its size, strength and a left-handed one in the settings.
-- **The menu in the player's language**: about 97 texts through a table, and each game's page, in the languages the launcher has; the Android app's own texts moved to `strings.xml` with them.
+- ✅ **The settings menu in the player's language** (`dreamcast/src/menu_phrases.inc`; `menu_text.hpp` says how to add a phrase or a language). Left: the Android app's own texts, moved to `strings.xml`.
 - **At most 30 pictures a second while a phone is hot**: the system's thermal state read once a second, and the extra pictures held back while the game keeps its speed.
 - **Brightness, contrast, gamma, saturation and a colour blindness aid**: a term in the shared display's last pass.
 - **Sound**: a night mode, mono for one ear and balance at the end of the mixer; the volume changed over 10 ms instead of in one step; the sound device opened on a thread of its own.
