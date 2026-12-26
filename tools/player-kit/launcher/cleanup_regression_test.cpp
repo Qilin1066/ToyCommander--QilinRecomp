@@ -324,6 +324,12 @@ int main(int argc, char** argv) {
                       !same_or_inside(root / "a disc", real / "disc"),
                   "a folder under another name isn't recognised");
         fs::remove(root / "home", link_error), fs::remove(root / "a disc", link_error);
+#if defined(_WIN32)
+        // The same folder in the form a very deep one has.
+        const fs::path prefixed(L"\\\\?\\" + fs::absolute(real / "discs").make_preferred().native());
+        check(same_or_inside(prefixed / "game", real) && same_or_inside(real / "discs" / "game", prefixed) && same_or_inside(prefixed / "gone", real) && !same_or_inside(prefixed, real / "disc"),
+              "a disc in use given by its long path doesn't count as in its folder");
+#endif
     }
 
     // The player's own folder for the big files: unpacked discs and the object cache move, saves never do.
