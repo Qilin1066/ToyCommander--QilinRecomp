@@ -23,9 +23,11 @@
 #endif
 #include "build.hpp"
 #include "disc_image.hpp"
+#include "disc_sheet.hpp"
 #include "extras.hpp"
 #include "files_folder.hpp"
 #include "folder_list.hpp"
+#include "hash.hpp"
 #include "kit.hpp"
 #include "own_crash.hpp"
 #include "platform.hpp"
@@ -706,6 +708,53 @@ int main(int argc, char** argv) {
             check(!up_to_date(game, "kit", root / "read elsewhere"), "another disc is taken for the one built");
             fs::remove_all(game.work);
         }
+
+#if defined(_WIN32)
+        // A disc in a folder past Windows' 260 characters: a command's path in it, and its track sheet.
+        {
+            fs::path below = root / "below";
+            while (below.native().size() < 270) below /= std::string(40, 'd');
+            fs::create_directories(long_path(below / "sys"));
+            write(long_path(below / "sys" / "main.dol"), "dol");
+            write(long_path(below / "one.bin"), "one");
+            const std::string sheet = "3\n1 0 4 2352 One.bin 0\n2 600 0 2352 one.bin 0\n3 45000 4 2352 one.bin 0\n";
+            write(long_path(below / "disc.gdi"), sheet.c_str());
+            const auto words = expand_command(game, "tool {input}/sys/main.dol --file={input}/sys/main.dol a/b", below);
+            check(words && words->size() == 4 && fs::is_regular_file(from_utf8((*words)[1])) && fs::is_regular_file(from_utf8((*words)[2].substr(7))),
+                  "a file in a very deep folder isn't found by a command");
+            check(words && words->back() == "a/b" && expand_command(game, "tool {input}/x", root)->back() == show(root) + "/x", "another word was changed");
+            const auto track = qilin::disc_sheet::resolve_disc_track_reference(long_path(below), "ONE.BIN");
+            check(track && std::ifstream(*track).good(), "a track in a very deep folder can't be opened");
+            // On a network drive too; one that isn't there is called missing. (Where this computer shares its drives with itself.)
+            const fs::path network = L"\\\\?\\UNC\\localhost\\" + std::wstring(1, below.native()[0]) + L"$" + below.native().substr(2);
+            if (fs::is_directory(network, ec)) {
+                const auto shared = qilin::disc_sheet::resolve_disc_track_reference(network, "ONE.BIN");
+                check(shared && std::ifstream(*shared).good(), "a track in a very deep network folder can't be opened");
+                const auto gone = qilin::disc_sheet::resolve_disc_track_reference(network, "gone.bin");
+                check(!gone && gone.error().ends_with(": missing gone.bin"), "a missing track in a network folder isn't called missing");
+            } else {
+                std::cerr << "(no network path to this computer's own drive: not looked at)\n";
+            }
+            // A sheet's build identity names its tracks by their plain paths, as every launcher before did: else all these games were built again.
+            const fs::path plain = root / "plain";
+            fs::create_directories(plain);
+            write(plain / "one.bin", "one");
+            const std::string cue = "FILE \"one.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n";
+            std::ofstream(plain / "disc.cue", std::ios::binary) << cue;
+            Sha256 expected;
+            const auto add = [&](const std::string& name, const std::string& contents) {
+                expected.add(sha256_hex(name));
+                expected.add(sha256_hex(contents));
+            };
+            expected.add(sha256_hex(show(fs::weakly_canonical(long_path(plain / "disc.cue")))));
+            expected.add(sha256_hex(std::string()));
+            expected.add(sha256_hex(cue));
+            add(show(fs::canonical(plain / "one.bin")), "one");
+            const auto identity = build_input_identity(plain / "disc.cue");
+            check(identity && *identity == expected.hex(), "a sheet's build identity isn't what it was");
+            fs::remove_all(long_path(root / "below"));
+        }
+#endif
 
         // One launcher for a folder: the second is told so.
         check(claim_folder(game) && !claim_folder(game), "two launchers for one folder");

@@ -51,8 +51,9 @@ constexpr std::string_view kStagingInfix = ".qilin-update-";
 constexpr std::string_view kKeptFile = "KEPT.txt";
 // What it says while the kit and the launcher change places. Only while the folder beside it has no
 // whole kit does it hold the only copy of anything: once it has, a later start removes it (over 1 GB).
-constexpr std::string_view kStoppedPartWay = "An update was stopped part-way: the previous kit is in previous-kit. "
-                                             "Put previous-kit back as the kit folder beside the launcher, or unpack a new download.";
+[[maybe_unused]] constexpr std::string_view kStoppedPartWay =
+    "An update was stopped part-way: the previous kit is in previous-kit. "
+    "Put previous-kit back as the kit folder beside the launcher, or unpack a new download.";
 // Held (platform.hpp's FileLock) by the launcher whose download it is, for as long as it uses the
 // folder: another launcher's cleanup of the same download (another user's, or one with another
 // data folder, whose claim_folder doesn't see this one) leaves such a folder alone. Before, it
