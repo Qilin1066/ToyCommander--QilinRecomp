@@ -74,6 +74,20 @@ public final class SaveArchiveTest {
               && read(other.resolve("qilin/toycommander/memory_card_a1.bin")).equals("career"), "a refused zip leaves the saves as they were");
         check(refused(zip(), other), "an empty zip is refused");
         check(refused("not a zip".getBytes(StandardCharsets.UTF_8), other), "a file that isn't a zip is refused");
+        // Cut off anywhere before its list of files: also exactly between two files, where no file is cut (WholeZip).
+        byte[] whole = zip("qilin/toycommander/a.bin", "new a", "qilin/toycommander/b.bin", "new b");
+        int list = new String(whole, StandardCharsets.ISO_8859_1).indexOf("PK\1\2"), taken = 0;
+        Path cut = other.resolve("cut");
+        for (int size = 1; size <= list; ++size) if (!refused(java.util.Arrays.copyOf(whole, size), cut)) ++taken;
+        check(taken == 0 && !Files.exists(cut.resolve("qilin/toycommander/a.bin")), "a zip cut off anywhere is refused, and nothing changed (" + taken + " taken)");
+        check(!refused(whole, cut) && read(cut.resolve("qilin/toycommander/b.bin")).equals("new b"), "... and the whole one restored");
+        byte[] odd = zip("qilin/toycommander/\u00e9.bin", "x");
+        for (int i = 0; i < odd.length; ++i) if (odd[i] == (byte) 0xC3 || odd[i] == (byte) 0xA9) odd[i] = (byte) 0xFF;
+        check(refused(odd, cut), "a name in no encoding it knows is refused, not an unexpected error");
+        put(cut.resolve("qilin/toycommander/file"), "y");
+        check(refused(zip("qilin/toycommander/a.bin", "half", "qilin/toycommander/new.bin", "n", "qilin/toycommander/file/x", "z"), cut) && read(cut.resolve("qilin/toycommander/a.bin")).equals("new a")
+              && !Files.exists(cut.resolve("qilin/toycommander/new.bin")) && read(cut.resolve("qilin/toycommander/file")).equals("y") && !Files.exists(cut.resolve("qilin.replaced")),
+              "a restore that fails half way puts everything back");
         check(SaveArchive.target(other, "qilin") == null && SaveArchive.target(other, "qilin/a\\b") == null
               && SaveArchive.target(other, "qilin//a") == null && SaveArchive.target(other, "qilin/a/") == null,
               "the folder itself, backslashes and empty parts have no target");

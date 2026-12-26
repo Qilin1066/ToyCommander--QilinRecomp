@@ -4,7 +4,7 @@ set(app "${SOURCE}/tools/player-kit/android/app/src/main/java/io/github/qilin106
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 execute_process(COMMAND "${JAVAC}" -encoding UTF-8 -Xlint:all -Werror -d "${OUT}"
-                        "${app}/DiscSheets.java" "${app}/VulkanSupport.java" "${app}/SaveArchive.java" "${app}/ObjectCache.java" "${app}/LostSource.java"
+                        "${app}/DiscSheets.java" "${app}/VulkanSupport.java" "${app}/SaveArchive.java" "${app}/WholeZip.java" "${app}/ObjectCache.java" "${app}/LostSource.java"
                         "${SOURCE}/tools/player-kit/android/test/LostSourceTest.java"
                         "${SOURCE}/tools/player-kit/android/test/DiscSheetsTest.java"
                         "${SOURCE}/tools/player-kit/android/test/SaveArchiveTest.java"
