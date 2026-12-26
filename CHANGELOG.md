@@ -36,6 +36,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - RecompLauncher shows a copy of Toy Commander (USA) or Toy Racer (Europe) that matches Redump's record (a `.cue` with one `.bin` per track) as verified, and knows both games' saves.
 - The download has the full licence texts of the Vulkan headers.
 - A `gamecontrollerdb.txt` saved in Windows' Notepad is read in full. One saved as "Unicode" gave no layouts, one saved as "UTF-8 with BOM" lost its first.
+- The screen may turn off, as in other programs, once the game has been paused and untouched for a minute: its menu is open or it waits behind another window. The game kept it lit, on a phone until the battery was empty. The game and its sound wait where they were.
+- Android: the phone's screen is asked for the rate of the game's pictures where the frame rate is the game's own, 60 or a number of yours. A 90 Hz screen can then show each for the same time, and one at 120 Hz needn't refresh twice for each.
 
 ## [0.21.1] - 2026-12-25
 
