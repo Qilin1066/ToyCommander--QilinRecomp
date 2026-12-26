@@ -1069,9 +1069,11 @@ std::string remove_update_leftovers(const Kit& kit) {
     const std::vector<fs::path> folders = update_leftovers(kit);
 #if !defined(__APPLE__)
     // (Nor while one here is damaged: the version before may be the only whole one.)
-    for (const fs::path& folder : folders)
-        if (const auto next = plain_directory(folder / "previous-kit") ? read_new_version(folder) : std::nullopt; next && cut_short(*next, kit.kit))
-            return "files of this download are damaged: repair it first";
+    for (const fs::path& folder : folders) {
+        if (!plain_directory(folder / "previous-kit")) continue;
+        const auto next = read_new_version(folder);
+        if (next && cut_short(*next, kit.kit)) return "files of this download are damaged: repair it first";
+    }
 #endif
     std::string problem;
     for (const fs::path& folder : folders) {

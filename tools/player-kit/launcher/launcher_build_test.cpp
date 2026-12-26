@@ -1995,7 +1995,7 @@ int main(int argc, char** argv) {
             job.environment = {{"QILIN_STUB_ZIG", "1"}};
             compile(0, __LINE__);
             const auto where = read_file(job.cwd / job.obj / "a.o.zig");
-            CHECK(where && where->starts_with(show(job.cwd / job.obj)) && !fs::exists(from_utf8(*where)));
+            CHECK(where && from_utf8(*where).parent_path() == job.cwd / job.obj && !fs::exists(from_utf8(*where)));
             fs::remove(job.cwd / job.obj / "a.o.zig", ec);
             job.compiler = before;
             job.use_cache = use_cache;
