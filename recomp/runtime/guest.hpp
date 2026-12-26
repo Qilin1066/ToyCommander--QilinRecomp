@@ -90,6 +90,8 @@ void hang(uint32_t pc);
 // (bus.cpp). Native code that writes host memory directly must keep to
 // that view (rt::in_ram; rt::fill does).
 inline uint8_t* g_mem = nullptr;
+// The store queues: two of 32 bytes, at 0xE0000000-0xE3FFFFFF (bit 5 picks the queue).
+alignas(32) inline uint8_t g_store_queues[64];
 
 #ifdef QILIN_CHECKED_MEMORY
 // Bring-up and tests: accesses outside the regions the host mapped stop.
@@ -160,7 +162,13 @@ inline void st16(uint8_t* mem, uint32_t a, uint32_t v) {
     std::memcpy(mem + a, &h, 2);
 }
 inline void st32(uint8_t* mem, uint32_t a, uint32_t v) {
-    if (!in_ram(a, 4)) [[unlikely]] return bus_write(a, v, 4);
+    if (!in_ram(a, 4)) [[unlikely]] {
+        // A store queue's word is kept here, not sent through the bus: eight of them make each 32
+        // bytes of what the game draws.
+        if ((a & 0xFC000003u) != 0xE0000000u) return bus_write(a, v, 4);
+        std::memcpy(g_store_queues + (a & 0x3Cu), &v, 4);
+        return;
+    }
     check(a, 4);
     std::memcpy(mem + a, &v, 4);
 }
