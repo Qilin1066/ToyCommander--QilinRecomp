@@ -11,7 +11,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - The settings menu and its notices speak English, German, French, Spanish and Italian, in your system's language; "The menu's language" on the Game page changes it. If a wording reads wrong in your language, tell us and it is corrected.
 - The settings menu: a long note goes on in the next line, where it ran off the right edge of a smaller screen.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
-- Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.
+- Android: a new installation pauses the game while another app is in front: in split screen, under the notifications, on a call's screen. It goes on when you are back. "Pause when another app is in front" in the menu turns this on or off.
 - Phones and tablets: the hint at the start and the list of keys name what a phone has (Back, a controller's Back + Start) instead of F1 and F11.
 - Steam Deck: in game mode the game starts full screen. Its small window was enlarged and blurred.
 - When the game stops with an error, the launcher offers "Save crash report": one file with the logs and your newest F9 capture, to send with a report. Nothing is sent by itself.
