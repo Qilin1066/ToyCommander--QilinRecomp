@@ -76,8 +76,8 @@ bool restore_cut_off_update(const std::filesystem::path& launcher);
 
 // The folders of earlier updates beside this download that clean_after_update leaves (KEPT.txt),
 // but for one in use, over a gigabyte each; and all of them removed, when the player says so: "", or
-// what is in the way. Refused while a file of the download here is missing, which they may hold the
-// only copy of; licences that never came back from one are put back first.
+// what is in the way. Refused while a file of the download here is missing or was cut by a power cut,
+// which they may hold the only copy of; licences that never came back from one are put back first.
 std::vector<std::filesystem::path> update_leftovers(const Kit& kit);
 std::string remove_update_leftovers(const Kit& kit);
 

@@ -420,12 +420,32 @@ int update_swap_test(const fs::path& root) {
         for (int i = 0; i < 80 && there(last); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         check(!there(last) && fs::exists(staging / "previous-kit" / "game.txt"), "the previous kit was removed: " + std::string(way));
         // The disk's page names it, and removes it when the player says so: not one in use, nor while a file is missing here.
-        const bool missing = way == "a file of the kit is missing", in_use = way == "in use";
+        // (Nor while a power cut's damage is in a file here: the version before may be the only whole one.)
+        const bool missing = way == "a file of the kit is missing" || way == "a file is empty" || way == "a file is all zeros" || way == "a file ends in zeros";
+        const bool in_use = way == "in use";
         check(update_leftovers(kit).size() == (in_use ? 0u : 1u), "what an update left isn't found: " + std::string(way));
         const std::string problem = remove_update_leftovers(kit);
         check(problem.empty() == !missing && there(staging) == (missing || in_use), "what an update left: " + std::string(way) + ": " + problem);
         check(fs::exists(kit.kit / "game.txt") && fs::exists(kit.launcher), "a file of the download went with what an update left");
     }
+#if defined(_WIN32)
+    {
+        // Two of them, and a file in the first that another program holds: it stays and is said; the second goes whole.
+        const Kit kit = swap.installed();
+        const fs::path first = swap.place() / (show(kit.top.filename()) + ".qilin-update-1-0"), second = swap.place() / (show(kit.top.filename()) + ".qilin-update-2-0");
+        for (const fs::path& folder : {first, second}) {
+            put(folder / "KEPT.txt", "The previous licence files couldn't be put back: they are in previous-licenses.\n");
+            put(folder / "previous-kit" / "game.txt", "old");
+        }
+        const HANDLE held = CreateFileW((first / "previous-kit" / "game.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(held != INVALID_HANDLE_VALUE && update_leftovers(kit).size() == 2, "the test's two folders aren't found");
+        const std::string problem = remove_update_leftovers(kit);
+        CloseHandle(held);
+        check(problem.find(".qilin-update-1-0") != std::string::npos && fs::exists(first / "KEPT.txt"), "a folder that couldn't go isn't said, or lost its mark: " + problem);
+        check(!there(second), "one folder that couldn't go kept the next one's mark behind");
+        check(remove_update_leftovers(kit).empty() && !there(first), "what an update left can't be removed at the second try");
+    }
+#endif
     {
         // Another launcher is between the two moves of its update: its folder is left alone, and the kit it
         // puts there is waited for.

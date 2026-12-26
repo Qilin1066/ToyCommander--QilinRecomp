@@ -1219,7 +1219,8 @@ void test_words() {
                                  "This download's folder can't be reached any more (E:\\Games\\kit). If it is on a drive that was taken out, connect it again, then try again: "
                                  "what was compiled is kept.",
                                  "This download itself: 700 MB.", "Left beside this download by updates that didn't finish: 1.4 GB. The version before is in there: it isn't "
-                                 "needed once this one starts the game.", "Remove what they left", "Not everything could be removed (files of this download are missing: repair it first)."})
+                                 "needed once this one starts the game.", "Remove what they left", "Not everything could be removed (files of this download are missing: repair it first).",
+                                 "Not everything could be removed (files of this download are damaged: repair it first)."})
             known(text, "");
         // Sentences put together with a time: a download's, and each kind of duration.
         for (const double left : {20.0, 61.0, 300.0, 3600.0, 3700.0, 5400.0, 7300.0}) known("Downloading 58 MB of 177 MB, " + time_left_text(left), "");

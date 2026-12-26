@@ -276,6 +276,17 @@ std::optional<NewVersion> read_new_version(const fs::path& staging) {
 bool is_new_kit(const NewVersion& next, const fs::path& kit) {
     return std::ranges::all_of(next.kit, [&](const auto& file) { return as_unpacked(kit / from_utf8(file.first), file.second); });
 }
+
+// Whether a power cut left a small file of the kit here empty or ending in zeros, as is_new_kit sees it, but
+// whichever version is here now: a later one's files have other sizes, and aren't damaged for that.
+bool cut_short(const NewVersion& next, const fs::path& kit) {
+    return std::ranges::any_of(next.kit, [&](const auto& file) {
+        const fs::path here = kit / from_utf8(file.first);
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(long_path(here), ec);
+        return !ec && file.second != 0 && (size == 0 || !as_unpacked(here, size));
+    });
+}
 #endif
 
 // Every file of the kit that the release's list names is there. (The list names the launcher and
@@ -1055,10 +1066,20 @@ std::string remove_update_leftovers(const Kit& kit) {
     // (Without a list nothing is known to be missing, nor that nothing is.)
     if (std::error_code ec; !fs::is_regular_file(long_path(kit.kit / "files.txt"), ec) || !missing_files(kit).empty() || !plain_file(kit.launcher))
         return "files of this download are missing: repair it first";
+    const std::vector<fs::path> folders = update_leftovers(kit);
+#if !defined(__APPLE__)
+    // (Nor while one here is damaged: the version before may be the only whole one.)
+    for (const fs::path& folder : folders)
+        if (const auto next = plain_directory(folder / "previous-kit") ? read_new_version(folder) : std::nullopt; next && cut_short(*next, kit.kit))
+            return "files of this download are damaged: repair it first";
+#endif
     std::string problem;
-    for (const fs::path& folder : update_leftovers(kit)) {
+    for (const fs::path& folder : folders) {
         const std::lock_guard lock(update_files);
+        if (staging_in_use(folder)) continue;  // (another launcher is finishing that update now)
+        bool stays = false;  // (this folder; another's trouble is no reason to leave this one's mark behind)
         const auto say = [&](const std::string& why) {
+            stays = true;
             if (problem.empty()) problem = show(folder) + ": " + why;
         };
 #if defined(__APPLE__)
@@ -1083,7 +1104,7 @@ std::string remove_update_leftovers(const Kit& kit) {
             if (gone) say(gone.message());
         }
         if (ec) say(ec.message());
-        if (!problem.empty()) continue;
+        if (stays) continue;
         remove_tree(folder, ec);
         if (ec) say(ec.message());
     }
