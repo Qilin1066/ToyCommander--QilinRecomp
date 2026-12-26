@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- "Previous saves": after the clock of your computer was ahead and then set right, the copies made since are listed under the date they were made on. They stood under a date still to come.
 - The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
 - Files of up to 100 MB that earlier versions could leave in the data folder, when the game ended while it saved its compiled shaders, are removed.
 - "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
