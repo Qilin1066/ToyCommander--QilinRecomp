@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <mutex>
 
+#include "fine_condition.hpp"
 #include "guest.hpp"
 
 namespace qilin::rt {
@@ -53,7 +53,7 @@ void hang(uint32_t pc) { throw Stop{Stop::Hang, pc, 0}; }
 // handlers should change, but a bound costs little and covers anything else.
 namespace {
 std::mutex g_idle_lock;
-std::condition_variable g_idle;
+dreamcast::FineCondition g_idle;  // (its timed waits sleep on Windows too)
 std::atomic<unsigned> g_idle_waiters{0};
 }  // namespace
 

@@ -225,8 +225,8 @@ add_custom_command(
     COMMAND qilin_liftgen ${QILIN_LIFT_TEST_GEN}
     DEPENDS qilin_liftgen
     COMMENT "Lifting the synthetic test programs" VERBATIM)  # (a build folder's path may need quoting)
-add_executable(qilin_lift_tests recomp/tests/lift_run.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp ${QILIN_LIFT_TEST_SOURCES})
-target_include_directories(qilin_lift_tests PRIVATE recomp/runtime recomp/tests ${QILIN_LIFT_TEST_GEN})
+add_executable(qilin_lift_tests recomp/tests/lift_run.cpp recomp/runtime/dispatch.cpp dreamcast/src/fine_condition.cpp recomp/runtime/system.cpp recomp/runtime/memory.cpp recomp/runtime/bus.cpp ${QILIN_LIFT_TEST_SOURCES})
+target_include_directories(qilin_lift_tests PRIVATE recomp/runtime dreamcast/src recomp/tests ${QILIN_LIFT_TEST_GEN})
 target_compile_definitions(qilin_lift_tests PRIVATE QILIN_CHECKED_MEMORY)
 # Lifted code: each guest FPU operation rounds on its own, so the host compiler
 # must not fuse a multiply and an add into one (MSVC doesn't by default).
@@ -255,8 +255,8 @@ add_custom_command(
     COMMAND qilin_difftest_gen ${QILIN_DIFFTEST_GEN}
     DEPENDS qilin_difftest_gen
     COMMENT "Lifting the differential test's cases" VERBATIM)
-add_executable(qilin_difftest recomp/tests/difftest/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_DIFFTEST_SOURCES})
-target_include_directories(qilin_difftest PRIVATE recomp/runtime recomp/tests recomp/tests/difftest ${QILIN_DIFFTEST_GEN})
+add_executable(qilin_difftest recomp/tests/difftest/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp dreamcast/src/fine_condition.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_DIFFTEST_SOURCES})
+target_include_directories(qilin_difftest PRIVATE recomp/runtime dreamcast/src recomp/tests recomp/tests/difftest ${QILIN_DIFFTEST_GEN})
 target_compile_definitions(qilin_difftest PRIVATE QILIN_CHECKED_MEMORY)
 if(NOT MSVC)
     target_compile_options(qilin_difftest PRIVATE -ffp-contract=off)
@@ -286,8 +286,8 @@ add_custom_command(
     COMMAND qilin_calltree_gen ${QILIN_CALLTREE_GEN}
     DEPENDS qilin_calltree_gen
     COMMENT "Lifting the call-tree test's programs" VERBATIM)
-add_executable(qilin_calltree recomp/tests/calltree/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_CALLTREE_SOURCES})
-target_include_directories(qilin_calltree PRIVATE recomp/runtime recomp/tests recomp/tests/calltree recomp/tests/difftest ${QILIN_CALLTREE_GEN})
+add_executable(qilin_calltree recomp/tests/calltree/run.cpp recomp/tests/difftest/ref.cpp recomp/runtime/dispatch.cpp dreamcast/src/fine_condition.cpp recomp/runtime/system.cpp recomp/runtime/bus.cpp ${QILIN_CALLTREE_SOURCES})
+target_include_directories(qilin_calltree PRIVATE recomp/runtime dreamcast/src recomp/tests recomp/tests/calltree recomp/tests/difftest ${QILIN_CALLTREE_GEN})
 target_compile_definitions(qilin_calltree PRIVATE QILIN_CHECKED_MEMORY)
 if(NOT MSVC)
     target_compile_options(qilin_calltree PRIVATE -ffp-contract=off)
