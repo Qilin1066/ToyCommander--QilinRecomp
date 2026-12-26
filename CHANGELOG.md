@@ -7,6 +7,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 ## [Unreleased]
 
 - The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
+- Files of up to 100 MB that earlier versions could leave in the data folder, when the game ended while it saved its compiled shaders, are removed.
 - "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
 - Windows: with a very long folder path, the launcher finds the files of a disc's folder and the track files beside a `.cue` or `.gdi`, on a network drive too.
 - Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
