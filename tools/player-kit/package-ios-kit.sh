@@ -88,7 +88,7 @@ mkdir -p "$out/lib" "$out/include" "$out/xcode"
 cp "$build/ios-kit/lib/libqilin_runtime.a" "$out/lib/"
 for g in $GAMES; do cp "$build/ios-kit/lib/lib${g}_ios.a" "$out/lib/"; done
 cp "$build/ios-kit/build-flags.txt" "$out/"
-cp "$root"/recomp/runtime/*.hpp "$out/include/"
+python3 "$here/check-kit-includes.py" --copy "$out/include"
 cp -R "$here/ios/QilinGame.xcodeproj" "$here/ios/Assets.xcassets" "$here/ios/Info.plist" "$here/ios/QilinGame.xcconfig" \
       "$here/ios/app.c" "$out/xcode/"
 python3 "$here/ios/make_ios_icon.py" "$out/xcode/Assets.xcassets/AppIcon.appiconset/AppIcon.png"

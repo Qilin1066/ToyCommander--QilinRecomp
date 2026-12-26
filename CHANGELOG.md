@@ -33,6 +33,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
 - Music from the disc no longer stops the other sounds, or holds the game up, when the drive is slow to answer (a hard disk or USB drive that was asleep, a card reader, a network folder). More than four seconds of it are read ahead, over a loop too, and the first second of every track is kept ready, so a track starts at once. If the drive takes longer still, only the music is silent, and it goes on at the right place.
 - Linux: building the game takes less time and much less room. The bundled compiler wrote debug information nobody uses into every compiled file. The game is built again once after this update.
+- After an update the game is compiled again only when the update changed something its code is made of. The downloads also held headers that code never reads, and a change in one of those had all of it compiled anew. After this update it is built once more.
 
 ## [0.21.1] - 2026-12-25
 
