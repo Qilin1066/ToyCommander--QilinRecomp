@@ -21,6 +21,7 @@
 #include "system.hpp"
 #include "qilin/host/crash_stack.hpp"
 #include "qilin/host/short_memory.hpp"
+#include "qilin/host/thread_priority.hpp"
 
 namespace shinobi {
 
@@ -120,6 +121,7 @@ void begin(Stream& s) {
     Stream* p = &s;
     s.host = big_stack_thread([p] {
         rt::host_fp_setup();
+        (void)qilin::host::raise_this_thread(qilin::host::ThreadRole::game);
         // Lifted code nests deepest here: room for the report of a used-up stack.
         if (!qilin::host::keep_crash_stack()) rt::log("threads: no stack kept for a guest thread's crash report");
         std::unique_lock<std::mutex> lock(g_lock);
