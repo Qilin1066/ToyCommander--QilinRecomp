@@ -492,7 +492,7 @@ inline uint32x4_t flush4(uint32x4_t b) {
 }
 inline void ftrv(const float (&xf)[16], float& v0, float& v1, float& v2, float& v3) {
     const auto column = [&](unsigned k, float v, float64x2_t& lo, float64x2_t& hi) {
-        const float32x4_t col = vreinterpretq_f32_u32(flush4(vld1q_u32(reinterpret_cast<const uint32_t*>(xf + 4 * k))));
+        const float32x4_t col = vreinterpretq_f32_u32(flush4(vreinterpretq_u32_f32(vld1q_f32(xf + 4 * k))));
         const float64x2_t e = vdupq_n_f64(static_cast<double>(daz(v)));
         lo = vmulq_f64(vcvt_f64_f32(vget_low_f32(col)), e);
         hi = vmulq_f64(vcvt_high_f64_f32(col), e);
