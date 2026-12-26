@@ -55,8 +55,6 @@ bool is_temporary_name(std::u8string_view name) {
     return true;
 }
 
-// The temporaries a crash or a power cut left beside `path` (a pipeline cache's can be tens of
-// megabytes, and nothing else ever took them away): removed once they are ten minutes old, so a
 // Whether the process of that number runs still (or another has its number now).
 bool process_running(unsigned long id) {
 #ifdef _WIN32
@@ -107,11 +105,13 @@ void remove_old_temporaries(const std::filesystem::path& folder) {
     }
 }
 
+// The temporaries a crash or a power cut left beside `path` (a pipeline cache's can be tens of
+// megabytes, and nothing else ever took them away): removed once they are ten minutes old, so a
 // second copy of the game writing one now keeps its own.
 void remove_stale_temporaries(const std::filesystem::path& path) {
+    remove_old_temporaries(path.parent_path());
     namespace fs = std::filesystem;
     std::error_code ec;
-    remove_old_temporaries(path.parent_path());
     const fs::path folder = path.has_parent_path() ? path.parent_path() : fs::path(".");
     const auto now = fs::file_time_type::clock::now();
     std::vector<fs::path> stale;
