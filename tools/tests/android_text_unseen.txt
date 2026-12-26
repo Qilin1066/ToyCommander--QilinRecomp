@@ -1,0 +1,77 @@
+# android_text_test.py: texts of the Android app that no player reads in the app: the logs' and reports', the self-test's,
+# names, and faults of the app's own kit.
+Invalid path in the compiler kit
+ was ended by Android; again\n
+Invalid imported game selection.
+Cannot read the imported game selection
+Cannot remove the incoming game copy
+Cannot take over the earlier app's game copy
+Replacing an unreadable imported game selection
+Cannot remove the previous game copy
+ at once; 
+ kept from an earlier build\n
+Cannot add a compile's log to the build log
+Self-test compiler version
+Self-test recompiler
+The compiler kit has no self-test source.
+The self-test linked an empty library.
+Could not make the game runtime read-only.
+Toy Commander (USA)
+Toy Racer (Europe)
+%d of %d MB copied
+Android doesn't say how the game ended
+Android 13+ · ARM64 · Vulkan 1.3
+SELFTEST OK\n
+SELFTEST FAILED: 
+EIO (
+ENODEV (
+ENXIO (
+ENOTCONN (
+Cannot start the foreground service
+# The exact fault in a GDI or CUE sheet: players see these, in English.
+a FILE line needs a track name and type
+a FILE track name has no closing quote
+separate the quoted FILE track name and type with whitespace
+invalid CUE INDEX number
+invalid CUE INDEX time (expected MM:SS:FF)
+too large for a track sheet
+not a text track sheet (a NUL in it)
+HIGH-DENSITY AREA
+SINGLE-DENSITY AREA
+single-density track area follows the high-density area
+unknown CUE file type '
+a control character in a track file name
+a FILE with no TRACK
+ is named again as another type of file
+ is named again after another file
+a malformed TRACK line
+ has no INDEX 01
+TRACK before FILE
+tracks are not numbered in order
+unknown track mode '
+PREGAP must appear once per track before INDEX
+invalid CUE PREGAP time (expected MM:SS:FF)
+POSTGAP must appear once per track after INDEX
+invalid CUE POSTGAP time (expected MM:SS:FF)
+INDEX before its TRACK
+INDEX after POSTGAP
+INDEX numbers are out of order
+INDEX positions go backwards
+' is not supported
+the .cue names no track files
+the first line must be the number of tracks (1 to 99)
+more track lines than the first line's count
+a track line needs a number, sector, type, sector size, file and offset
+a track line needs a file name and offset
+malformed track file name
+a field that should be a number isn't
+track type 
+ is not supported (0 is audio, 4 data)
+sectors of 
+ bytes are not supported (2352, or 2048 for data)
+the .gdi is empty
+the .gdi says 
+ tracks and lists 
+invalid character in track file name
+a track outside the disc image's folder (
+a track must name a separate regular file
