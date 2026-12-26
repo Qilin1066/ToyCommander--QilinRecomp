@@ -263,6 +263,10 @@ Pixels reject branches and conservatively bounded faces before the existing tile
 and depth tests. Face parity within volumes and union between volumes are unchanged.
 See [validation and diagnostics](shadow-performance.md).
 
+## A lost graphics device
+
+A lost graphics device (`VK_ERROR_DEVICE_LOST`: the driver stopped or reset the GPU) doesn't end the game (`draw_again`, `dreamcast/src/video.cpp`, from Billy Hatcher's). `check` throws `qilin::host::DeviceLost` on a thread that asked for it (`throw_lost`; `drawn` does, around all that draws, on the window's thread); any call that fails asks a fence whether the device is gone, as most have no way to say so. The game's time and sound stop, the saves are written, the window, the device, the renderer and the menu are made again (a driver that offers no device yet is waited for, up to 30 seconds), and the scene under way is drawn anew from the console's memory. The controllers stay open, with their ids and ports (`Display::leave_pads`). Not brought back: pictures drawn before. One the game draws once and only shows is black until it draws again. The third loss within two minutes ends the game with the reason; so does one while everything is being made again. `QILIN_LOSE_DEVICE=<picture>[,<picture>...]` pretends one at those pictures; `dreamcast_render_test` loses it at every checked call of a picture in turn.
+
 ## Frame rate
 
 The game draws its menus at 60 pictures a second and its missions at 30. `frame_rate` in `toycommander.ini` (F1 → Display → Frame rate) chooses a mission's: `original` (30), any number from 31 to 1000 (60, 120, 144 and so on), `display` (the display's refresh; the `desktop` preset) or `unlimited` (as fast as the PC draws; with vsync on, that's the display's refresh). These are real pictures, each the game's own, not frames made between others. The menus, the pause and movies stay at the console's 60.
