@@ -686,6 +686,21 @@ int main(int argc, char** argv) {
             check(extraction_advice(image, "cannot make a temporary extraction directory", root / "pulled out", 1).find("was taken out") != std::string::npos,
                   "the unpacking's drive taken out isn't explained");
             check(extraction_advice(image, "not an Xbox disc image", root, 1).empty(), "another failure is explained as a drive's");
+            // A Wii game's reader says it in other words.
+            check(extraction_advice(image, "Couldn't unpack it: can't read 512 bytes at 0x40 of the image.", root, 1).find("read.iso can't be read to its end") == 0,
+                  "a bad sector of a Wii image isn't explained");
+            check(extraction_advice(image, "can't write C:/files/a.bin (is the drive full?)", root, 5'000'000'000).find("make room") != std::string::npos,
+                  "a drive filled by a Wii disc isn't explained");
+            // "Damaged" only where the image is, whatever its name.
+            for (const char* fault : {"block 12 is damaged (its zlib data doesn't decompress)", "the image is cut short: 512 bytes at 0x40 lie beyond its end",
+                                      "its file system table is malformed (3 entries)", "a chunk decompresses to 3 bytes, not 4", "chunk 4 is used twice"})
+                check(image_at_fault(image, fault) && extraction_advice(image, fault, root, 1).empty(), "a damaged image isn't called so");
+            for (const char* fault : {"", "The recompiler failed: bad allocation.", "can't create C:/files/a.bin: Permission denied", "can't open read.iso: Permission denied",
+                                      "an RVZ image of a newer version (0x2)"})
+                check(!image_at_fault(image, fault), "an image is called damaged for something else");
+            check(!image_at_fault(root / "damaged.rvz", "can't open damaged.rvz: Permission denied"), "an image is called damaged for its name");
+            check(system_at_fault("Error: Access is denied.") && system_at_fault("No space left on device") && !system_at_fault("Failed to read the disc's partition"),
+                  "Dolphin's reasons are mixed up");
             fs::remove(image);
             check(extraction_advice(image, "", root, 1).find("it isn't there any more") != std::string::npos, "a drive taken out isn't explained");
         }

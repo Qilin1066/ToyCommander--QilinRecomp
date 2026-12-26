@@ -6,6 +6,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
 - Windows: with a very long folder path, the launcher finds the files of a disc's folder and the track files beside a `.cue` or `.gdi`, on a network drive too.
 - Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
 - The folder of an update that was cut off (over 1 GB, beside the game's) goes at a later start, once the game's own files are whole. It stayed for good.
