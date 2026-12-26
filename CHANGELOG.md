@@ -8,7 +8,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - Phones and tablets: play without a controller. Touch the screen and the Dreamcast controller is drawn on it: the stick under one thumb, L and R under the other, pressed further the higher your thumb is. Slide from L or R onto A, B, X or Y to hold both. Size, strength and a left-handed layout are in the menu, and they go away when you connect a controller.
 - Phones and tablets: the settings menu works with a finger: it scrolls, and its buttons are larger. The cog at the top of the screen opens it.
-- The settings menu and its notices speak English, German, French, Spanish and Italian, in your system's language; "The menu's language" on the Game page changes it. They are machine translations that no native speaker has read yet.
+- The settings menu and its notices speak English, German, French, Spanish and Italian, in your system's language; "The menu's language" on the Game page changes it. If a wording reads wrong in your language, tell us and it is corrected.
 - The first time you start the game, its language is your system's, if your disc has it. It was always English. A language you have chosen stays.
 - Phones and tablets: a new installation pauses the game when a call or another app comes over it. The setting is in the menu, as before.
 - Phones and tablets: the hint at the start and the list of keys name what a phone has (Back, a controller's Back + Start) instead of F1 and F11.
