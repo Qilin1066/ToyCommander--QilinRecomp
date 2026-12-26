@@ -8,6 +8,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <print>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1080,7 +1081,7 @@ struct FakeDisc {
     // boot_size: 1ST_READ.BIN's size. 3000 runs it into the audio track (an
     // error to read); 2048 keeps it in track 3's last sector, readable.
     explicit FakeDisc(uint32_t boot_size = 2048, std::string_view boot_name = "1ST_READ.BIN") : track(5) {
-        dir = std::filesystem::temp_directory_path() / std::filesystem::path(u8"qilin_tests_gdrom_保_é");
+        dir = (std::filesystem::temp_directory_path() / std::filesystem::path(u8"qilin_tests_gdrom_保_é")).concat("-" + std::to_string(std::random_device{}()));
         std::filesystem::remove_all(dir);
         std::filesystem::create_directories(dir);
         const std::vector<uint8_t> blank(2048, 0);
