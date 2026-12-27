@@ -8,6 +8,27 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - Android: supported Adreno devices can use a Turnip driver ZIP selected under **GPU driver**. The app checks the ZIP and submits a Vulkan 1.3 test command before selecting it. A failed startup falls back to the previous working driver or the system driver on the next launch attempt (#14).
 
+- Load PNG images with short repeating patterns faster.
+- PNG textures and captures work in long Windows paths.
+- An interrupted save restoration can finish after its staged file has been moved.
+
+- Sound: a switch that mutes the game and keeps its volume, on the Game page, and "Mute the sound" on the Controls page, to which you can give a key or a button. New there too: both sides mixed into one (mono), the balance between left and right, and a night mode that makes quiet things louder and holds loud ones down.
+- Picture: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly (Display, Colours). Until you move them, the picture is exactly what it was.
+- Display, "In one press": Light, Balanced or Best set the picture's quality for a weak, a usual or a strong graphics card; Least delay turns vsync off, so that a press shows sooner (the picture may tear).
+- "Test the controllers" on the Controls page shows what each connected controller does just now: its buttons, sticks, triggers and battery.
+- The frame times (F3) say what holds the frame rate back, the graphics card or the processor, when one of them does.
+- Phones and tablets: move each control on the screen to where you want it ("Move them"); with no controller connected, the device's own motor can play the rumble, and "Feel each press" adds a short tick to each press (both off until you turn them on).
+- Phones and tablets: "Ease off..." on the Display page (off until you turn it on) leaves out anti-aliasing and upscaling and keeps to the game's own frame rate while the device is hot or told to save its battery.
+- The files that let the game start with its shaders ready are written when you open the menu or quit, no longer in the middle of play. Quitting closes the window at once.
+- Dumping textures and F9's capture no longer hold up the picture: their files are made in the background.
+- The settings menu is drawn only a few times a second while nothing in it changes, and it opens without waiting for a slow or sleeping drive.
+- The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
+- Settings: a file cut short by a power cut is taken from the last good copy, as an empty one already was.
+- A key or stick held as the menu closes no longer blocks the controls for longer than a moment.
+- Full screen moved to another monitor takes that monitor's refresh rate.
+- A knock of the Jump Pack that begins and ends between two pictures is felt.
+- New: [help when something doesn't work](docs/troubleshooting.md).
+
 ## [0.22.0] - 2026-12-27
 
 - The settings menu and the hint at the start call a controller's buttons by the names on your controller: View and Menu, Create and Options, Cross or Circle, instead of an Xbox 360 controller's.
