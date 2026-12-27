@@ -19,8 +19,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 public final class LauncherActivity extends Activity {
-    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_FOLDER = 3, BACK_UP = 4, RESTORE = 5, NOTIFICATIONS = 6;
-    private Button choose, chooseFolder, log, stop, backUp, restore, remove;
+    private static final int IMPORT = 1, EXPORT_LOG = 2, IMPORT_FOLDER = 3, BACK_UP = 4, RESTORE = 5, NOTIFICATIONS = 6,
+        IMPORT_TURNIP = 7;
+    private Button choose, chooseFolder, log, stop, backUp, restore, remove, gpuDriver;
     // Each game's Build or Play button (DeviceRecipe.GAMES), shown once its disc is imported.
     private final java.util.List<Button> games = new java.util.ArrayList<>();
     private TextView status;
@@ -41,6 +42,10 @@ public final class LauncherActivity extends Activity {
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
             if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) version = Math.max(version, f.version);
         return version;
+    }
+
+    private boolean canUseVulkan() {
+        return TurnipDriver.selected(this) != null || VulkanSupport.enough(vulkanVersion());
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -113,6 +118,9 @@ public final class LauncherActivity extends Activity {
         // A game's disc copy and build take gigabytes: they can be taken off the device, its saves kept.
         remove = new Button(this); remove.setText(Say.it(this, "Remove a game from this device…")); remove.setAllCaps(false); view.addView(remove);
         remove.setOnClickListener(v -> chooseGameToRemove());
+        gpuDriver = new Button(this); gpuDriver.setAllCaps(false); view.addView(gpuDriver);
+        gpuDriver.setVisibility(TurnipDriver.available(this) ? android.view.View.VISIBLE : android.view.View.GONE);
+        gpuDriver.setOnClickListener(v -> chooseGpuDriver());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // Android 15 draws an app that targets it (targetSdk 35) edge to edge: without the system
@@ -140,7 +148,7 @@ public final class LauncherActivity extends Activity {
         if (worker != null || !new File(getFilesDir(), "restart-game").delete()) return;
         String game = getSharedPreferences("launcher", MODE_PRIVATE).getString("last_game", "");
         if (DeviceRecipe.GAMES.contains(game) && DeviceBuild.ready(this, game) && discFile(this, game).isFile()
-            && VulkanSupport.enough(vulkanVersion())) startGame(game);
+            && canUseVulkan()) startGame(game);
     }
     // A game that has just stopped by itself, said once.
     private void tellGameExit() {
@@ -302,7 +310,7 @@ public final class LauncherActivity extends Activity {
     private void update() {
         boolean busy = worker != null;
         choose.setEnabled(!busy); chooseFolder.setEnabled(!busy); log.setEnabled(!busy);
-        backUp.setEnabled(!busy); restore.setEnabled(!busy); remove.setEnabled(!busy);
+        backUp.setEnabled(!busy); restore.setEnabled(!busy); remove.setEnabled(!busy); gpuDriver.setEnabled(!busy && !leaving);
         // A copy or build takes minutes with nothing touched: the screen kept on, where the device would lock.
         if (busy) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -314,6 +322,9 @@ public final class LauncherActivity extends Activity {
             return;
         }
         int vulkan = vulkanVersion();
+        boolean turnip = TurnipDriver.selected(this) != null;
+        boolean compatible = turnip || VulkanSupport.enough(vulkan);
+        gpuDriver.setText(Say.it(this, turnip ? "GPU driver: Turnip" : "GPU driver: system"));
         int imported = 0, ready = 0;
         for (int i = 0; i < games.size(); ++i) {
             String game = DeviceRecipe.GAMES.get(i);
@@ -324,12 +335,12 @@ public final class LauncherActivity extends Activity {
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
             play.setText(Say.it(this, (DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game)));
-            play.setEnabled(VulkanSupport.enough(vulkan) && has && !leaving);
+            play.setEnabled(compatible && has && !leaving);
         }
         boolean away = imported == 0 && storageAway();
         if (away) { choose.setEnabled(false); chooseFolder.setEnabled(false); }
         remove.setVisibility(imported > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
-        status.setText(Say.it(this, !VulkanSupport.enough(vulkan) ? VulkanSupport.status(vulkan)
+        status.setText(Say.it(this, !compatible ? VulkanSupport.status(vulkan)
             : away ? STORAGE_AWAY : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game"));
         choose.setText(Say.it(this, imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)"));
         if (doneStatus != null) status.setText(Say.it(this, doneStatus));
@@ -340,17 +351,24 @@ public final class LauncherActivity extends Activity {
         }
     }
     private void buildGame(String game) {
+        if (!canUseVulkan()) return;
         Context app = getApplicationContext();
         work("device-build", "Could not build the game", () -> DeviceBuild.build(app, game, LauncherActivity::progress));
     }
     // The game in a new :game process: the last game's, should it still be ending, ends first
     // (DeviceBuild.endGameProcess), so that no process ever holds two games' libraries.
     private void startGame(String game) {
+        if (!canUseVulkan()) return;
         Context app = getApplicationContext();
         getSharedPreferences("launcher", MODE_PRIVATE).edit().putString("last_game", game).commit();
         work("game-start", "Could not start the game", () -> {
             progress("Starting " + DeviceRecipe.title(game) + "…");
             if (!DeviceBuild.endGameProcess(app)) throw new java.io.IOException("The last game is still closing. Try again in a moment.");
+            if (TurnipDriver.available(app)) {
+                String recovered = TurnipDriver.recoverStartup(app);
+                if (recovered != null) throw new java.io.IOException(recovered);
+                TurnipDriver.clearUnused(app);
+            }
             // (Only onto the screen still shown: a game doesn't open over whatever the player went to meanwhile.)
             post(() -> {
                 if (current == null || !current.resumed) return;
@@ -358,6 +376,20 @@ public final class LauncherActivity extends Activity {
                 current.startActivity(new Intent(current, GameActivity.class).putExtra(GameActivity.GAME, game));
             });
         });
+    }
+
+    private void chooseGpuDriver() {
+        if (worker != null || leaving) return;
+        Context app = getApplicationContext();
+        new AlertDialog.Builder(this).setTitle(Say.it(this, "GPU driver"))
+            .setMessage(Say.it(this, "Turnip is optional for supported Adreno GPUs. A driver ZIP contains native code. Choose one from a source you trust."))
+            .setNegativeButton(Say.it(this, "Cancel"), null)
+            .setNeutralButton(Say.it(this, "Use system driver"), (dialog, which) ->
+                work("system-driver", "Could not change the GPU driver", () -> TurnipDriver.useSystem(app)))
+            .setPositiveButton(Say.it(this, "Choose Turnip ZIP"), (dialog, which) ->
+                pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip")
+                    .addCategory(Intent.CATEGORY_OPENABLE), IMPORT_TURNIP))
+            .show();
     }
     private void chooseGameToRemove() {
         if (worker != null) return;
@@ -397,6 +429,13 @@ public final class LauncherActivity extends Activity {
         Uri uri = data.getData();
         Context app = getApplicationContext();
         android.content.ContentResolver resolver = app.getContentResolver();
+        if (request == IMPORT_TURNIP && TurnipDriver.available(app)) {
+            work("turnip-install", "Could not install Turnip", () -> {
+                progress("Checking the Turnip driver…");
+                TurnipDriver.install(app, uri);
+            });
+            return;
+        }
         if (request == EXPORT_LOG) {
             File from = logFile();
             work("log-export", "Could not save the log", () -> {
@@ -478,8 +517,10 @@ public final class LauncherActivity extends Activity {
                 });
             }
             String found = game;
-            post(() -> doneStatus = "This is " + DeviceRecipe.title(found) + ". "
-                + (DeviceBuild.ready(app, found) ? "Ready to play." : "Tap Build " + DeviceRecipe.title(found) + "."));
+            post(() -> {
+                if (current != null && current.canUseVulkan()) doneStatus = "This is " + DeviceRecipe.title(found) + ". "
+                    + (DeviceBuild.ready(app, found) ? "Ready to play." : "Tap Build " + DeviceRecipe.title(found) + ".");
+            });
         });
     }
     // The chosen file's size, or -1 where its provider doesn't say.

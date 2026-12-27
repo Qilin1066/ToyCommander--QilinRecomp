@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Android: supported Adreno devices can use a Turnip driver ZIP selected under **GPU driver**. The app checks the ZIP and submits a Vulkan 1.3 test command before selecting it. A failed startup falls back to the previous working driver or the system driver on the next launch attempt (#14).
+
 ## [0.22.0] - 2026-12-27
 
 - The settings menu and the hint at the start call a controller's buttons by the names on your controller: View and Menu, Create and Options, Cross or Circle, instead of an Xbox 360 controller's.

@@ -75,3 +75,5 @@ the .gdi says
 invalid character in track file name
 a track outside the disc image's folder (
 a track must name a separate regular file
+Could not remove an old Turnip driver.
+Could not clear the Turnip startup marker.

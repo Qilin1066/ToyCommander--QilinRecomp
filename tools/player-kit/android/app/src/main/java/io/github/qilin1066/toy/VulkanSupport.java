@@ -2,8 +2,8 @@ package io.github.qilin1066.toy;
 
 // What the launcher says about the device's Vulkan version (tested on a desktop JVM: DiscSheetsTest).
 //
-// Vulkan 1.3 is mandatory (the owner's decision): a device below it can neither build nor play, and
-// is told its version and the one needed. (Android answers with the version the maker declared, 0 for none.)
+// The system driver's version is the one Android declares, or 0 for none. The optional
+// Turnip driver is checked separately against the same Vulkan 1.3 requirement.
 final class VulkanSupport {
     private static final int NEEDED = 0x00403000;  // 1.3.0, as VK_MAKE_API_VERSION packs it
 

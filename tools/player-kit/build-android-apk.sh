@@ -55,6 +55,9 @@ build_kit() {
         -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON $KIT_CMAKE_ARGS
     # shellcheck disable=SC2086
     cmake --build "$build" --target $kit_targets --parallel "$(nproc)"
+    if [ "$abi" = arm64-v8a ]; then
+        cmake --build "$build" --target qilin_turnip qilin_turnip_probe --parallel "$(nproc)"
+    fi
     # Each game's library as a phone links it (tools/player-kit/link_check.cpp for the lifted code): one Android can load.
     for game in $GAMES; do
         python3 "$here/check-android-libs.py" --ndk "$ANDROID_NDK" --abi "$abi" "$build/lib${game}_android_link_check.so"

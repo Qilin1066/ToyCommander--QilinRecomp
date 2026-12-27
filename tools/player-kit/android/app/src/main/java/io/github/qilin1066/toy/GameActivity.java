@@ -21,6 +21,7 @@ public final class GameActivity extends SDLActivity {
     // Opened again from the recent apps after the game was removed, or after an update that needs a new build: there is
     // nothing to start, and the app's own screen says what to do.
     private boolean stale;
+    private static java.nio.file.Path turnipStartup;
 
     @Override public void loadLibraries() {
         String library = getMainSharedObject();
@@ -34,6 +35,21 @@ public final class GameActivity extends SDLActivity {
         System.load(library);
         loaded = library;
         nativeSetenv("XDG_DATA_HOME", getFilesDir().getAbsolutePath());
+        java.io.File driver = TurnipDriver.selected(this);
+        if (driver != null && turnipStartup == null) {
+            try {
+                turnipStartup = java.nio.file.Files.createFile(TurnipDriver.startupMark(driver));
+            } catch (java.io.IOException e) {
+                throw new UnsatisfiedLinkError(Say.it(this, "Turnip could not start. Return to the launcher to choose a GPU driver."));
+            }
+            java.io.File loader = TurnipDriver.loader(this);
+            nativeSetenv("QILIN_TURNIP_STARTUP", turnipStartup.toString());
+            nativeSetenv("QILIN_TURNIP_READY", TurnipDriver.readyMark(driver).toString());
+            nativeSetenv("QILIN_TURNIP_HOOKS", loader.getParent());
+            nativeSetenv("QILIN_TURNIP_DIRECTORY", driver.getParent() + "/");
+            nativeSetenv("QILIN_TURNIP_LIBRARY", driver.getName());
+            nativeSetenv("QILIN_TURNIP_LOADER", loader.getAbsolutePath());
+        }
     }
 
     @Override protected void onCreate(android.os.Bundle state) {
@@ -110,6 +126,13 @@ public final class GameActivity extends SDLActivity {
                 game.join(5000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+            if (isFinishing() && !game.isAlive() && turnipStartup != null) {
+                try {
+                    java.nio.file.Files.deleteIfExists(turnipStartup);
+                } catch (java.io.IOException e) {
+                    android.util.Log.w("QilinLauncher", "Could not clear the Turnip startup marker.", e);
+                }
             }
         }
         getSystemService(DisplayManager.class).unregisterDisplayListener(screens);

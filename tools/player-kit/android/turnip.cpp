@@ -1,0 +1,208 @@
+// Android only. The same loader is used by the compatibility probe and the game.
+#define VK_NO_PROTOTYPES
+#define VK_USE_PLATFORM_ANDROID_KHR
+#include <vulkan/vulkan.h>
+#include <adrenotools/driver.h>
+#include <dlfcn.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace {
+template<class P>
+P function(PFN_vkGetInstanceProcAddr get, VkInstance instance, const char* name) {
+    return reinterpret_cast<P>(get(instance, name));
+}
+
+#if defined(QILIN_TURNIP_PROBE)
+// Submit before accepting the pack. Some drivers enumerate a GPU and still fail to create
+// a working logical device, command buffer or queue.
+bool submit_probe(PFN_vkGetDeviceProcAddr get, VkDevice device, uint32_t family) {
+    const auto create_pool = reinterpret_cast<PFN_vkCreateCommandPool>(get(device, "vkCreateCommandPool"));
+    const auto destroy_pool = reinterpret_cast<PFN_vkDestroyCommandPool>(get(device, "vkDestroyCommandPool"));
+    const auto allocate = reinterpret_cast<PFN_vkAllocateCommandBuffers>(get(device, "vkAllocateCommandBuffers"));
+    const auto begin = reinterpret_cast<PFN_vkBeginCommandBuffer>(get(device, "vkBeginCommandBuffer"));
+    const auto end = reinterpret_cast<PFN_vkEndCommandBuffer>(get(device, "vkEndCommandBuffer"));
+    const auto begin_rendering = reinterpret_cast<PFN_vkCmdBeginRendering>(get(device, "vkCmdBeginRendering"));
+    const auto end_rendering = reinterpret_cast<PFN_vkCmdEndRendering>(get(device, "vkCmdEndRendering"));
+    const auto queue = reinterpret_cast<PFN_vkGetDeviceQueue>(get(device, "vkGetDeviceQueue"));
+    const auto submit = reinterpret_cast<PFN_vkQueueSubmit2>(get(device, "vkQueueSubmit2"));
+    const auto create_fence = reinterpret_cast<PFN_vkCreateFence>(get(device, "vkCreateFence"));
+    const auto destroy_fence = reinterpret_cast<PFN_vkDestroyFence>(get(device, "vkDestroyFence"));
+    const auto wait = reinterpret_cast<PFN_vkWaitForFences>(get(device, "vkWaitForFences"));
+    if (!create_pool || !destroy_pool || !allocate || !begin || !end || !begin_rendering || !end_rendering ||
+        !queue || !submit || !create_fence || !destroy_fence || !wait) return false;
+
+    VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pool_info.queueFamilyIndex = family;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    if (create_pool(device, &pool_info, nullptr, &pool) != VK_SUCCESS) return false;
+    const bool submitted = [&] {
+        VkCommandBufferAllocateInfo buffer_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        buffer_info.commandPool = pool;
+        buffer_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        buffer_info.commandBufferCount = 1;
+        VkCommandBuffer buffer = VK_NULL_HANDLE;
+        if (allocate(device, &buffer_info, &buffer) != VK_SUCCESS) return false;
+        VkCommandBufferBeginInfo start{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        start.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (begin(buffer, &start) != VK_SUCCESS) return false;
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea.extent = {1, 1};
+        rendering.layerCount = 1;
+        begin_rendering(buffer, &rendering);
+        end_rendering(buffer);
+        if (end(buffer) != VK_SUCCESS) return false;
+
+        VkQueue graphics = VK_NULL_HANDLE;
+        queue(device, family, 0, &graphics);
+        if (!graphics) return false;
+        VkFence fence = VK_NULL_HANDLE;
+        const VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (create_fence(device, &fence_info, nullptr, &fence) != VK_SUCCESS) return false;
+        VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+        command.commandBuffer = buffer;
+        VkSubmitInfo2 request{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+        request.commandBufferInfoCount = 1;
+        request.pCommandBufferInfos = &command;
+        const bool queued = submit(graphics, 1, &request, fence) == VK_SUCCESS;
+        // This process is disposable. Never free resources still in use after a stalled queue.
+        if (queued && wait(device, 1, &fence, VK_TRUE, 3'000'000'000ull) != VK_SUCCESS) std::_Exit(1);
+        destroy_fence(device, fence, nullptr);
+        return queued;
+    }();
+    destroy_pool(device, pool, nullptr);
+    return submitted;
+}
+
+bool working_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysicalDevice physical) {
+    const auto queues = function<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(get, instance, "vkGetPhysicalDeviceQueueFamilyProperties");
+    const auto create = function<PFN_vkCreateDevice>(get, instance, "vkCreateDevice");
+    const auto destroy = function<PFN_vkDestroyDevice>(get, instance, "vkDestroyDevice");
+    const auto device_proc = function<PFN_vkGetDeviceProcAddr>(get, instance, "vkGetDeviceProcAddr");
+    if (!queues || !create || !destroy || !device_proc) return false;
+    uint32_t count = 0;
+    queues(physical, &count, nullptr);
+    if (!count) return false;
+    std::vector<VkQueueFamilyProperties> families(count);
+    queues(physical, &count, families.data());
+    constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+    uint32_t graphics = 0;
+    while (graphics < count && (!families[graphics].queueCount || (families[graphics].queueFlags & required) != required))
+        ++graphics;
+    if (graphics == count) return false;
+    constexpr float priority = 1.0f;
+    VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    queue.queueFamilyIndex = graphics;
+    queue.queueCount = 1;
+    queue.pQueuePriorities = &priority;
+    VkPhysicalDeviceVulkan13Features features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    features.dynamicRendering = VK_TRUE;
+    features.synchronization2 = VK_TRUE;
+    features.shaderTerminateInvocation = VK_TRUE;
+    const char* const swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    VkDeviceCreateInfo options{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features};
+    options.queueCreateInfoCount = 1;
+    options.pQueueCreateInfos = &queue;
+    options.enabledExtensionCount = 1;
+    options.ppEnabledExtensionNames = &swapchain;
+    VkDevice device = VK_NULL_HANDLE;
+    if (create(physical, &options, nullptr, &device) != VK_SUCCESS) return false;
+    const bool passed = submit_probe(device_proc, device, graphics);
+    destroy(device, nullptr);
+    return passed;
+}
+#endif
+
+bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysicalDevice device) {
+    const auto about = function<PFN_vkGetPhysicalDeviceProperties2>(get, instance, "vkGetPhysicalDeviceProperties2");
+    const auto supports = function<PFN_vkGetPhysicalDeviceFeatures2>(get, instance, "vkGetPhysicalDeviceFeatures2");
+    if (!about || !supports) return false;
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+    about(device, &properties);
+    if (driver.driverID != VK_DRIVER_ID_MESA_TURNIP || properties.properties.apiVersion < VK_API_VERSION_1_3)
+        return false;
+    VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &features13};
+    supports(device, &features);
+    if (!features13.dynamicRendering || !features13.synchronization2 || !features13.shaderTerminateInvocation) return false;
+    constexpr auto name = "vkEnumerateDeviceExtensionProperties";
+    auto extensions = function<PFN_vkEnumerateDeviceExtensionProperties>(get, instance, name);
+    uint32_t count = 0;
+    if (!extensions || extensions(device, nullptr, &count, nullptr) != VK_SUCCESS || !count) return false;
+    std::vector<VkExtensionProperties> entries(count);
+    if (extensions(device, nullptr, &count, entries.data()) != VK_SUCCESS) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (std::strcmp(entries[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) != 0) continue;
+#if defined(QILIN_TURNIP_PROBE)
+        return working_device(get, instance, device);
+#else
+        return true;
+#endif
+    }
+    return false;
+}
+
+bool suitable_driver(PFN_vkGetInstanceProcAddr get) {
+    auto version = function<PFN_vkEnumerateInstanceVersion>(get, VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
+    uint32_t api = 0;
+    if (!version || version(&api) != VK_SUCCESS || api < VK_API_VERSION_1_3) return false;
+    auto create = function<PFN_vkCreateInstance>(get, VK_NULL_HANDLE, "vkCreateInstance");
+    if (!create) return false;
+    const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo options{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    options.pApplicationInfo = &app;
+    options.enabledExtensionCount = 2;
+    options.ppEnabledExtensionNames = extensions;
+    VkInstance instance = VK_NULL_HANDLE;
+    if (create(&options, nullptr, &instance) != VK_SUCCESS) return false;
+
+    bool found = false;
+    auto list = function<PFN_vkEnumeratePhysicalDevices>(get, instance, "vkEnumeratePhysicalDevices");
+    uint32_t count = 0;
+    if (list && list(instance, &count, nullptr) == VK_SUCCESS && count) {
+        std::vector<VkPhysicalDevice> devices(count);
+        if (list(instance, &count, devices.data()) == VK_SUCCESS) {
+            for (uint32_t i = 0; i < count && !found; ++i) found = suitable_device(get, instance, devices[i]);
+        }
+    }
+    const auto destroy = function<PFN_vkDestroyInstance>(get, instance, "vkDestroyInstance");
+    if (destroy) destroy(instance, nullptr);
+    return found && destroy;
+}
+
+PFN_vkGetInstanceProcAddr open_turnip(const char* hooks, const char* directory, const char* name) {
+    if (!hooks || !directory || !name) return nullptr;
+    void* loader = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
+                                            nullptr, hooks, directory, name, nullptr, nullptr);
+    if (!loader) return nullptr;
+    auto get = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader, "vkGetInstanceProcAddr"));
+    // The loader can fall back to the system driver. Only report success for Mesa Turnip.
+    // Keep a successful loader for the life of the process, just like the Vulkan loader itself.
+    if (get && suitable_driver(get)) return get;
+    dlclose(loader);
+    return nullptr;
+}
+}
+
+#if defined(QILIN_TURNIP_PROBE)
+int main(int argc, char** argv) {
+    if (argc == 4 && open_turnip(argv[1], argv[2], argv[3])) return 0;
+    std::fputs("Turnip did not expose a compatible Vulkan 1.3 device.\n", stderr);
+    return 1;
+}
+#else
+// SDL loads this library for its WSI calls. Volk uses the same entry point.
+extern "C" __attribute__((visibility("default"))) VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+vkGetInstanceProcAddr(VkInstance instance, const char* name) {
+    // First use is on the game thread. The launcher's main thread never enters the driver.
+    static const auto get = open_turnip(std::getenv("QILIN_TURNIP_HOOKS"),
+        std::getenv("QILIN_TURNIP_DIRECTORY"), std::getenv("QILIN_TURNIP_LIBRARY"));
+    return get ? get(instance, name) : nullptr;
+}
+#endif
