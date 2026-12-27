@@ -8,7 +8,7 @@ What to do when Toy Commander and Toy Racer doesn't start, build or play as it s
 
 | What it says | What to do |
 |---|---|
-| "This disc isn't a version this download knows" | It is another game or release. The [README](../README.md#your-disc) names the disc this download is made for. |
+| "This isn't the ... this download needs" | It is another game or release. The [README](../README.md#your-disc) names the disc this download is made for. |
 | It refuses a `.zip` or `.7z` | Unpack it first, and keep all its files in one folder. |
 | It refuses a `.cdi` or `.iso` | These leave out part of a GD-ROM. Use a `.cue` with its `.bin` files, a `.gdi` with its tracks, or a `.chd`. |
 | A track is missing | The `.bin` files must be beside the `.cue` (the tracks beside the `.gdi`), with the names written in it. |
@@ -19,7 +19,7 @@ What to do when Toy Commander and Toy Racer doesn't start, build or play as it s
 |---|---|
 | "Free some space there" | Make room on the drive it names, then **Try again**. What was compiled is kept. |
 | "This computer ran out of memory" | Close other programs, then **Try again**. |
-| "This download is incomplete" | An antivirus program may have taken a file, or not all of it was unpacked. **Repair this download**, or unpack it again. |
+| "This download is incomplete" | An antivirus program may have taken a file, or not all of it was unpacked. **Repair this download**, or unpack it again, and tell the antivirus program to leave the folder alone. |
 
 If it fails again, **Build again from scratch** compiles everything anew.
 
