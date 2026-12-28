@@ -8,7 +8,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - Android: import Turnip ZIPs with the driver and metadata inside a single enclosing folder, including standalone packs wrapped in `android/`. The probe log reports custom Vulkan loader failures and records when Android cannot start the probe itself (#14).
 
-- Identify DREAMON 16 and report whether its Toy Commander demo executable matches the reported build. The Christmas and Summer missions still require runtime support (#19).
+- Identify DREAMON 16 in the combined launcher and keep the Toy Commander demo diagnostic when a disc is dropped. The launcher reports whether the demo executable matches the reported build. The Christmas and Summer missions still require runtime support (#19).
 
 - Android: Turnip ZIPs can include README and license files alongside the driver. The importer skips these documents (#14).
 

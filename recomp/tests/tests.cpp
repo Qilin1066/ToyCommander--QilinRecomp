@@ -1534,7 +1534,7 @@ void test_identify() {
         std::memcpy(track.data() + 16 + 64, "8320051 50", 10);
         demo.write_all();
         const Identity missing = identify(demo.cue(), "", builds);
-        CHECK(!missing.ok && missing.code == 3 && missing.title == "DREAMON 16");
+        CHECK(!missing.ok && missing.code == 3 && missing.title == "Toy Commander (DREAMON 16 demo)");
         CHECK(missing.message.contains("does not contain TOY_COMMANDER/1GUTH.BIN"));
 
         std::vector<uint8_t> root, directory;
@@ -1544,6 +1544,7 @@ void test_identify() {
         root.resize(2048);
         FakeDisc::record(directory, std::string_view("\0", 1), 45018, 2048, true);
         FakeDisc::record(directory, "\1", 45017, 2048, true);
+        const size_t demo_record = directory.size();
         FakeDisc::record(directory, "1GUTH.BIN;1", 45019, 2048, false);
         directory.resize(2048);
         FakeDisc::put_sector(track, 17, root);
@@ -1552,6 +1553,21 @@ void test_identify() {
         const Identity alternate = identify(demo.cue(), "Fixture (World)", builds);
         CHECK(!alternate.ok && alternate.code == 3 && alternate.version == "1.000");
         CHECK(alternate.message.contains("demo executable differs") && alternate.message.contains(boot_sha));
+
+        FakeDisc::both32(directory, demo_record + 10, 0);
+        FakeDisc::put_sector(track, 18, directory);
+        demo.write_all();
+        const Identity empty = identify(demo.cue(), "", builds);
+        CHECK(!empty.ok && empty.code == 3 && empty.message.contains("demo executable is empty"));
+
+        FakeDisc::both32(directory, demo_record + 2, 45020);
+        FakeDisc::both32(directory, demo_record + 10, 2048);
+        FakeDisc::put_sector(track, 18, directory);
+        demo.write_all();
+        const Identity unreadable = identify(demo.cue(), "", builds);
+        CHECK(!unreadable.ok && unreadable.code == 3 && unreadable.title == missing.title);
+        CHECK(unreadable.message.contains("Can't read this disc's files"));
+        CHECK(unreadable.message.contains("audio"));
     }
     {
         FakeDisc repacked(2048, "1st_read.Bin;1");
