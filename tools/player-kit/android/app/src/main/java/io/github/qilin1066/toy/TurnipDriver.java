@@ -27,6 +27,7 @@ final class TurnipDriver {
 
     private static File nativeDir(Context app) { return new File(app.getApplicationInfo().nativeLibraryDir); }
     private static Path driverRoot(Context app) { return app.getDir("turnip", Context.MODE_PRIVATE).toPath(); }
+    static File probeLog(Context app) { return new File(app.getFilesDir(), "turnip-probe.log"); }
 
     static boolean available(Context app) {
         File nativeDir = nativeDir(app);
@@ -101,17 +102,25 @@ final class TurnipDriver {
             Durable.listToStorage(root);
 
             // Probe in a separate process. A broken driver cannot take the launcher down with it.
+            File log = probeLog(app);
             Process probe = new ProcessBuilder(new File(nativeDir(app), PROBE).getAbsolutePath(),
                 nativeDir(app).getAbsolutePath(), staged.toString() + "/", library)
-                .redirectErrorStream(true).redirectOutput(new File("/dev/null")).start();
+                .redirectErrorStream(true).redirectOutput(log).start();
+            boolean finished;
+            int status;
             try {
-                if (!probe.waitFor(20, TimeUnit.SECONDS) || probe.exitValue() != 0) throw new IOException(UNSUPPORTED);
+                finished = probe.waitFor(20, TimeUnit.SECONDS);
+                status = finished ? probe.exitValue() : -1;
             } finally {
                 if (probe.isAlive()) {
                     probe.destroyForcibly();
                     probe.waitFor(3, TimeUnit.SECONDS);
                 }
             }
+            String result = finished ? "Exit status " + status : "Timed out after 20 seconds";
+            Files.write(log.toPath(), ("\n" + result + "\n").getBytes(StandardCharsets.UTF_8),
+                java.nio.file.StandardOpenOption.APPEND);
+            if (!finished || status != 0) throw new IOException(UNSUPPORTED);
             File fallback = knownGood(selected(app));
             if (fallback == null) fallback = knownGood(saved(app, "previous-folder", "previous-library"));
             select(app, staged.resolve(library).toFile(), fallback);

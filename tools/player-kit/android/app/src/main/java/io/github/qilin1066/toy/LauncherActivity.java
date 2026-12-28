@@ -291,10 +291,11 @@ public final class LauncherActivity extends Activity {
         super.onDestroy();
     }
 
-    // The newest of the build log and the games' own logs: the one the last "See the build log", or
-    // the game last played, meant.
+    // Export the log from the most recent build, driver probe or game.
     private File logFile() {
         File newest = DeviceBuild.log(this);
+        File probe = TurnipDriver.probeLog(this);
+        if (probe.isFile() && (!newest.isFile() || probe.lastModified() > newest.lastModified())) newest = probe;
         for (String game : DeviceRecipe.GAMES) {
             File log = new File(getFilesDir(), "qilin/" + game + "/" + game + ".log");
             if (log.isFile() && (!newest.isFile() || log.lastModified() > newest.lastModified())) newest = log;

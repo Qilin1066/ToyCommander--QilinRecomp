@@ -69,7 +69,13 @@ bool submit_probe(PFN_vkGetDeviceProcAddr get, VkDevice device, uint32_t family)
         request.pCommandBufferInfos = &command;
         const bool queued = submit(graphics, 1, &request, fence) == VK_SUCCESS;
         // This process is disposable. Never free resources still in use after a stalled queue.
-        if (queued && wait(device, 1, &fence, VK_TRUE, 3'000'000'000ull) != VK_SUCCESS) std::_Exit(1);
+        if (queued) {
+            const VkResult result = wait(device, 1, &fence, VK_TRUE, 3'000'000'000ull);
+            if (result != VK_SUCCESS) {
+                std::fprintf(stderr, "Turnip probe: waiting for the graphics queue returned %d.\n", result);
+                std::_Exit(1);
+            }
+        }
         destroy_fence(device, fence, nullptr);
         return queued;
     }();
@@ -109,8 +115,13 @@ bool working_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysic
     options.enabledExtensionCount = 1;
     options.ppEnabledExtensionNames = &swapchain;
     VkDevice device = VK_NULL_HANDLE;
-    if (create(physical, &options, nullptr, &device) != VK_SUCCESS) return false;
+    const VkResult result = create(physical, &options, nullptr, &device);
+    if (result != VK_SUCCESS) {
+        std::fprintf(stderr, "Turnip probe: vkCreateDevice returned %d.\n", result);
+        return false;
+    }
     const bool passed = submit_probe(device_proc, device, graphics);
+    if (!passed) std::fputs("Turnip probe: could not record or submit the test command.\n", stderr);
     destroy(device, nullptr);
     return passed;
 }
@@ -123,6 +134,12 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
     about(device, &properties);
+#if defined(QILIN_TURNIP_PROBE)
+    std::fprintf(stderr, "Turnip probe: %s, %s (driver %u), Vulkan %u.%u.%u.\n",
+        properties.properties.deviceName, driver.driverName, static_cast<unsigned>(driver.driverID),
+        VK_API_VERSION_MAJOR(properties.properties.apiVersion), VK_API_VERSION_MINOR(properties.properties.apiVersion),
+        VK_API_VERSION_PATCH(properties.properties.apiVersion));
+#endif
     if (driver.driverID != VK_DRIVER_ID_MESA_TURNIP || properties.properties.apiVersion < VK_API_VERSION_1_3)
         return false;
     VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -149,7 +166,13 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
 bool suitable_driver(PFN_vkGetInstanceProcAddr get) {
     auto version = function<PFN_vkEnumerateInstanceVersion>(get, VK_NULL_HANDLE, "vkEnumerateInstanceVersion");
     uint32_t api = 0;
-    if (!version || version(&api) != VK_SUCCESS || api < VK_API_VERSION_1_3) return false;
+    if (!version || version(&api) != VK_SUCCESS || api < VK_API_VERSION_1_3) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fprintf(stderr, "Turnip probe: Vulkan loader reported %u.%u.%u.\n",
+            VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api));
+#endif
+        return false;
+    }
     auto create = function<PFN_vkCreateInstance>(get, VK_NULL_HANDLE, "vkCreateInstance");
     if (!create) return false;
     const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
@@ -160,7 +183,13 @@ bool suitable_driver(PFN_vkGetInstanceProcAddr get) {
     options.enabledExtensionCount = 2;
     options.ppEnabledExtensionNames = extensions;
     VkInstance instance = VK_NULL_HANDLE;
-    if (create(&options, nullptr, &instance) != VK_SUCCESS) return false;
+    const VkResult result = create(&options, nullptr, &instance);
+    if (result != VK_SUCCESS) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fprintf(stderr, "Turnip probe: vkCreateInstance returned %d.\n", result);
+#endif
+        return false;
+    }
 
     bool found = false;
     auto list = function<PFN_vkEnumeratePhysicalDevices>(get, instance, "vkEnumeratePhysicalDevices");
