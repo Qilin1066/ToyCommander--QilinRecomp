@@ -325,6 +325,7 @@ public final class LauncherActivity extends Activity {
         boolean turnip = TurnipDriver.selected(this) != null;
         boolean compatible = turnip || VulkanSupport.enough(vulkan);
         gpuDriver.setText(Say.it(this, turnip ? "GPU driver: Turnip" : "GPU driver: system"));
+        boolean canBuild = DeviceBuild.installed(this);
         int imported = 0, ready = 0;
         for (int i = 0; i < games.size(); ++i) {
             String game = DeviceRecipe.GAMES.get(i);
@@ -334,8 +335,10 @@ public final class LauncherActivity extends Activity {
             if (built) ++ready;
             Button play = games.get(i);
             play.setVisibility(has ? android.view.View.VISIBLE : android.view.View.GONE);
-            play.setText(Say.it(this, (DeviceBuild.installed(this) && !built ? "Build " : "Play ") + DeviceRecipe.title(game)));
-            play.setEnabled(compatible && has && !leaving);
+            boolean needsBuild = canBuild && !built;
+            play.setText(Say.it(this, (needsBuild ? "Build " : "Play ") + DeviceRecipe.title(game)));
+            // The on-device compiler runs on the CPU. Check Vulkan only when starting gameplay.
+            play.setEnabled(has && !leaving && (needsBuild || compatible));
         }
         boolean away = imported == 0 && storageAway();
         if (away) { choose.setEnabled(false); chooseFolder.setEnabled(false); }
@@ -351,7 +354,6 @@ public final class LauncherActivity extends Activity {
         }
     }
     private void buildGame(String game) {
-        if (!canUseVulkan()) return;
         Context app = getApplicationContext();
         work("device-build", "Could not build the game", () -> DeviceBuild.build(app, game, LauncherActivity::progress));
     }

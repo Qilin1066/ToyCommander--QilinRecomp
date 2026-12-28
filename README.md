@@ -101,7 +101,7 @@ You need 64-bit Windows 10 or 11, a graphics driver with Vulkan 1.3 (any recent 
 
 **On Android:**
 
-Each release also has `ToyCommander--QilinRecomp-…-android.apk`, one app for both games, as the desktop download is, for a 64-bit ARM phone or tablet with Android 13 or later and a Vulkan 1.3 driver. The app builds the game on the device itself; no PC is needed.
+Each release also has `ToyCommander--QilinRecomp-…-android.apk`, one app for both games, as the desktop download is, for a 64-bit ARM phone or tablet with Android 13 or later and a Vulkan 1.3 driver. The app builds the game on the device itself; no PC is needed. You can build the game before selecting a compatible GPU driver. Vulkan 1.3 is checked when you launch it.
 
 1. Download the APK on the device and open it (allow your browser or file manager to install apps when Android asks). If you installed an earlier preview APK, uninstall it first: the release APKs are signed with the project's own key, the same for every release, so later updates install over them.
 2. Open the app and choose your disc: **Choose game (CHD file)** for a `.chd`, or **Choose a GDI or CUE folder** for a folder holding the `.gdi` or `.cue` and its track files. It's copied into the app, which tells which game it is.
