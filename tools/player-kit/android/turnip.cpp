@@ -16,6 +16,26 @@ P function(PFN_vkGetInstanceProcAddr get, VkInstance instance, const char* name)
     return reinterpret_cast<P>(get(instance, name));
 }
 
+template<class T, class Query>
+VkResult enumerate(std::vector<T>& entries, Query query) {
+    // A driver can report a different count between the count and fill calls.
+    // Bound retries so a bad loader cannot hold startup in this loop indefinitely.
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        uint32_t count = 0;
+        auto result = query(&count, nullptr);
+        if (result != VK_SUCCESS) return result;
+        entries.resize(count);
+        if (count == 0) return VK_SUCCESS;
+        result = query(&count, entries.data());
+        if (result == VK_INCOMPLETE) continue;
+        if (result != VK_SUCCESS) return result;
+        if (count > entries.size()) return VK_ERROR_INITIALIZATION_FAILED;
+        entries.resize(count);
+        return VK_SUCCESS;
+    }
+    return VK_INCOMPLETE;
+}
+
 #if defined(QILIN_TURNIP_PROBE)
 // Submit before accepting the pack. Some drivers enumerate a GPU and still fail to create
 // a working logical device, command buffer or queue.
@@ -160,24 +180,17 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
 #endif
         return false;
     }
-    constexpr auto name = "vkEnumerateDeviceExtensionProperties";
-    auto extensions = function<PFN_vkEnumerateDeviceExtensionProperties>(get, instance, name);
-    uint32_t count = 0;
-    if (!extensions || extensions(device, nullptr, &count, nullptr) != VK_SUCCESS || !count) {
-#if defined(QILIN_TURNIP_PROBE)
-        std::fputs("Turnip probe: could not enumerate device extensions.\n", stderr);
-#endif
+    const auto extensions = function<PFN_vkEnumerateDeviceExtensionProperties>(get, instance, "vkEnumerateDeviceExtensionProperties");
+    std::vector<VkExtensionProperties> entries;
+    const auto result = extensions ? enumerate(entries, [&](uint32_t* count, VkExtensionProperties* properties) {
+        return extensions(device, nullptr, count, properties);
+    }) : VK_ERROR_INITIALIZATION_FAILED;
+    if (result != VK_SUCCESS) {
+        std::fprintf(stderr, "Turnip: could not enumerate device extensions (Vulkan result %d).\n", result);
         return false;
     }
-    std::vector<VkExtensionProperties> entries(count);
-    if (extensions(device, nullptr, &count, entries.data()) != VK_SUCCESS) {
-#if defined(QILIN_TURNIP_PROBE)
-        std::fputs("Turnip probe: could not read the device extension list.\n", stderr);
-#endif
-        return false;
-    }
-    for (uint32_t i = 0; i < count; ++i) {
-        if (std::strcmp(entries[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) != 0) continue;
+    for (const auto& entry : entries) {
+        if (std::strcmp(entry.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) != 0) continue;
 #if defined(QILIN_TURNIP_PROBE)
         return working_device(get, instance, device);
 #else
@@ -219,13 +232,20 @@ bool suitable_driver(PFN_vkGetInstanceProcAddr get) {
     }
 
     bool found = false;
-    auto list = function<PFN_vkEnumeratePhysicalDevices>(get, instance, "vkEnumeratePhysicalDevices");
-    uint32_t count = 0;
-    if (list && list(instance, &count, nullptr) == VK_SUCCESS && count) {
-        std::vector<VkPhysicalDevice> devices(count);
-        if (list(instance, &count, devices.data()) == VK_SUCCESS) {
-            for (uint32_t i = 0; i < count && !found; ++i) found = suitable_device(get, instance, devices[i]);
+    const auto list = function<PFN_vkEnumeratePhysicalDevices>(get, instance, "vkEnumeratePhysicalDevices");
+    std::vector<VkPhysicalDevice> devices;
+    const auto listed = list ? enumerate(devices, [&](uint32_t* count, VkPhysicalDevice* entries) {
+        return list(instance, count, entries);
+    }) : VK_ERROR_INITIALIZATION_FAILED;
+    if (listed == VK_SUCCESS) {
+        for (const auto device : devices) {
+            if (suitable_device(get, instance, device)) {
+                found = true;
+                break;
+            }
         }
+    } else {
+        std::fprintf(stderr, "Turnip: could not enumerate graphics devices (Vulkan result %d).\n", listed);
     }
     const auto destroy = function<PFN_vkDestroyInstance>(get, instance, "vkDestroyInstance");
     if (destroy) destroy(instance, nullptr);
