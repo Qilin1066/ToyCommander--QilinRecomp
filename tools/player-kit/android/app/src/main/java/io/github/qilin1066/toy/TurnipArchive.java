@@ -17,7 +17,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipException;
 
-// Turnip packs put meta.json and their native libraries at the ZIP's root.
+// AdrenoTools packs can stand alone or be the android/ part of a driver bundle.
 final class TurnipArchive {
     private static final long MAX_BYTES = 128L * 1024 * 1024;
     private static final long MAX_METADATA = 16 * 1024;
@@ -62,12 +62,20 @@ final class TurnipArchive {
     }
 
     private static void unpack(ZipFile zip, Path directory, byte[] buffer) throws IOException {
+        boolean bundle = zip.getEntry("manifest.json") != null && zip.getEntry("android/meta.json") != null;
+        if (zip.size() > (bundle ? 256 : 32)) throw new IOException(INVALID);
         Set<String> seen = new HashSet<>();
         boolean library = false;
         long total = 0;
         for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements();) {
             ZipEntry entry = entries.nextElement();
             String name = entry.getName();
+            if (bundle) {
+                // Only the Android payload is eligible. Refuse an ambiguous second pack at the root.
+                if (name.equals("meta.json") || libraryName(name)) throw new IOException(INVALID);
+                if (!name.startsWith("android/") || name.equals("android/")) continue;
+                name = name.substring("android/".length());
+            }
             boolean metadata = name.equals("meta.json");
             boolean nativeLibrary = libraryName(name);
             if (entry.isDirectory() || !(metadata || nativeLibrary) || !seen.add(name) || seen.size() > 32)

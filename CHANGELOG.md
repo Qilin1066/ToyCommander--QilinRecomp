@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Android: import Turnip bundles with an Android driver in `android/`, including bundles that also ship a Linux driver (#14).
+
 - Android: **Save troubleshooting log** can export the Turnip probe log, including which Vulkan driver it saw and how the probe exited (#14).
 
 - Android: build either game before installing a Vulkan 1.3 driver. The launcher checks Vulkan when you press **Play** (#14).

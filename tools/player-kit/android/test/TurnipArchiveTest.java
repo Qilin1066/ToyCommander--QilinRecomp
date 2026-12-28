@@ -13,16 +13,25 @@ public final class TurnipArchiveTest {
     private static final String LIBRARY = "libvulkan_freedreno.so";
 
     private static byte[] zip(String name, int architecture, int metadataBytes) throws IOException {
+        return zip("", name, architecture, metadataBytes);
+    }
+
+    private static byte[] zip(String prefix, String name, int architecture, int metadataBytes, String... extras)
+        throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            zip.putNextEntry(new ZipEntry("meta.json"));
+            zip.putNextEntry(new ZipEntry(prefix + "meta.json"));
             zip.write(new byte[metadataBytes]);
             zip.closeEntry();
-            zip.putNextEntry(new ZipEntry(name));
+            zip.putNextEntry(new ZipEntry(prefix + name));
             // Just an ELF header, never loaded, sufficient to check the archive's ABI filter.
             byte[] header = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, (byte) architecture, 0};
             zip.write(header);
             zip.closeEntry();
+            for (String extra : extras) {
+                zip.putNextEntry(new ZipEntry(extra));
+                zip.closeEntry();
+            }
         }
         return bytes.toByteArray();
     }
@@ -37,8 +46,12 @@ public final class TurnipArchiveTest {
                 if (accept) throw e;
                 return;
             }
-            if (!accept || !Files.isRegularFile(target.resolve(LIBRARY)))
+            if (!accept || !Files.isRegularFile(target.resolve(LIBRARY)) ||
+                !Files.isRegularFile(target.resolve("meta.json")))
                 throw new AssertionError("Unexpected result for the Turnip ZIP");
+            try (var children = Files.list(target)) {
+                if (children.count() != 2) throw new AssertionError("Unexpected files extracted from the Turnip ZIP");
+            }
         } finally {
             try (var children = Files.newDirectoryStream(target)) {
                 for (Path child : children) {
@@ -70,6 +83,12 @@ public final class TurnipArchiveTest {
             checkPack(parent, zip(LIBRARY, 183, 17 * 1024), false);
             checkPack(parent, Arrays.copyOf(valid, valid.length - 10), false);
             checkPack(parent, corruptChecksum(valid), false);
+            checkPack(parent, zip("android/", LIBRARY, 183, 2, "manifest.json", "android/",
+                "linux/meta.json", "linux/" + LIBRARY, "LICENSES/mesa/MIT"), true);
+            checkPack(parent, zip("android/", LIBRARY, 183, 2, "linux/" + LIBRARY), false);
+            checkPack(parent, zip("android/", "../" + LIBRARY, 183, 2, "manifest.json"), false);
+            checkPack(parent, zip("android/", LIBRARY, 183, 2, "manifest.json", "meta.json"), false);
+            checkPack(parent, zip("android/", LIBRARY, 62, 2, "manifest.json", "linux/" + LIBRARY), false);
             if (Files.exists(parent.resolve(LIBRARY))) throw new AssertionError("Archive escaped its import directory");
             System.out.println("TurnipArchiveTest: all passed");
         } finally {
