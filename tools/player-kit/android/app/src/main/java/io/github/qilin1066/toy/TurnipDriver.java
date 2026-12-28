@@ -104,9 +104,24 @@ final class TurnipDriver {
 
             // Probe in a separate process. A broken driver cannot take the launcher down with it.
             File log = probeLog(app);
-            Process probe = new ProcessBuilder(new File(nativeDir(app), PROBE).getAbsolutePath(),
+            ProcessBuilder command = new ProcessBuilder(new File(nativeDir(app), PROBE).getAbsolutePath(),
                 nativeDir(app).getAbsolutePath(), staged.toString() + "/", library)
-                .redirectErrorStream(true).redirectOutput(log).start();
+                .redirectErrorStream(true).redirectOutput(log);
+            Process probe;
+            try {
+                probe = command.start();
+            } catch (IOException e) {
+                // Android may refuse to execute the packaged probe before it can write to stderr.
+                // Keep the OS error in the exportable log, with app-private paths removed.
+                var error = java.util.regex.Pattern.compile("error=[0-9]+").matcher(String.valueOf(e.getMessage()));
+                String reason = error.find() ? " Android reported " + error.group() + "." : "";
+                try {
+                    Files.write(log.toPath(), ("Turnip probe could not start." + reason + "\n").getBytes(StandardCharsets.UTF_8));
+                } catch (IOException writeFailure) {
+                    e.addSuppressed(writeFailure);
+                }
+                throw new IOException(UNSUPPORTED, e);
+            }
             boolean finished;
             int status;
             try {
