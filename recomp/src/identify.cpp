@@ -8,6 +8,7 @@
 
 #include "disc_track_path.hpp"
 #include "gdrom.hpp"
+#include "iso9660.hpp"
 #include "path.hpp"
 #include "sha256.hpp"
 
@@ -194,6 +195,28 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
                (ip.version.empty() ? "" : ", version " + plain_version(ip.version)) + regions(ip.areas);
         const auto files = disc->files();
         if (!files) return answer(2, "Can't read this disc's files: " + files.error() + ".");
+        // DREAMON boots its own menu. Its nested executable needs its own runtime
+        // setup and must never be treated as the retail game's boot file.
+        if (plain_name(ip.product) == "832005150" && plain_version(ip.version) == "1.000") {
+            constexpr std::string_view path = "TOY_COMMANDER/1GUTH.BIN";
+            constexpr std::string_view expected = "b49895268e3eff348ec064f6110567110e67add444412a8657c63ed510db695b";
+            const auto demo = std::ranges::find_if(*files, [path](const gdrom::File& entry) {
+                return iso9660::same_path(entry.path, path);
+            });
+            std::string detail;
+            if (demo == files->end()) detail = " The disc does not contain " + std::string(path) + ".";
+            else if (demo->size > kRamSize - (kBootFileBase - kRamBase)) detail = " The demo executable is too large for Dreamcast RAM.";
+            else if (const auto payload = disc->read_file(*demo)) {
+                const std::string hash = sha256_hex(*payload);
+                detail = hash == expected ? " The reported Toy Commander demo executable was found."
+                                          : " The demo executable differs from the reported build (SHA-256 " + hash + ").";
+            } else detail = " The demo executable could not be read.";
+            Identity i = answer(3, "This is DREAMON 16. The Christmas and Summer demo missions are unsupported." + detail + needed);
+            i.title = "DREAMON 16";
+            i.id = ip.product;
+            i.version = plain_version(ip.version);
+            return i;
+        }
         const auto* file = gdrom::boot_entry(*files, ip.boot_file);
         if (!file) {
             Identity i = answer(3, "This disc (" + says + ") has no " + ip.boot_file + ", the file it starts." + needed);

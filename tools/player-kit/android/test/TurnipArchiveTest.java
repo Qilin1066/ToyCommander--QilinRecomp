@@ -81,6 +81,12 @@ public final class TurnipArchiveTest {
             checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE", "README.md", "COPYING.txt"), true);
             checkPack(parent, zip("android/", LIBRARY, 183, 2, "manifest.json",
                 "android/LICENSE.txt", "android/README"), true);
+            checkPack(parent, zip("Turnip-v25.3/", LIBRARY, 183, 2, "Turnip-v25.3/", "README.md",
+                "Turnip-v25.3/LICENSE.txt"), true);
+            checkPack(parent, zip("Turnip/", LIBRARY, 183, 2, "Other/meta.json"), false);
+            checkPack(parent, zip("Turnip/", LIBRARY, 183, 2, LIBRARY), false);
+            checkPack(parent, zip("Turnip/", "../" + LIBRARY, 183, 2), false);
+            checkPack(parent, zip("../", LIBRARY, 183, 2), false);
             checkPack(parent, zip("", LIBRARY, 183, 2, "../README.md"), false);
             checkPack(parent, zip("", LIBRARY, 183, 2, "README.md.so"), false);
             checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE/"), false);

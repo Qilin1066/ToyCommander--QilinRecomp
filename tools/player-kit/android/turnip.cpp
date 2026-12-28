@@ -236,8 +236,12 @@ PFN_vkGetInstanceProcAddr open_turnip(const char* hooks, const char* directory, 
     if (!hooks || !directory || !name) return nullptr;
     void* loader = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM,
                                             nullptr, hooks, directory, name, nullptr, nullptr);
-    if (!loader) return nullptr;
+    if (!loader) {
+        std::fprintf(stderr, "Turnip: Android could not open the custom Vulkan loader for %s.\n", name);
+        return nullptr;
+    }
     auto get = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader, "vkGetInstanceProcAddr"));
+    if (!get) std::fputs("Turnip: the custom Vulkan loader did not export vkGetInstanceProcAddr.\n", stderr);
     // The loader can fall back to the system driver. Only report success for Mesa Turnip.
     // Keep a successful loader for the life of the process, just like the Vulkan loader itself.
     if (get && suitable_driver(get)) return get;

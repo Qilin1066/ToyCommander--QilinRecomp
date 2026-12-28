@@ -1529,6 +1529,31 @@ void test_identify() {
     const KnownBuild by_product[] = {{zero, "T-00000", "V1.000", "Fixture (USA)", "ANOTHER GAME", ""}};
     const KnownBuild two_games[] = {{zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""}, by_title[0]};
     {
+        FakeDisc demo;
+        auto& track = demo.track[2];
+        std::memcpy(track.data() + 16 + 64, "8320051 50", 10);
+        demo.write_all();
+        const Identity missing = identify(demo.cue(), "", builds);
+        CHECK(!missing.ok && missing.code == 3 && missing.title == "DREAMON 16");
+        CHECK(missing.message.contains("does not contain TOY_COMMANDER/1GUTH.BIN"));
+
+        std::vector<uint8_t> root, directory;
+        FakeDisc::record(root, std::string_view("\0", 1), 45017, 2048, true);
+        FakeDisc::record(root, "\1", 45017, 2048, true);
+        FakeDisc::record(root, "TOY_COMMANDER", 45018, 2048, true);
+        root.resize(2048);
+        FakeDisc::record(directory, std::string_view("\0", 1), 45018, 2048, true);
+        FakeDisc::record(directory, "\1", 45017, 2048, true);
+        FakeDisc::record(directory, "1GUTH.BIN;1", 45019, 2048, false);
+        directory.resize(2048);
+        FakeDisc::put_sector(track, 17, root);
+        FakeDisc::put_sector(track, 18, directory);
+        demo.write_all();
+        const Identity alternate = identify(demo.cue(), "Fixture (World)", builds);
+        CHECK(!alternate.ok && alternate.code == 3 && alternate.version == "1.000");
+        CHECK(alternate.message.contains("demo executable differs") && alternate.message.contains(boot_sha));
+    }
+    {
         FakeDisc repacked(2048, "1st_read.Bin;1");
         const Identity match = identify(repacked.cue(), "Fixture (World)", builds);
         CHECK(match.ok && match.checked);

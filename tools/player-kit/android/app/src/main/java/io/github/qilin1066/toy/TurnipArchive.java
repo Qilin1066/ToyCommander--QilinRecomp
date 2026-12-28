@@ -21,7 +21,7 @@ import java.util.zip.ZipException;
 final class TurnipArchive {
     private static final long MAX_BYTES = 128L * 1024 * 1024;
     private static final long MAX_METADATA = 16 * 1024;
-    private static final String INVALID = "Choose a Turnip ZIP with meta.json and its ARM64 libraries at the top level.";
+    private static final String INVALID = "Choose a Turnip ZIP containing one meta.json and its ARM64 libraries.";
     private static final String TOO_LARGE = "The Turnip ZIP is too large.";
     private static final String DAMAGED = "The Turnip ZIP is damaged or incomplete.";
 
@@ -64,17 +64,33 @@ final class TurnipArchive {
     private static void unpack(ZipFile zip, Path directory, byte[] buffer) throws IOException {
         boolean bundle = zip.getEntry("manifest.json") != null && zip.getEntry("android/meta.json") != null;
         if (zip.size() > (bundle ? 256 : 32)) throw new IOException(INVALID);
+        String prefix = bundle ? "android/" : "";
+        if (!bundle && zip.getEntry("meta.json") == null) {
+            // Repacked drivers sometimes wrap the payload in one folder. Match exactly
+            // one component and still treat every extracted name as a flat filename.
+            String metadataSuffix = "/meta.json";
+            for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements();) {
+                String path = entries.nextElement().getName();
+                if (!path.endsWith(metadataSuffix)) continue;
+                String folder = path.substring(0, path.length() - metadataSuffix.length());
+                if (!folder.matches("[A-Za-z0-9_][A-Za-z0-9_.+\\x20-]{0,119}")) continue;
+                if (!prefix.isEmpty()) throw new IOException(INVALID);
+                prefix = folder + "/";
+            }
+            if (prefix.isEmpty() || prefix.equals("android/")) throw new IOException(INVALID);
+        }
         Set<String> seen = new HashSet<>();
         boolean library = false;
         long total = 0;
         for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements();) {
             ZipEntry entry = entries.nextElement();
             String name = entry.getName();
-            if (bundle) {
+            if (!prefix.isEmpty()) {
                 // Only the Android payload is eligible. Refuse an ambiguous second pack at the root.
                 if (name.equals("meta.json") || libraryName(name)) throw new IOException(INVALID);
-                if (!name.startsWith("android/") || name.equals("android/")) continue;
-                name = name.substring("android/".length());
+                if (name.equals(prefix) && entry.isDirectory()) continue;
+                if (name.startsWith(prefix)) name = name.substring(prefix.length());
+                else if (bundle) continue;
             }
             // Documentation is never unpacked. Match whole names so paths and libraries
             // cannot be mistaken for optional sidecars.
