@@ -78,6 +78,12 @@ public final class TurnipArchiveTest {
         try {
             byte[] valid = zip(LIBRARY, 183, 2);
             checkPack(parent, valid, true);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE", "README.md", "COPYING.txt"), true);
+            checkPack(parent, zip("android/", LIBRARY, 183, 2, "manifest.json",
+                "android/LICENSE.txt", "android/README"), true);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "../README.md"), false);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "README.md.so"), false);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE/"), false);
             checkPack(parent, zip(LIBRARY, 62, 2), false);
             checkPack(parent, zip("../" + LIBRARY, 183, 2), false);
             checkPack(parent, zip(LIBRARY, 183, 17 * 1024), false);

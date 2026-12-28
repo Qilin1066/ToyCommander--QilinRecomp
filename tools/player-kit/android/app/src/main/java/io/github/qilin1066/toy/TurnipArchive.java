@@ -76,6 +76,9 @@ final class TurnipArchive {
                 if (!name.startsWith("android/") || name.equals("android/")) continue;
                 name = name.substring("android/".length());
             }
+            // Documentation is never unpacked. Match whole names so paths and libraries
+            // cannot be mistaken for optional sidecars.
+            if (name.matches("(?i)(readme|license|licence|copying)([.](md|txt))?")) continue;
             boolean metadata = name.equals("meta.json");
             boolean nativeLibrary = libraryName(name);
             if (entry.isDirectory() || !(metadata || nativeLibrary) || !seen.add(name) || seen.size() > 32)
