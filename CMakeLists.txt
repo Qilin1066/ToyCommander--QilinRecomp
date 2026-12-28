@@ -287,6 +287,11 @@ endif()
 include(host/host.cmake)
 include(dreamcast/dreamcast.cmake)
 include(tools/shared/shared.cmake)  # the shared files' check, a test
+if(TARGET Vulkan::Headers AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(qilin_turnip_enumeration_test tools/player-kit/android/test/vulkan_enumeration_test.cpp)
+    target_link_libraries(qilin_turnip_enumeration_test PRIVATE Vulkan::Headers qilin_warnings)
+    add_test(NAME qilin_turnip_enumeration_test COMMAND qilin_turnip_enumeration_test)
+endif()
 # The shell scripts (the build script, the packaging and checks) parsed by sh and bash: bash once
 # failed to parse a quote inside ${...} that sh took (Simpsons Road Rage's build script).
 if(Python3_Interpreter_FOUND)

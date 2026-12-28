@@ -10,30 +10,14 @@
 #include <cstring>
 #include <vector>
 
+#include "vulkan_enumeration.hpp"
+
 namespace {
+using qilin::android::enumerate_vulkan;
+
 template<class P>
 P function(PFN_vkGetInstanceProcAddr get, VkInstance instance, const char* name) {
     return reinterpret_cast<P>(get(instance, name));
-}
-
-template<class T, class Query>
-VkResult enumerate(std::vector<T>& entries, Query query) {
-    // A driver can report a different count between the count and fill calls.
-    // Bound retries so a bad loader cannot hold startup in this loop indefinitely.
-    for (unsigned attempt = 0; attempt < 8; ++attempt) {
-        uint32_t count = 0;
-        auto result = query(&count, nullptr);
-        if (result != VK_SUCCESS) return result;
-        entries.resize(count);
-        if (count == 0) return VK_SUCCESS;
-        result = query(&count, entries.data());
-        if (result == VK_INCOMPLETE) continue;
-        if (result != VK_SUCCESS) return result;
-        if (count > entries.size()) return VK_ERROR_INITIALIZATION_FAILED;
-        entries.resize(count);
-        return VK_SUCCESS;
-    }
-    return VK_INCOMPLETE;
 }
 
 #if defined(QILIN_TURNIP_PROBE)
@@ -109,11 +93,16 @@ bool working_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysic
     const auto destroy = function<PFN_vkDestroyDevice>(get, instance, "vkDestroyDevice");
     const auto device_proc = function<PFN_vkGetDeviceProcAddr>(get, instance, "vkGetDeviceProcAddr");
     if (!queues || !create || !destroy || !device_proc) return false;
-    uint32_t count = 0;
-    queues(physical, &count, nullptr);
-    if (!count) return false;
-    std::vector<VkQueueFamilyProperties> families(count);
-    queues(physical, &count, families.data());
+    std::vector<VkQueueFamilyProperties> families;
+    const auto listed = enumerate_vulkan(families, [&](uint32_t* count, VkQueueFamilyProperties* entries) {
+        queues(physical, count, entries);
+        return VK_SUCCESS;
+    });
+    if (listed != VK_SUCCESS) {
+        std::fprintf(stderr, "Turnip probe: could not enumerate queue families (Vulkan result %d).\n", listed);
+        return false;
+    }
+    const auto count = static_cast<uint32_t>(families.size());
     constexpr VkQueueFlags required = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
     uint32_t graphics = 0;
     while (graphics < count && (!families[graphics].queueCount || (families[graphics].queueFlags & required) != required))
@@ -182,7 +171,7 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
     }
     const auto extensions = function<PFN_vkEnumerateDeviceExtensionProperties>(get, instance, "vkEnumerateDeviceExtensionProperties");
     std::vector<VkExtensionProperties> entries;
-    const auto result = extensions ? enumerate(entries, [&](uint32_t* count, VkExtensionProperties* properties) {
+    const auto result = extensions ? enumerate_vulkan(entries, [&](uint32_t* count, VkExtensionProperties* properties) {
         return extensions(device, nullptr, count, properties);
     }) : VK_ERROR_INITIALIZATION_FAILED;
     if (result != VK_SUCCESS) {
@@ -234,7 +223,7 @@ bool suitable_driver(PFN_vkGetInstanceProcAddr get) {
     bool found = false;
     const auto list = function<PFN_vkEnumeratePhysicalDevices>(get, instance, "vkEnumeratePhysicalDevices");
     std::vector<VkPhysicalDevice> devices;
-    const auto listed = list ? enumerate(devices, [&](uint32_t* count, VkPhysicalDevice* entries) {
+    const auto listed = list ? enumerate_vulkan(devices, [&](uint32_t* count, VkPhysicalDevice* entries) {
         return list(instance, count, entries);
     }) : VK_ERROR_INITIALIZATION_FAILED;
     if (listed == VK_SUCCESS) {
