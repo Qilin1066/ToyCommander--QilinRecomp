@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -117,7 +118,7 @@ final class TurnipDriver {
                     probe.waitFor(3, TimeUnit.SECONDS);
                 }
             }
-            String result = finished ? "Exit status " + status : "Timed out after 20 seconds";
+            String result = finished ? String.format(Locale.ROOT, "Exit status %d", status) : "Timed out after 20 seconds";
             Files.write(log.toPath(), ("\n" + result + "\n").getBytes(StandardCharsets.UTF_8),
                 java.nio.file.StandardOpenOption.APPEND);
             if (!finished || status != 0) throw new IOException(UNSUPPORTED);

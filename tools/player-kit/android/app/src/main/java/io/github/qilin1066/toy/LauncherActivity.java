@@ -344,7 +344,7 @@ public final class LauncherActivity extends Activity {
         boolean away = imported == 0 && storageAway();
         if (away) { choose.setEnabled(false); chooseFolder.setEnabled(false); }
         remove.setVisibility(imported > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
-        status.setText(Say.it(this, !compatible ? VulkanSupport.status(vulkan)
+        status.setText(Say.it(this, !compatible ? VulkanSupport.status(vulkan, TurnipDriver.available(this))
             : away ? STORAGE_AWAY : imported == 0 ? "Choose your game to get started" : ready == imported ? "Ready to play" : "Ready to build your game"));
         choose.setText(Say.it(this, imported > 0 ? "Add or change a game (CHD file)" : "Choose game (CHD file)"));
         if (doneStatus != null) status.setText(Say.it(this, doneStatus));
@@ -390,7 +390,11 @@ public final class LauncherActivity extends Activity {
             .setNeutralButton(Say.it(this, "Use system driver"), (dialog, which) ->
                 work("system-driver", "Could not change the GPU driver", () -> TurnipDriver.useSystem(app)))
             .setPositiveButton(Say.it(this, "Choose Turnip ZIP"), (dialog, which) ->
-                pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip")
+                // Some file providers label a downloaded ZIP as a generic binary. The importer validates its contents.
+                pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                        "application/zip", "application/x-zip-compressed", "application/octet-stream"
+                    })
                     .addCategory(Intent.CATEGORY_OPENABLE), IMPORT_TURNIP))
             .show();
     }

@@ -98,7 +98,10 @@ bool working_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysic
     uint32_t graphics = 0;
     while (graphics < count && (!families[graphics].queueCount || (families[graphics].queueFlags & required) != required))
         ++graphics;
-    if (graphics == count) return false;
+    if (graphics == count) {
+        std::fputs("Turnip probe: no queue supports both graphics and compute.\n", stderr);
+        return false;
+    }
     constexpr float priority = 1.0f;
     VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue.queueFamilyIndex = graphics;
@@ -140,18 +143,39 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
         VK_API_VERSION_MAJOR(properties.properties.apiVersion), VK_API_VERSION_MINOR(properties.properties.apiVersion),
         VK_API_VERSION_PATCH(properties.properties.apiVersion));
 #endif
-    if (driver.driverID != VK_DRIVER_ID_MESA_TURNIP || properties.properties.apiVersion < VK_API_VERSION_1_3)
+    if (driver.driverID != VK_DRIVER_ID_MESA_TURNIP || properties.properties.apiVersion < VK_API_VERSION_1_3) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fputs(driver.driverID != VK_DRIVER_ID_MESA_TURNIP ? "Turnip probe: the loader did not select Mesa Turnip.\n"
+            : "Turnip probe: the physical device does not advertise Vulkan 1.3.\n", stderr);
+#endif
         return false;
+    }
     VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &features13};
     supports(device, &features);
-    if (!features13.dynamicRendering || !features13.synchronization2 || !features13.shaderTerminateInvocation) return false;
+    if (!features13.dynamicRendering || !features13.synchronization2 || !features13.shaderTerminateInvocation) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fprintf(stderr, "Turnip probe: required features: dynamicRendering=%u, synchronization2=%u, shaderTerminateInvocation=%u.\n",
+            features13.dynamicRendering, features13.synchronization2, features13.shaderTerminateInvocation);
+#endif
+        return false;
+    }
     constexpr auto name = "vkEnumerateDeviceExtensionProperties";
     auto extensions = function<PFN_vkEnumerateDeviceExtensionProperties>(get, instance, name);
     uint32_t count = 0;
-    if (!extensions || extensions(device, nullptr, &count, nullptr) != VK_SUCCESS || !count) return false;
+    if (!extensions || extensions(device, nullptr, &count, nullptr) != VK_SUCCESS || !count) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fputs("Turnip probe: could not enumerate device extensions.\n", stderr);
+#endif
+        return false;
+    }
     std::vector<VkExtensionProperties> entries(count);
-    if (extensions(device, nullptr, &count, entries.data()) != VK_SUCCESS) return false;
+    if (extensions(device, nullptr, &count, entries.data()) != VK_SUCCESS) {
+#if defined(QILIN_TURNIP_PROBE)
+        std::fputs("Turnip probe: could not read the device extension list.\n", stderr);
+#endif
+        return false;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         if (std::strcmp(entries[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) != 0) continue;
 #if defined(QILIN_TURNIP_PROBE)
@@ -160,6 +184,9 @@ bool suitable_device(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkPhysi
         return true;
 #endif
     }
+#if defined(QILIN_TURNIP_PROBE)
+    std::fputs("Turnip probe: VK_KHR_swapchain is missing.\n", stderr);
+#endif
     return false;
 }
 

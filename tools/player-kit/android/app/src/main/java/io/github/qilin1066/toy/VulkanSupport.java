@@ -16,7 +16,8 @@ final class VulkanSupport {
         return version <= 0 ? "no Vulkan" : "Vulkan " + (version >> 22 & 0x7F) + "." + (version >> 12 & 0x3FF);
     }
 
-    static String status(int version) {
-        return "This device has " + name(version) + ". The game needs Vulkan 1.3.";
+    static String status(int version, boolean turnipAvailable) {
+        String requirement = "This device has " + name(version) + ". The game needs Vulkan 1.3.";
+        return turnipAvailable ? requirement + "\nIf your GPU supports Turnip, install a Turnip ZIP under GPU driver." : requirement;
     }
 }
