@@ -77,7 +77,7 @@ final class TurnipArchive {
                 if (!prefix.isEmpty()) throw new IOException(INVALID);
                 prefix = folder + "/";
             }
-            if (prefix.isEmpty() || prefix.equals("android/")) throw new IOException(INVALID);
+            if (prefix.isEmpty()) throw new IOException(INVALID);
         }
         Set<String> seen = new HashSet<>();
         boolean library = false;
