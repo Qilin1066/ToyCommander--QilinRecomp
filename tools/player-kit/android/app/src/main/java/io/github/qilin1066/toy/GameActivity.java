@@ -34,16 +34,20 @@ public final class GameActivity extends SDLActivity {
             throw new UnsatisfiedLinkError("The last game was still closing. Start this one again.");
         stale = !DeviceBuild.ready(this, game());
         if (stale) throw new UnsatisfiedLinkError("The game has to be built first.");  // (SDL starts nothing then)
-        System.load(library);
-        loaded = library;
-        nativeSetenv("XDG_DATA_HOME", getFilesDir().getAbsolutePath());
         java.io.File driver = TurnipDriver.selected(this);
-        if (driver != null && turnipStartup == null) {
+        boolean newTurnipStartup = driver != null && turnipStartup == null;
+        if (newTurnipStartup) {
+            // Record the attempt before native loading can terminate the game process.
             try {
                 turnipStartup = java.nio.file.Files.createFile(TurnipDriver.startupMark(driver));
             } catch (java.io.IOException e) {
                 throw new UnsatisfiedLinkError(Say.it(this, "Turnip could not start. Return to the launcher to choose a GPU driver."));
             }
+        }
+        System.load(library);
+        loaded = library;
+        nativeSetenv("XDG_DATA_HOME", getFilesDir().getAbsolutePath());
+        if (newTurnipStartup) {
             java.io.File loader = TurnipDriver.loader(this);
             nativeSetenv("QILIN_TURNIP_STARTUP", turnipStartup.toString());
             nativeSetenv("QILIN_TURNIP_READY", TurnipDriver.readyMark(driver).toString());
