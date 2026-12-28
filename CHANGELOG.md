@@ -6,6 +6,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
+- Restore the previous GPU driver after a failed Turnip start when Android closes the game activity before the first picture (#14).
+
 - Android: supported Adreno devices can use a Turnip driver ZIP selected under **GPU driver**. The app checks the ZIP and submits a Vulkan 1.3 test command before selecting it. A failed startup falls back to the previous working driver or the system driver on the next launch attempt (#14).
 
 - Load PNG images with short repeating patterns faster.

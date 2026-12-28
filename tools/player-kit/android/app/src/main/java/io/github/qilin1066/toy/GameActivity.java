@@ -137,14 +137,9 @@ public final class GameActivity extends SDLActivity {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            if (isFinishing() && !game.isAlive() && turnipStartup != null) {
-                try {
-                    java.nio.file.Files.deleteIfExists(turnipStartup);
-                } catch (java.io.IOException e) {
-                    android.util.Log.w("QilinLauncher", "Could not clear the Turnip startup marker.", e);
-                }
-            }
         }
+        // Only a successful present clears startup.pending. SDL can finish the
+        // activity after a failed native start, which also ends the game thread.
         getSystemService(DisplayManager.class).unregisterDisplayListener(screens);
         super.onDestroy();
         if (isFinishing()) android.os.Process.killProcess(android.os.Process.myPid());
