@@ -113,7 +113,8 @@ final class TurnipDriver {
             } catch (IOException e) {
                 // Android may refuse to execute the packaged probe before it can write to stderr.
                 // Keep the OS error in the exportable log, with app-private paths removed.
-                var error = java.util.regex.Pattern.compile("error=[0-9]+").matcher(String.valueOf(e.getMessage()));
+                java.util.regex.Matcher error =
+                        java.util.regex.Pattern.compile("error=[0-9]+").matcher(String.valueOf(e.getMessage()));
                 String reason = error.find() ? " Android reported " + error.group() + "." : "";
                 try {
                     Files.write(log.toPath(), ("Turnip probe could not start." + reason + "\n").getBytes(StandardCharsets.UTF_8));
