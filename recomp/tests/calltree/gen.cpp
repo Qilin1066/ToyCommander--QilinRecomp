@@ -1142,7 +1142,7 @@ int main(int argc, char** argv) {
         const Cfg cfg = analyse(*boot);
         LiftOptions options;
         options.files = kFiles;
-        const LiftSummary sum = write_lifted(*boot, cfg, {}, dir, options, "calltree");
+        const LiftSummary sum = write_lifted(*boot, cfg, {}, dir, options);
         // Every program's functions lift. (Others may not: analysis also tries the
         // addresses in literal pools as functions, and a return address loaded
         // into PR by hand starts one in the middle of its function, whose FPU

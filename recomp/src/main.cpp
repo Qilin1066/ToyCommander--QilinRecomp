@@ -364,7 +364,7 @@ int cmd_lift(const std::string& path, const std::string& out_dir, const std::opt
     options.replaced = replaced_functions(boot.sha256);
     options.natives = native_footprints(boot.sha256);
     options.idle = idle_loops(boot.sha256);
-    const LiftSummary sum = write_lifted(boot, cfg, layout(boot.sha256), native_path(out_dir), options, QILIN_VERSION);
+    const LiftSummary sum = write_lifted(boot, cfg, layout(boot.sha256), native_path(out_dir), options);
     std::print("{}", sum.report.substr(0, sum.report.find('\n') + 1));
     for (const auto& [why, fns] : sum.failures) std::println("  {:5}  {}", fns.size(), why);
     std::println("{} files written, {} removed ({})", sum.written, sum.removed, out_dir);

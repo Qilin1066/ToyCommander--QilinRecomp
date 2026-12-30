@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
         constexpr uint64_t kR0Pr = 1u | 1u << 17;
         const qilin::NativeFootprint natives[] = {{p.entry.at("native_checked"), kR0Pr, "native_checked"}, {p.entry.at("native_bad"), kR0Pr, "native_bad"}};
         options.natives = natives;
-        const qilin::LiftSummary sum = qilin::write_lifted(*boot, cfg, {}, argv[1], options, "test");
+        const qilin::LiftSummary sum = qilin::write_lifted(*boot, cfg, {}, argv[1], options);
         std::fputs(sum.report.c_str(), stdout);
         return 0;
     } catch (const std::exception& e) {

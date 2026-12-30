@@ -47,6 +47,6 @@ struct LiftSummary {
 // Functions in the layout's replaced regions get stubs; the rest are lifted.
 // Without a layout, every function is lifted.
 LiftSummary write_lifted(const BootFile& boot, const Cfg& cfg, std::span<const Region> regions, const std::filesystem::path& dir,
-                         const LiftOptions& options, std::string_view version);
+                         const LiftOptions& options);
 
 }  // namespace qilin
