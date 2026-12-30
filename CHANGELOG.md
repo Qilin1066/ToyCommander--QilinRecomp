@@ -48,6 +48,11 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Full screen moved to another monitor takes that monitor's refresh rate.
 - A knock of the Jump Pack that begins and ends between two pictures is felt.
 - New: [help when something doesn't work](docs/troubleshooting.md).
+- The controller test tries every button: the controller no longer works the menu meanwhile. Hold B for a second to end it.
+- **Light**, **Balanced** and **Best** say that they set the frame rate too.
+- The touch controls can be moved with the mouse.
+- Windows: earlier saves are kept in a very long data folder too.
+- Android: uninstalling the app offers to keep its data.
 
 ## [0.22.0] - 2026-12-27
 
