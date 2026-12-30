@@ -31,7 +31,7 @@ If it fails again, **Build again from scratch** compiles everything anew.
 | "This account may not use the graphics card" (Linux) | Add your account to the groups `render` and `video`, then sign out and in again. |
 | Windows or macOS stops the program the first time | Windows: **More info**, then **Run anyway**. macOS: **System Settings**, **Privacy & Security**, **Open Anyway**. |
 
-On Android, the game can build before Vulkan 1.3 is available. For a supported Adreno device with an older system driver, open **GPU driver** and select a compatible Turnip ZIP from a source you trust. If the driver check fails, use **Save troubleshooting log** immediately after the failure to export `turnip-probe.log`. Include the exact device model, Android version and Turnip version when reporting the failure.
+On Android, the game can build before Vulkan 1.3 is available. For a supported Adreno device with an older system driver, open **GPU driver** and select a compatible Turnip ZIP from a source you trust. If the driver check fails, **Save troubleshooting log** says why (its `turnip-probe.log` part). Include the exact device model, Android version and Turnip version when reporting the failure.
 
 If a setting keeps the game from starting, close it and rename `toycommander.ini` or `toyracer.ini` in the data folder: it starts with the default settings.
 

@@ -20,10 +20,12 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - Android: build either game before installing a Vulkan 1.3 driver. The launcher checks Vulkan when you press **Play** (#14).
 
-- Restore the previous GPU driver after a failed Turnip start when Android closes the game activity before the first picture, including a failure while loading the native game library (#14). Verified with Android Java checks. Retroid hardware testing is pending.
+- Restore the previous GPU driver after a failed Turnip start when Android closes the game activity before the first picture, including a failure while loading the native game library (#14).
 
 - Android: supported Adreno devices can use a Turnip driver ZIP selected under **GPU driver**. The app checks the ZIP and submits a Vulkan 1.3 test command before selecting it. A failed startup falls back to the previous working driver or the system driver on the next launch attempt (#14).
 
+- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
+- Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the Turnip probe's and the build's. It saved only the newest.
 - Load PNG images with short repeating patterns faster.
 - PNG textures and captures work in long Windows paths.
 - An interrupted save restoration can finish after its staged file has been moved.

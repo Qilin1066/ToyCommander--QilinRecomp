@@ -99,9 +99,9 @@ public final class LauncherActivity extends Activity {
         });
         log = new Button(this); log.setText(Say.it(this, "Save troubleshooting log")); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
-            if (!logFile().isFile()) { message("No log yet", "Build or start the game first."); return; }
+            if (logFiles().isEmpty()) { message("No log yet", "Build or start the game first."); return; }
             pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
-                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "toycommander-troubleshooting.log"), EXPORT_LOG);
         });
         backUp = new Button(this); backUp.setText(Say.it(this, "Back up saves")); backUp.setAllCaps(false); view.addView(backUp);
         backUp.setOnClickListener(v -> {
@@ -291,16 +291,26 @@ public final class LauncherActivity extends Activity {
         super.onDestroy();
     }
 
-    // Export the log from the most recent build, driver probe or game.
-    private File logFile() {
-        File newest = DeviceBuild.log(this);
-        File probe = TurnipDriver.probeLog(this);
-        if (probe.isFile() && (!newest.isFile() || probe.lastModified() > newest.lastModified())) newest = probe;
-        for (String game : DeviceRecipe.GAMES) {
-            File log = new File(getFilesDir(), "qilin/" + game + "/" + game + ".log");
-            if (log.isFile() && (!newest.isFile() || log.lastModified() > newest.lastModified())) newest = log;
+    // Every log there is, the game last played first: each game's (the run's before too, which a crash leaves the
+    // real error in once the game has been started again) with its settings, the driver probe's and the build's.
+    // Only the newest was saved before, and the cause was often in another. (18 Wheeler's.)
+    private java.util.List<File> logFiles() {
+        java.util.List<File> found = new java.util.ArrayList<>();
+        java.util.List<String> played = new java.util.ArrayList<>(DeviceRecipe.GAMES);
+        java.util.Map<String, Long> when = new java.util.HashMap<>();  // (read once: a game still ending writes to its log)
+        for (String game : played) when.put(game, new File(getFilesDir(), "qilin/" + game + "/" + game + ".log").lastModified());
+        played.sort((a, b) -> Long.compare(when.get(b), when.get(a)));
+        for (String game : played) {
+            File folder = new File(getFilesDir(), "qilin/" + game);
+            int before = found.size();
+            for (String ending : new String[] {".log", ".old.log"})
+                if (new File(folder, game + ending).isFile()) found.add(new File(folder, game + ending));
+            File settings = new File(folder, game + ".ini");
+            if (found.size() > before && settings.isFile()) found.add(settings);
         }
-        return newest;
+        for (File f : new File[] {TurnipDriver.probeLog(this), DeviceBuild.log(this)})
+            if (f.isFile()) found.add(f);
+        return found;
     }
     // The game was built here and its disc's copy is on the shared storage, which Android doesn't give now. The app
     // asked for the disc again, as if it had never been there.
@@ -444,13 +454,19 @@ public final class LauncherActivity extends Activity {
             return;
         }
         if (request == EXPORT_LOG) {
-            File from = logFile();
+            java.util.List<File> logs = logFiles();
             work("log-export", "Could not save the log", () -> {
                 progress("Exporting log…");
-                try (InputStream in = new FileInputStream(from); OutputStream out = resolver.openOutputStream(uri)) {
+                try (OutputStream out = resolver.openOutputStream(uri)) {
                     if (out == null) throw new java.io.IOException("Cannot write the log.");
                     byte[] buffer = new byte[65536]; int n;
-                    while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                    for (File f : logs) {
+                        out.write(("==== " + f.getName() + " ====\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        try (InputStream in = new FileInputStream(f)) {
+                            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                        }
+                        out.write('\n');
+                    }
                 }
             });
             return;
