@@ -78,3 +78,5 @@ a track must name a separate regular file
 Could not remove an old Turnip driver.
 Exit status %d
 Timed out after 20 seconds
+Turnip probe could not start.
+ Android reported 
