@@ -6,53 +6,40 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 ## [Unreleased]
 
-- Android: import Turnip ZIPs with the driver and metadata inside a single enclosing folder, including standalone packs wrapped in `android/`. The probe log reports custom Vulkan loader failures and records when Android cannot start the probe itself (#14).
-
-- Identify DREAMON 16 in the combined launcher and keep the Toy Commander demo diagnostic when a disc is dropped. The launcher reports whether the demo executable matches the reported build. The Christmas and Summer missions still require runtime support (#19).
-
-- Android: Turnip ZIPs can include README and license files alongside the driver. The importer skips these documents (#14).
-
-- Android: the Vulkan 1.3 notice points players to Turnip setup when available. The file picker accepts ZIPs labeled as generic downloads, and the probe log names missing Vulkan features or extensions (#14).
-
-- Android: import Turnip bundles with an Android driver in `android/`, including bundles that also ship a Linux driver (#14).
-
-- Android: **Save troubleshooting log** can export the Turnip probe log, including which Vulkan driver it saw and how the probe exited (#14).
-
-- Android: build either game before installing a Vulkan 1.3 driver. The launcher checks Vulkan when you press **Play** (#14).
-
-- Restore the previous GPU driver after a failed Turnip start when Android closes the game activity before the first picture, including a failure while loading the native game library (#14).
-
-- Android: supported Adreno devices can use a Turnip driver ZIP selected under **GPU driver**. The app checks the ZIP and submits a Vulkan 1.3 test command before selecting it. A failed startup falls back to the previous working driver or the system driver on the next launch attempt (#14).
-
-- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
-- Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the Turnip probe's and the build's. It saved only the newest.
-- Android: a Turnip driver that has worked before stays selected after one start that ends before the first picture.
-- Android: changing the phone's text size or language while the game is in the background no longer ends the game.
-- Load PNG images with short repeating patterns faster.
-- PNG textures and captures work in long Windows paths.
-- An interrupted save restoration can finish after its staged file has been moved.
-
-- Sound: a switch that mutes the game and keeps its volume, on the Game page, and "Mute the sound" on the Controls page, to which you can give a key or a button. New there too: both sides mixed into one (mono), the balance between left and right, and a night mode that makes quiet things louder and holds loud ones down.
-- Picture: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly (Display, Colours). Until you move them, the picture is exactly what it was.
-- Display, "In one press": Light, Balanced or Best set the picture's quality for a weak, a usual or a strong graphics card; Least delay turns vsync off, so that a press shows sooner (the picture may tear).
-- "Test the controllers" on the Controls page shows what each connected controller does just now: its buttons, sticks, triggers and battery.
-- The frame times (F3) say what holds the frame rate back, the graphics card or the processor, when one of them does.
-- Phones and tablets: move each control on the screen to where you want it ("Move them"); with no controller connected, the device's own motor can play the rumble, and "Feel each press" adds a short tick to each press (both off until you turn them on).
-- Phones and tablets: "Ease off..." on the Display page (off until you turn it on) leaves out anti-aliasing and upscaling and keeps to the game's own frame rate while the device is hot or told to save its battery.
-- The files that let the game start with its shaders ready are written when you open the menu or quit, no longer in the middle of play. Quitting closes the window at once.
-- Dumping textures and F9's capture no longer hold up the picture: their files are made in the background.
-- The settings menu is drawn only a few times a second while nothing in it changes, and it opens without waiting for a slow or sleeping drive.
-- The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
+- This update builds the game once more, a few minutes; your saves and settings stay as they are.
 - Settings: a file cut short by a power cut is taken from the last good copy, as an empty one already was.
+- Windows: earlier saves are kept in a very long data folder too.
+- Android: a Turnip driver that has worked before stays selected after one start that ends before the first picture (#14).
+- Android: changing the phone's text size or language while the game is in the background no longer ends the game.
+- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
+- The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
 - A key or stick held as the menu closes no longer blocks the controls for longer than a moment.
 - Full screen moved to another monitor takes that monitor's refresh rate.
 - A knock of the Jump Pack that begins and ends between two pictures is felt.
-- New: [help when something doesn't work](docs/troubleshooting.md).
-- The controller test tries every button: the controller no longer works the menu meanwhile. Hold B for a second to end it.
-- **Light**, **Balanced** and **Best** say that they set the frame rate too.
-- The touch controls can be moved with the mouse.
-- Windows: earlier saves are kept in a very long data folder too.
+- The files that let the game start with its shaders ready are written when you open the menu or quit, no longer in the middle of play. Quitting closes the window at once.
+- Dumping textures and F9's capture no longer hold up the picture: their files are made in the background.
+- The settings menu is drawn only a few times a second while nothing in it changes, and it opens without waiting for a slow or sleeping drive.
+- PNG textures of a texture pack load a little faster. On Windows they and saved pictures work in very deep folders too.
+- Sound: a switch that mutes the game and keeps its volume, on the Game page, and "Mute the sound" on the Controls page, to which you can give a key or a button. New there too: both sides mixed into one (mono), the balance between left and right, and a night mode that makes quiet things louder and holds loud ones down.
+- Picture: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly (Display, Colours). Until you move them, the picture is exactly what it was.
+- Display, "In one press": Light, Balanced or Best set the picture's quality and the frame rate for a weak, a usual or a strong graphics card; Least delay turns vsync off, so that a press shows sooner (the picture may tear).
+- "Test the controllers" on the Controls page shows what each connected controller does just now: its buttons, sticks, triggers and battery. Every button can be tried: the controllers leave the menu alone meanwhile, and B or Circle held for a second ends the test.
+- The frame times (F3) say what holds the frame rate back, the graphics card or the processor, when one of them does.
+- Phones and tablets: move each control on the screen to where you want it ("Move them"; on a computer with the mouse).
+- Android: with no controller connected, the device's own motor can play the rumble, and "Feel each press" adds a short tick to each press. Both are off until you turn them on.
+- Phones and tablets: "Ease off..." on the Display page (off until you turn it on) leaves out anti-aliasing and upscaling and keeps to the game's own frame rate while the device is hot or told to save its battery.
+- Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the driver test's and the build's. It saved only the newest.
+- The DREAMON 16 demo disc (Christmas and Summer missions) is recognised and refused with its own name; it can't be played yet (#19).
 - Android: uninstalling the app offers to keep its data.
+- New: [help when something doesn't work](docs/troubleshooting.md).
+
+## [0.22.2] - 2026-12-29
+
+Android only. What it had that isn't Android's comes to the other systems in the next version.
+
+- Phones and tablets with an Adreno chip can use a Turnip driver you bring as a ZIP file (**GPU driver**, on the start screen). The app tries it before it uses it, and goes back to the driver before when a start with it fails (#14).
+- The usual Turnip packs are taken as they come: with a folder round them, or with documents or a Linux driver beside. If a driver can't be used, **Save troubleshooting log** says which Vulkan feature it lacks (#14).
+- The game can be built before a Vulkan 1.3 driver is there; the app checks when you press **Play** (#14).
 
 ## [0.22.0] - 2026-12-27
 
