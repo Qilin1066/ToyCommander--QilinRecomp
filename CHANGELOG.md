@@ -26,6 +26,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 
 - At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
 - Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the Turnip probe's and the build's. It saved only the newest.
+- Android: a Turnip driver that has worked before stays selected after one start that ends before the first picture.
+- Android: changing the phone's text size or language while the game is in the background no longer ends the game.
 - Load PNG images with short repeating patterns faster.
 - PNG textures and captures work in long Windows paths.
 - An interrupted save restoration can finish after its staged file has been moved.

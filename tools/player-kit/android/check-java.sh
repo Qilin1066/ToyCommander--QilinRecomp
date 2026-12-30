@@ -51,6 +51,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) classes="$(cygpath -m "$scratch/out"
 mkdir -p "$scratch/objects"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.ObjectCacheTest "$(cd "$scratch/objects" && { pwd -W 2>/dev/null || pwd; })"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.TurnipArchiveTest
+"${bin}java" -cp "$classes" io.github.qilin1066.toy.TurnipStartupTest
 mkdir -p "$scratch/build-out" "$scratch/phones"
 "${bin}javac" -Xlint:all,-path,-auxiliaryclass -Werror -implicit:class --release 17 -encoding UTF-8 -d "$scratch/build-out" -sourcepath "app/src/main/java" \
     $(find ../../../host/tests/android build-test -name '*.java')

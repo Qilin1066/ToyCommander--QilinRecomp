@@ -169,14 +169,14 @@ final class TurnipDriver {
 
     static File loader(Context app) { return new File(nativeDir(app), LOADER); }
 
-    static Path startupMark(File driver) { return driver.toPath().resolveSibling("startup.pending"); }
-    static Path readyMark(File driver) { return driver.toPath().resolveSibling("startup.ready"); }
+    static Path startupMark(File driver) { return driver.toPath().resolveSibling(TurnipStartup.PENDING); }
+    static Path readyMark(File driver) { return driver.toPath().resolveSibling(TurnipStartup.READY); }
 
     // Called once the last game process has gone. A surviving marker means that the selected
     // driver never reached a first presented frame, even if its native code ended the process.
     static String recoverStartup(Context app) throws IOException {
         File driver = selected(app);
-        if (driver == null || !Files.exists(startupMark(driver))) return null;
+        if (driver == null || TurnipStartup.tryIt(driver.toPath().getParent())) return null;
         File fallback = knownGood(saved(app, "previous-folder", "previous-library"));
         select(app, fallback, null);
         return fallback == null

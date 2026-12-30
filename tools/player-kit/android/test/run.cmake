@@ -5,12 +5,13 @@ file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 execute_process(COMMAND "${JAVAC}" -encoding UTF-8 -Xlint:all -Werror -d "${OUT}"
                         "${app}/DiscSheets.java" "${app}/VulkanSupport.java" "${app}/SaveArchive.java" "${app}/WholeZip.java" "${app}/ObjectCache.java" "${app}/LostSource.java"
-                        "${app}/TurnipArchive.java"
+                        "${app}/TurnipArchive.java" "${app}/TurnipStartup.java"
                         "${SOURCE}/tools/player-kit/android/test/LostSourceTest.java"
                         "${SOURCE}/tools/player-kit/android/test/DiscSheetsTest.java"
                         "${SOURCE}/tools/player-kit/android/test/SaveArchiveTest.java"
                         "${SOURCE}/tools/player-kit/android/test/ObjectCacheTest.java"
                         "${SOURCE}/tools/player-kit/android/test/TurnipArchiveTest.java"
+                        "${SOURCE}/tools/player-kit/android/test/TurnipStartupTest.java"
                 RESULT_VARIABLE compiled)
 if(NOT compiled EQUAL 0)
     message(FATAL_ERROR "javac failed (${compiled})")
@@ -21,7 +22,7 @@ execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.DiscSheet
 if(NOT ran EQUAL 0)
     message(FATAL_ERROR "DiscSheetsTest failed (${ran})")
 endif()
-foreach(test LostSourceTest SaveArchiveTest ObjectCacheTest TurnipArchiveTest)
+foreach(test LostSourceTest SaveArchiveTest ObjectCacheTest TurnipArchiveTest TurnipStartupTest)
     file(MAKE_DIRECTORY "${OUT}/${test}")
     execute_process(COMMAND "${JAVA}" -cp "${OUT}" io.github.qilin1066.toy.${test} "${OUT}/${test}" RESULT_VARIABLE ran)
     if(NOT ran EQUAL 0)
