@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "qilin/host/audio.hpp"
+#include "qilin/host/game_mode.hpp"
 #include "qilin/host/capture.hpp"
 #include "qilin/host/file_writer.hpp"
 #include "qilin/host/paths.hpp"
@@ -789,7 +790,7 @@ void Menu::touch_settings() {
 
 void Menu::close() {
     if (open_) {
-        s_.fullscreen = display_.fullscreen();
+        if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
         save_soon();
     }
     if (open_) ImGui::SetWindowFocus(nullptr);
@@ -946,7 +947,7 @@ void Menu::tick() {
         if (close_asked_ || quit_) {
             close_asked_ = false;
             if (quit_) {
-                s_.fullscreen = display_.fullscreen();
+                if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
                 // (The way out waits for it: video.cpp's quit, through finish_saves.)
                 save_settings_soon(folder_, s_, [file = qilin::utf8_path(settings_file(folder_))] {
                     qilin::rt::log("the settings can't be saved to %s", file.c_str());
@@ -1469,9 +1470,9 @@ void Menu::display_page() {
     }
 #if !defined(QILIN_MENU_HANDHELD)  // a phone or tablet: the whole screen, always
     ImGui::SeparatorText("Window");
-    bool full = display_.fullscreen();
+    bool full = qilin::host::steam_game_mode() ? s_.fullscreen : display_.fullscreen();
     if (ImGui::Checkbox("Full screen (F11 or Alt+Enter)", &full)) {
-        display_.set_fullscreen(full);
+        if (!qilin::host::steam_game_mode()) display_.set_fullscreen(full);  // (there for the desktop only: a window would be blurred)
         s_.fullscreen = full;
     }
     {
@@ -1711,7 +1712,7 @@ void Menu::game_page() {
             ImGui::TextWrapped("%s", save_history_[i].label.c_str());
             ImGui::SameLine();
             if (ImGui::Button("Restore and restart")) {
-                s_.fullscreen = display_.fullscreen();
+                if (!qilin::host::steam_game_mode()) s_.fullscreen = display_.fullscreen();
                 qilin::host::file_writer().wait();  // (an earlier save can't land after this one)
                 if (!save_settings(folder_, s_)) restore_note_ = "The settings could not be saved. The restore was not scheduled.";
                 else if (request_save_restore(folder_, save_history_[i].file, restore_note_)) {
