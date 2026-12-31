@@ -148,6 +148,17 @@ struct MenuLayoutTest {
         page("a notice", {}, true);
         menu.notify("Drag each control to where you want it. Touch or click between them when you are done.", 60000);
         page("the controls being moved", {}, true);
+        // A pause and its end leave the other word where it is.
+        menu.pause_note("Paused: another app is in front. Touch the picture to go on.");
+        page("a notice, and the pause", {}, true);
+        const bool both = *menu.banner_.note(SDL_GetTicks()) && *menu.banner_.paused();
+        menu.pause_note("");
+        if (!both || !*menu.banner_.note(SDL_GetTicks()) || *menu.banner_.paused()) std::printf("FAIL a pause takes a notice away\n"), ++failures;
+        if (menu.banner_.any(SDL_GetTicks() + 61000)) std::printf("FAIL a notice stays for good\n"), ++failures;
+        menu.pause_note("Paused: another window is in front.");
+        page("the pause alone", {}, true);
+        if (!menu.banner_.any(uint64_t{1} << 50)) std::printf("FAIL the pause's word goes before the pause does\n"), ++failures;
+        menu.pause_note("");
         page("Controls", {});
         for (const auto& [index, name] : {std::pair{0, "Controls"}, std::pair{1, "Display"}, std::pair{2, "Game"}, std::pair{3, "Graphics"}}) page(name, tab(index));
         s.look = qilin::host::Look::crt, s.fsr = true, s.msaa = 4, s.scale = 3;

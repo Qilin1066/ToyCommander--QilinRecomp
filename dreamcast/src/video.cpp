@@ -79,6 +79,7 @@ uint64_t g_pictures = 0, g_picture_limit = 0;
 std::optional<uint64_t> g_scene_picture;
 uint32_t g_scale = 2, g_last_drawn = 0;
 std::optional<uint32_t> g_last_presented;  // renderer framebuffer address, never a Vulkan handle
+bool g_showed_own = false;  // the last picture was one of the port's own (show: a movie's), not a drawn one
 // QILIN_SHOT_SCREEN=1 (headless): each shot also as the screen shows it (screen_<n>.ppm: the
 // window's picture after scaling, SMAA, FSR and the look), at the headless target's size.
 bool g_shot_screen = false;
@@ -344,6 +345,17 @@ void keep_before_leaving() {
     std::fflush(nullptr);
 }
 
+// The last picture again, for a game that stands still. (present_again shows the last one uploaded, a movie's, or
+// black: a drawn one is the renderer's.)
+void show_last_picture() {
+    const renderer::Picture picture = g_renderer && !g_showed_own ? g_renderer->picture(g_last_presented.value_or(g_last_drawn)) : renderer::Picture{};
+    if (picture.image)
+        g_display->present_image(picture.image, picture.view, picture.width, picture.height, 4.0f / 3.0f * picture.widen,
+                                 picture.height / picture.scale, false, picture.revision);
+    else
+        g_display->present_again();
+}
+
 // [display] pause_unfocused: while another window has the focus the game parks as in the
 // background, its last picture shown, and says why. Not before the first picture: it would stand on a black screen.
 void park_unfocused() {
@@ -355,23 +367,28 @@ void park_unfocused() {
     sound::set_paused(true);
     // (On Android the other window can keep the focus for good, a handheld's floating panel: a touch on the picture
     // gives it back to the game, GameActivity.java.)
+    // (Said at each picture: a graphics device lost meanwhile makes another menu.)
+    const auto say = [] {
+        if (!g_menu) return;
 #if defined(__ANDROID__)
-    if (g_menu) g_menu->notify("Paused: another app is in front. Touch the picture to go on.", uint64_t{1} << 40);
+        g_menu->pause_note("Paused: another app is in front. Touch the picture to go on.");
 #else
-    if (g_menu) g_menu->notify("Paused: another window is in front.", uint64_t{1} << 40);
+        g_menu->pause_note("Paused: another window is in front.");
 #endif
+    };
     rt::log("another window has the focus: the game is paused (pause_unfocused)");
     while (away()) {
         if (!poll_window()) quit();
         qilin::host::rest_screen(true);
         if (!g_display->in_background())
-            (void)drawn([] {
+            (void)drawn([&] {
+                say();
                 if (g_menu) g_menu->tick();
-                g_display->present_again();
+                show_last_picture();
             });
         SDL_Delay(30);
     }
-    if (g_menu) g_menu->notify("", 0);
+    if (g_menu) g_menu->pause_note("");
     rt::log("the game goes on");
     qilin::host::rest_screen(false);
     sound::set_paused(false);
@@ -595,7 +612,7 @@ void make_menu() {
         if (g_lost_while_held) return;
         const bool before = qilin::host::throw_lost(true);
         try {
-            g_display->present_again();
+            show_last_picture();
         } catch (const qilin::host::DeviceLost& lost) {
             g_lost_while_held = lost.call;
         }
@@ -980,14 +997,7 @@ void run_menu() {
             quit();
         }
         if (!g_menu->wants_pause()) break;
-        (void)drawn([] {
-            const auto picture = g_renderer->picture(g_last_presented.value_or(g_last_drawn));
-            if (picture.image)
-                g_display->present_image(picture.image, picture.view, picture.width, picture.height,
-                                         4.0f / 3.0f * picture.widen, picture.height / picture.scale, false, picture.revision);
-            else
-                g_display->present_again();
-        });
+        (void)drawn(show_last_picture);
         if (!g_settings.vsync) SDL_Delay(8);  // without vsync the menu needn't spin
     }
     qilin::host::rest_screen(false);
@@ -1033,7 +1043,7 @@ bool help_disc(const std::function<bool()>& read) {
             }
             (void)drawn([] {
                 if (g_menu) g_menu->tick();
-                g_display->present_again();
+                show_last_picture();
             });
             SDL_Delay(15);
         }
@@ -1202,6 +1212,7 @@ static void show_blank() {
             g_screen_shots.pictures.clear();
         }
         g_last_presented = address;
+        g_showed_own = false;
         qilin::host::start_done();
         g_present_pending = false;
         if (g_menu) g_menu->frame_shown();  // (F9: a capture takes it)
@@ -1221,6 +1232,7 @@ void show(uint32_t width, uint32_t height, const uint8_t* rgba) {
     do {
         run_menu();
     } while (!drawn([&] { g_display->present(width, height, rgba, 4.0f / 3.0f, height); }));
+    g_showed_own = true;
     g_drawn_count.fetch_add(1, std::memory_order_relaxed);
     qilin::host::start_done();
 }

@@ -280,8 +280,7 @@ Menu::~Menu() {
 }
 
 void Menu::notify(const std::string& text, uint64_t ms) {
-    banner_ = text;
-    banner_until_ = SDL_GetTicks() + ms;
+    banner_.say(text, SDL_GetTicks(), ms);
 }
 
 // Logged, and shown: only a failure at start-up was shown before, so a full disk or a locked
@@ -958,7 +957,7 @@ void Menu::tick() {
     }
     // (Once the controls are up the hint has done its work, and would lie over them.)
     if (hint_ && (SDL_GetTicks() >= hint_until_ || touch_.show() == TouchControls::Show::All)) hint_ = false;
-    const bool banner = SDL_GetTicks() < banner_until_;
+    const bool banner = banner_.any(SDL_GetTicks());
     // The controls alone, and nothing about them changed: the last frame's drawing stays.
     TouchPicture picture;
     if (touch && !hint_ && !banner && !s_.performance_overlay)
@@ -1174,9 +1173,14 @@ void Menu::draw_frame_times() {
     ImGui::End();
 }
 
-void Menu::draw_hint() { say_at_foot(SDL_GetTicks() < banner_until_ ? banner_.c_str() : kHint); }
+void Menu::draw_hint() {
+    const char* const note = banner_.note(SDL_GetTicks());
+    const char* const paused = banner_.paused();
+    if (*note) say_at_foot(note, paused);
+    else say_at_foot(*paused ? paused : kHint);
+}
 
-void Menu::say_at_foot(const char* words) const {
+void Menu::say_at_foot(const char* words, const char* more) const {
     ImVec2 at, size;
     usable_area(static_cast<SDL_Window*>(display_.sdl_window()), at, size);
     const float pad = 12.0f;
@@ -1187,6 +1191,7 @@ void Menu::say_at_foot(const char* words) const {
                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PushTextWrapPos(std::max(1.0f, size.x - 2 * pad - ImGui::GetStyle().WindowPadding.x));  // (a long one in lines, not past the edge)
     ImGui::TextUnformatted(words);
+    if (*more) ImGui::TextUnformatted(more);
     ImGui::PopTextWrapPos();
     ImGui::End();
 }
@@ -1248,7 +1253,7 @@ void Menu::draw_menu() {
         if (ImGui::Button("Quit")) quit_ = true;  // (refused once with a save unwritten: the question stays)
         end_question();
     }
-    if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());
+    if (const char* const note = banner_.note(SDL_GetTicks()); *note) ImGui::TextWrapped("%s", note);
     ImGui::Separator();
     if (ImGui::BeginTabBar("pages")) {
         if (ImGui::BeginTabItem("Controls")) {
