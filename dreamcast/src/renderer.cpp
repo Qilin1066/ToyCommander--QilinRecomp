@@ -746,6 +746,7 @@ struct Renderer::Impl {
     } staging[2];
     unsigned frame_slot = 0;
     std::vector<uint8_t> raw;
+    std::vector<uint8_t> names;  // the same as a texture pack's name goes by it (texture_for)
     std::vector<uint32_t> dump_texels;
 
     // QILIN_RENDER_STATS: where a render's time goes, logged every ten
@@ -1580,16 +1581,6 @@ struct Renderer::Impl {
         t.generation = generation, t.palette_hash = palette_hash;
         raw.resize(t.bytes);
         src.read(texture::address(tcw), raw.data(), t.bytes);
-        // A mip-mapped 16-bit texture starts with 6 padding bytes before its
-        // smallest (1x1) level. The GPU never reads them and the game doesn't
-        // always write them, so they can hold leftover data. Zero them so the
-        // texture's hash depends only on its pixels. What was there is kept
-        // for the packs named before this was so (below).
-        std::array<uint8_t, 6> unused{};
-        if (texture::mipmapped(tcw) && !texture::vq(tcw) && !texture::paletted(tcw) && raw.size() > unused.size()) {
-            std::copy_n(raw.begin(), unused.size(), unused.begin());
-            std::fill_n(raw.begin(), unused.size(), uint8_t{0});
-        }
         const uint32_t levels = texture::levels(p);
         const PackImage* replacement = nullptr;
         std::filesystem::path dump_file;
@@ -1597,8 +1588,22 @@ struct Renderer::Impl {
         t.pack = {};
         t.pack_retry = false;
         if (!pack_files.empty() || pack_dump_enabled) {  // hashed only when there's something to match or dump
-            const uint32_t shape[] = {tcw >> 21, tsp & 0x3Fu, p.stride, uint32_t(palette_hash), uint32_t(palette_hash >> 32)};
-            hash = hash_words(shape, 5, hash_bytes(raw.data(), raw.size(), 0xCBF29CE484222325ull));
+            // Named by what is drawn of it: not by the leftovers in the bytes nothing reads, nor by
+            // the palette's place and the entries beside its own (issue #16).
+            const auto name_of = [&](uint32_t format_bits, uint64_t colours) {
+                const uint32_t shape[] = {format_bits, tsp & 0x3Fu, p.stride, uint32_t(colours), uint32_t(colours >> 32)};
+                return hash_words(shape, 5, hash_bytes(names.data(), names.size(), 0xCBF29CE484222325ull));
+            };
+            names.assign(raw.begin(), raw.end());
+            texture::blank_unread(p, names.data());
+            uint64_t colours = 0;
+            if (texture::paletted(tcw)) {
+                uint32_t entries[256];
+                texture::palette_read(p, names.data(), entries);
+                colours = hash_words(entries, texture::palette_count(tcw), 0xCBF29CE484222325ull ^ (p.palette_format & 3u));
+            }
+            const uint32_t format_bits = (tcw & (texture::paletted(tcw) ? 0xF8000000u : 0xFE000000u)) >> 21;
+            hash = name_of(format_bits, colours);
             if (pack_dump_enabled && !dumped.contains(hash)) {
                 dump_file = pack_dump / pack_name(p.width, p.height, hash);
                 std::error_code ec;
@@ -1609,12 +1614,21 @@ struct Renderer::Impl {
             }
             PackKey pack{p.width, p.height, hash};
             auto it = pack_files.find(pack);
-            if (it == pack_files.end() && !pack_files.empty() && unused != std::array<uint8_t, 6>{}) {
-                // A pack made before they were left out may have the name with those bytes in it.
-                std::copy(unused.begin(), unused.end(), raw.begin());
-                const PackKey old{p.width, p.height, hash_words(shape, 5, hash_bytes(raw.data(), raw.size(), 0xCBF29CE484222325ull))};
-                std::fill_n(raw.begin(), unused.size(), uint8_t{0});
-                if (const auto named = pack_files.find(old); named != pack_files.end()) pack = old, it = named;
+            if (it == pack_files.end() && !pack_files.empty() &&
+                (names != raw || format_bits != tcw >> 21 || colours != palette_hash)) {
+                // A pack made before that has the names given then, with everything in them: as it was
+                // read, or (0.21 to 0.22) with a mip-mapped 16-bit texture's first 6 bytes zeroed.
+                const auto look = [&] {
+                    const PackKey old{p.width, p.height, name_of(tcw >> 21, palette_hash)};
+                    const auto named = pack_files.find(old);
+                    if (named != pack_files.end()) pack = old, it = named;
+                    return named != pack_files.end();
+                };
+                names.assign(raw.begin(), raw.end());
+                if (!look() && texture::mipmapped(tcw) && !texture::vq(tcw) && !texture::paletted(tcw)) {
+                    std::fill_n(names.begin(), 6, uint8_t{0});
+                    look();
+                }
             }
             if (it != pack_files.end() && !pack_refused.contains(pack)) {
                 t.pack = pack;

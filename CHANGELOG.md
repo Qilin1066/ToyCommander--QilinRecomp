@@ -31,6 +31,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the driver test's and the build's. It saved only the newest.
 - The DREAMON 16 demo disc (Christmas and Summer missions) is recognised and refused with its own name; it can't be played yet (#19).
 - Android: uninstalling the app offers to keep its data.
+- Texture packs: a texture keeps one name every time. Bytes the picture doesn't use (padding, unused colours, the colours' place in memory) no longer change it, in any texture format. Packs made before still work (#16).
 - New: [help when something doesn't work](docs/troubleshooting.md).
 
 ## [0.22.2] - 2026-12-29

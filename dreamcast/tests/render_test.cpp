@@ -853,6 +853,57 @@ void decoder() {
         for (uint32_t k = 0; k < 8; ++k) d[2 * k] = uint8_t(k), d[2 * k + 1] = uint8_t(0x80 + k);
         tex::decode(p, d.data(), out.data());
         bool row = true;
+    // What a texture pack names a texture by (issue #16): a byte counts exactly when some level shows it.
+    {
+        std::mt19937 random(16);
+        std::vector<uint32_t> pal(1024);
+        for (uint32_t& e : pal) e = random();
+        const auto shown = [](const tex::Params& p, const std::vector<uint8_t>& d) {
+            std::vector<uint32_t> all, level(64);
+            for (uint32_t l = 0; l < tex::levels(p); ++l) {
+                tex::decode_level(p, d.data(), l, level.data());
+                all.insert(all.end(), level.begin(), level.begin() + std::ptrdiff_t((8u >> l) * (8u >> l)));
+            }
+            return all;
+        };
+        const auto named = [](const tex::Params& p, std::vector<uint8_t> d) {
+            tex::blank_unread(p, d.data());
+            return d;
+        };
+        const uint32_t kMip = 1u << 31, kVq = 1u << 30;
+        for (const uint32_t word : {tcw(tex::kRgb565, true) | kMip, tcw(tex::kArgb1555, true) | kMip, tcw(tex::kArgb4444, true) | kMip,
+                                    tcw(tex::kRgb565, true), tcw(tex::kRgb565, false), tcw(tex::kPalette8, true) | kMip,
+                                    tcw(tex::kPalette4, true) | kMip, tcw(tex::kPalette8, true), tcw(tex::kPalette4, true),
+                                    tcw(tex::kRgb565, true) | kVq, tcw(tex::kRgb565, true) | kVq | kMip}) {
+            tex::Params p;
+            p.tcw = word, p.palette = pal.data(), p.palette_format = 3;
+            std::vector<uint8_t> d(tex::bytes(p));
+            for (uint8_t& b : d) b = uint8_t(random());
+            const auto picture = shown(p, d);
+            const auto name = named(p, d);
+            bool same = shown(p, name) == picture, exact = true;
+            for (size_t k = 0; k < d.size() * 2; ++k) {  // each half byte: a 4-bit texel's own
+                auto other = d;
+                other[k / 2] ^= uint8_t(k & 1u ? 0x90 : 0x09);
+                exact = exact && (shown(p, other) == picture) == (named(p, other) == name);
+            }
+            expect(same, "texture names: what no level reads is blanked, the picture stays");
+            expect(exact, "texture names: every byte a level reads counts, no other");
+        }
+        // A strided row past the texture's width (a 16-texel width in rows of 32).
+        tex::Params p;
+        p.tcw = tcw(tex::kRgb565, false) | 1u << 25, p.width = 16, p.stride = 1;
+        std::vector<uint8_t> d(tex::bytes(p), 0xAB);
+        tex::blank_unread(p, d.data());
+        expect(d[31] == 0xAB && d[32] == 0 && d[63] == 0 && d[64] == 0xAB, "texture names: a strided row counts to the width");
+        // The palette: the entries the texels name, wherever the bank is.
+        p = {}, p.tcw = tcw(tex::kPalette4, true) | 2u << 21, p.palette = pal.data();
+        d.assign(tex::bytes(p), 0x31);
+        uint32_t entries[256];
+        tex::palette_read(p, d.data(), entries);
+        expect(entries[1] == (pal[33] & 0xFFFFu) && entries[3] == (pal[35] & 0xFFFFu) && entries[0] == 0 && entries[2] == 0 && entries[15] == 0,
+               "texture names: only the palette entries the texels name");
+    }
         for (uint32_t k = 0; k < 8; ++k) row = row && out[k] == (0xFF000000u | (0x80u + k) << 8 | k);
         expect(row, "bump raster: a row of eight");
     }
