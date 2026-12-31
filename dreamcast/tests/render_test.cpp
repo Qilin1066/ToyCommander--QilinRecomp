@@ -348,6 +348,43 @@ void tile_accelerator_object_list_set() {
     expect(ok && ta::scene(base).strips(ta::kOpaque).size() == 2, "TA: an object list set parameter is passed over");
 }
 
+// Display lists the format has no meaning for: what is wrong is left out, what is around it kept.
+void tile_accelerator_odd_input() {
+    constexpr uint32_t base = 0xB8000u;
+    constexpr uint32_t kPolygon = 4u << 29, kSprite = 5u << 29, kVertex = 7u << 29 | 1u << 28, kEnd = 0;
+    const auto feed = [](std::initializer_list<uint32_t> control) {
+        std::vector<uint32_t> w;
+        for (const uint32_t c : control) {
+            w.push_back(c);
+            w.resize(w.size() + 7);
+        }
+        ta::list_init(base);
+        try {
+            ta::feed(reinterpret_cast<const uint8_t*>(w.data()), static_cast<unsigned>(w.size() * 4));
+        } catch (const qilin::rt::Stop&) {
+            return false;
+        }
+        return true;
+    };
+    const auto strips = [](ta::List l) { return ta::scene(base).strips(l).size(); };
+    expect(feed({kVertex, kPolygon, kVertex, kEnd, kVertex}) && strips(ta::kOpaque) == 1 && ta::scene(base).vertices.size() == 1,
+           "TA: vertices outside a polygon are left out");
+    expect(feed({3u << 29, kPolygon, 6u << 29, kVertex, kEnd}) && strips(ta::kOpaque) == 1, "TA: reserved parameter types are left out");
+    for (uint32_t type = 5; type < 8; ++type)
+        expect(feed({kPolygon | type << 24, kVertex, kEnd, kPolygon | uint32_t(ta::kTranslucent) << 24, kVertex, kEnd}) &&
+                   strips(ta::kOpaque) == 0 && strips(ta::kTranslucent) == 1 && ta::scene(base).lists_ended == 1u << ta::kTranslucent,
+               "TA: a list of a reserved type is left out to its end, the next one kept");
+    expect(feed({kEnd | 7u << 24, kPolygon, kVertex, kEnd}) && strips(ta::kOpaque) == 1 && ta::scene(base).lists_ended == 1u << ta::kOpaque,
+           "TA: the end of a list of a reserved type is passed over");
+    // (Its vertices are 64 bytes: the second halves aren't read as parameters.)
+    expect(feed({kPolygon | 7u << 24 | 1u << 3 | 1u << 4, kVertex, 3u << 29, kEnd, kPolygon, kVertex, kEnd}) && strips(ta::kOpaque) == 1,
+           "TA: a reserved list's 64-byte vertices are left out whole");
+    expect(feed({kSprite | uint32_t(ta::kOpaqueModifier) << 24, kVertex, kEnd, kEnd, kPolygon, kVertex, kEnd}) &&
+               ta::scene(base).modifiers(ta::kOpaqueModifier).empty() && strips(ta::kOpaque) == 1,
+           "TA: a sprite in a modifier volume list is left out");
+    ta::list_init(base);
+}
+
 // The YUV converter: two YUV420 macroblocks (a 32x16 picture) by word writes
 // to 0x10800000, out as YUV422 texels in video memory's 64-bit view, the
 // count and normal event 6.
@@ -816,43 +853,6 @@ void decoder() {
         tex::decode(p, d.data(), out.data());
         expect(out[9] == 0x80332211u, "8-bit palette: entry 261 at (1,1)");
     }
-    // Vector quantised RGB565: each codebook entry is a 2x2 block, in Morton order.
-    {
-        tex::Params p;
-        p.tcw = tcw(tex::kRgb565, true) | 1u << 30;
-        std::vector<uint8_t> d(2048 + 16, 0);
-        constexpr uint16_t colours[] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
-        for (uint32_t k = 0; k < 4; ++k) {
-            d[(4 + k) * 2] = uint8_t(colours[k]);
-            d[(4 + k) * 2 + 1] = uint8_t(colours[k] >> 8);
-        }
-        d[2048] = 1;
-        expect(tex::bytes(p) == 2048 + 16, "VQ: codebook and indices");
-        std::vector<uint32_t> out(64);
-        tex::decode(p, d.data(), out.data());
-        expect(out[0] == 0xFF0000FFu && out[1] == 0xFFFF0000u && out[8] == 0xFF00FF00u &&
-                   out[9] == 0xFFFFFFFFu && out[2] == 0xFF000000u,
-               "VQ: four distinct colours in the top-left block map to the right texels");
-
-        p.tcw |= 1u << 31;
-        d.resize(tex::bytes(p));
-        tex::decode_level(p, d.data(), 3, out.data());
-        expect(out[0] == 0xFFFFFFFFu, "VQ: the smallest mip uses texel 3 of its indexed block");
-    }
-    // Bump maps: S (high byte) and R (low byte) kept as green and red, twiddled and raster (the vector path too).
-    {
-        tex::Params p;
-        p.tcw = tcw(tex::kBump, true);
-        std::vector<uint8_t> d(tex::bytes(p), 0);
-        expect(d.size() == 128, "bump: two bytes per texel");
-        d[4] = 0x34, d[5] = 0x12;  // twiddled index 2: (1,0)
-        std::vector<uint32_t> out(64);
-        tex::decode(p, d.data(), out.data());
-        expect(out[1] == 0xFF001234u && out[0] == 0xFF000000u, "bump twiddled: R in red, S in green");
-        p.tcw = tcw(tex::kBump, false);
-        for (uint32_t k = 0; k < 8; ++k) d[2 * k] = uint8_t(k), d[2 * k + 1] = uint8_t(0x80 + k);
-        tex::decode(p, d.data(), out.data());
-        bool row = true;
     // What a texture pack names a texture by (issue #16): a byte counts exactly when some level shows it.
     {
         std::mt19937 random(16);
@@ -904,6 +904,43 @@ void decoder() {
         expect(entries[1] == (pal[33] & 0xFFFFu) && entries[3] == (pal[35] & 0xFFFFu) && entries[0] == 0 && entries[2] == 0 && entries[15] == 0,
                "texture names: only the palette entries the texels name");
     }
+    // Vector quantised RGB565: each codebook entry is a 2x2 block, in Morton order.
+    {
+        tex::Params p;
+        p.tcw = tcw(tex::kRgb565, true) | 1u << 30;
+        std::vector<uint8_t> d(2048 + 16, 0);
+        constexpr uint16_t colours[] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
+        for (uint32_t k = 0; k < 4; ++k) {
+            d[(4 + k) * 2] = uint8_t(colours[k]);
+            d[(4 + k) * 2 + 1] = uint8_t(colours[k] >> 8);
+        }
+        d[2048] = 1;
+        expect(tex::bytes(p) == 2048 + 16, "VQ: codebook and indices");
+        std::vector<uint32_t> out(64);
+        tex::decode(p, d.data(), out.data());
+        expect(out[0] == 0xFF0000FFu && out[1] == 0xFFFF0000u && out[8] == 0xFF00FF00u &&
+                   out[9] == 0xFFFFFFFFu && out[2] == 0xFF000000u,
+               "VQ: four distinct colours in the top-left block map to the right texels");
+
+        p.tcw |= 1u << 31;
+        d.resize(tex::bytes(p));
+        tex::decode_level(p, d.data(), 3, out.data());
+        expect(out[0] == 0xFFFFFFFFu, "VQ: the smallest mip uses texel 3 of its indexed block");
+    }
+    // Bump maps: S (high byte) and R (low byte) kept as green and red, twiddled and raster (the vector path too).
+    {
+        tex::Params p;
+        p.tcw = tcw(tex::kBump, true);
+        std::vector<uint8_t> d(tex::bytes(p), 0);
+        expect(d.size() == 128, "bump: two bytes per texel");
+        d[4] = 0x34, d[5] = 0x12;  // twiddled index 2: (1,0)
+        std::vector<uint32_t> out(64);
+        tex::decode(p, d.data(), out.data());
+        expect(out[1] == 0xFF001234u && out[0] == 0xFF000000u, "bump twiddled: R in red, S in green");
+        p.tcw = tcw(tex::kBump, false);
+        for (uint32_t k = 0; k < 8; ++k) d[2 * k] = uint8_t(k), d[2 * k + 1] = uint8_t(0x80 + k);
+        tex::decode(p, d.data(), out.data());
+        bool row = true;
         for (uint32_t k = 0; k < 8; ++k) row = row && out[k] == (0xFF000000u | (0x80u + k) << 8 | k);
         expect(row, "bump raster: a row of eight");
     }
@@ -2386,6 +2423,87 @@ int renderer() {
         fs::remove_all(root, ec);
     }
 
+    // One name for one picture (issue #16): a mip-mapped 4-bit texture, its leftover first texels, its
+    // palette's bank and that bank's other entries all changed between two draws, is dumped once; a
+    // pack that still has the name from before (every byte and entry in it) is drawn all the same.
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = (fs::temp_directory_path() / "qilin_render_test_names").concat("-" + std::to_string(std::random_device{}()));
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        static uint64_t changes = 1000;
+        std::vector<uint32_t> pal(1024, 0x11111111u);
+        for (const uint32_t bank : {1u, 3u}) pal[bank * 16 + 2] = 0xFFFF0000u;  // red, the one entry named
+        for (uint32_t k = 0; k < 44; ++k) g_vram[128 + k] = 0x22;               // 8x8: 12 bytes of small levels, 32 of the largest
+        ta::Scene paletted = scene;
+        auto& strip = paletted.strips(ta::kOpaque).back();
+        dreamcast::renderer::Source psrc = src;
+        psrc.scene = &paletted, psrc.palette = pal.data(), psrc.palette_format = 3;
+        psrc.generation = [](uint32_t, uint32_t) -> uint64_t { return changes; };
+        const auto draw_with = [&](uint32_t bank, uint8_t leftover) {
+            ++changes;
+            strip.tcw[0] = tcw(tex::kPalette4, true, 128) | 1u << 31 | bank << 21;
+            g_vram[128] = leftover, g_vram[129] = uint8_t(0x20 | (leftover & 15u));
+            r.draw(psrc);
+            r.wait_texture_packs();
+        };
+        const auto fnv = [](uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001B3ull; };
+        const auto old_name = [&](uint32_t bank) {
+            uint64_t colours = 0xCBF29CE484222325ull ^ 3u, h = 0xCBF29CE484222325ull;
+            for (uint32_t k = 0; k < 16; ++k) colours = fnv(colours, pal[bank * 16 + k]);
+            for (uint32_t k = 0; k < 44; ++k) h = fnv(h, g_vram[128 + k]);
+            for (const uint32_t w : {strip.tcw[0] >> 21, strip.tsp[0] & 0x3Fu, 0u, uint32_t(colours), uint32_t(colours >> 32)}) h = fnv(h, w);
+            return dreamcast::renderer::pack_name(8, 8, h);
+        };
+        r.set_texture_packs({}, root / "dump");
+        const uint32_t before = r.stats().dumped;
+        draw_with(1, 0x5A);
+        pal[16] = 0x77777777u, pal[48 + 9] = 0x12345678u;
+        draw_with(3, 0xC3);
+        expect(r.stats().dumped == before + 1, "texture names: leftovers, the palette's place and its other entries make no second name");
+        pal[48 + 2] = 0xFF00FF00u;
+        draw_with(3, 0xC3);
+        expect(r.stats().dumped == before + 2, "texture names: a colour the texture shows does");
+        fs::create_directories(root / "load", ec);
+        const std::vector<uint32_t> yellow(16 * 16, 0xFF00FFFFu);
+        std::string error;
+        expect(qilin::host::save_png(root / "load" / old_name(3), 16, 16, yellow.data(), error), "texture names: a replacement under an old name written");
+        r.set_texture_packs(root / "load", {});
+        draw_with(3, 0xC3);
+        draw_with(3, 0xC3);
+        const std::vector<uint8_t> picture = r.read_back();
+        const uint8_t* q = &picture[size_t(8 * 64 + 56) * 4];
+        expect(q[0] == 255 && q[1] == 255 && q[2] == 0, "texture names: a pack with the old name is still drawn");
+        r.set_texture_packs({}, {});
+        fs::remove_all(root, ec);
+    }
+
+    // A mip-mapped texture is square: its V size is ignored, the U size taken for it.
+    {
+        ta::Scene square = scene;
+        auto& strip = square.strips(ta::kOpaque).back();
+        for (uint32_t k = 0; k < 88; ++k) g_vram[192 + k * 2] = uint8_t(k * 5), g_vram[192 + k * 2 + 1] = uint8_t(k * 3);
+        strip.tcw[0] = tcw(tex::kRgb565, true, 192) | 1u << 31;
+        dreamcast::renderer::Source psrc = src;
+        psrc.scene = &square;
+        psrc.generation = [](uint32_t, uint32_t) -> uint64_t { return 77; };
+        const auto draw_with = [&](uint32_t v_size) {
+            strip.tsp[0] = (strip.tsp[0] & ~0x3Fu) | v_size;
+            r.draw(psrc);
+            return r.read_back();
+        };
+        const auto same = draw_with(0);
+        bool drawn = true;
+        for (const uint32_t v_size : {1u, 7u}) {
+            try {
+                drawn = drawn && draw_with(v_size) == same;
+            } catch (const qilin::rt::Stop&) {
+                drawn = false;
+            }
+        }
+        expect(drawn, "renderer: a mip-mapped texture is drawn square, whatever its V size says");
+    }
+
     // The pipelines kept between runs: written by the saver thread when it is
     // asked to (not in the middle of play), given back to a renderer on the same device
     // and driver, not when damaged.
@@ -2493,6 +2611,7 @@ int renderer() {
 int main() {
     tile_accelerator_control();
     tile_accelerator_object_list_set();
+    tile_accelerator_odd_input();
     yuv_converter();
     graphics_dma();
     tile_accelerator_reusing_buffers();

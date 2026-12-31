@@ -1550,6 +1550,10 @@ struct Renderer::Impl {
     // palette changed since it last was.
     Texture& texture_for(const Source& src, uint32_t tsp, uint32_t tcw) {
         tcw &= ~texture::kMirroredAddressBit;
+        // A mip-mapped texture is square: the chip ignores its V size and takes the U size for it
+        // (Dreamcast/Dev.Box System Architecture, the TSP instruction word). One whose sizes
+        // differed ended the game.
+        if (texture::mipmapped(tcw)) tsp = (tsp & ~7u) | ((tsp >> 3) & 7u);
         texture::Params p;
         p.tcw = tcw, p.width = u_size(tsp), p.height = v_size(tsp);
         p.stride = texture::stride_select(tcw) ? src.stride : 0;
