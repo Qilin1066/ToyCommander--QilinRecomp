@@ -70,8 +70,9 @@ constexpr NativeFootprint kToyCommanderFootprints[] = {
 //   0x8C0C3C28  shinobi_call_on_own_stack: the whole context used
 //   0x8C0C4A7C  thread_scheduler_pass: the whole context used
 
-// Toy Racer (Europe): 71 of 84 natives.
+// Toy Racer (Europe): 73 of 86 natives.
 constexpr NativeFootprint kToyRacerFootprints[] = {
+    {0x8C011860u, 0x20001ull, "start_online"},  // r0 pr
     {0x8C01AC4Eu, 0x20000ull, "screen_mode_switch"},  // pr
     {0x8C04D71Cu, 0x20011ull, "wait_vsync_count"},  // r0 r4 pr
     {0x8C04D758u, 0x20000ull, "shinobi_timer_start"},  // pr
@@ -85,6 +86,7 @@ constexpr NativeFootprint kToyRacerFootprints[] = {
     {0x8C05E01Cu, 0x301020171ull, "memset"},  // r0 r4 r5 r6 r8 pr fpul fr0 fr1
     {0x8C05E108u, 0x300020031ull, "memclr"},  // r0 r4 r5 pr fr0 fr1
     {0x8C05E2F8u, 0x20000ull, "read_dbr"},  // pr
+    {0x8C0677A0u, 0x2C6F1ull, "submit_colour_vertex"},  // r0 r4 r5 r6 r7 r9 r10 r14 r15 pr
     {0x8C090AC6u, 0x20010ull, "kamui_install_interrupt_handler"},  // r4 pr
     {0x8C090B84u, 0x20000ull, "kamui_remove_interrupt_handler"},  // pr
     {0x8C09A900u, 0x3000Full, "debug_adapter_check"},  // r0 r1 r2 r3 t pr

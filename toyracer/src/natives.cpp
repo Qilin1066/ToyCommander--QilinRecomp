@@ -55,12 +55,19 @@ void flash_delete(rt::Context& c) { c.r[0] = static_cast<uint32_t>(flash::erase(
 // 0x8C0C7D04: loads the disc's Dream Passport loader (sg_dpldr.bin, through
 // gdFs) to 0x8C008300 and jumps to it: the web browser, another program,
 // for the game's online features. The port runs only this game: stop.
-// The log says so first: the stop report alone named only an address, which told a player
-// who chose the game's online option nothing about why the game ended there.
+// Nothing comes here: start_online below, its one caller's place, refuses first.
 void run_browser(rt::Context&) {
-    rt::log("the game asks to start Dream Passport, the disc's web browser, for its online features: "
-            "this port runs only the game, and has no online mode");
     throw rt::Stop{rt::Stop::Unsupported, 0x8C0C7D04u, 0x8C008300u};
+}
+
+// 0x8C011860: the main menu's online choice (0x8C037006). The game's own code closes its network
+// device (0x8C024352) and, if that went well, starts the browser above, never to return; if not it
+// returns 0, and the menu shows its box, "This Dreamcast is not registered with Dreamarena", and
+// goes on. The port has no browser and no online mode, so that is always the answer. (The choice
+// ended the game.)
+void start_online(rt::Context& c) {
+    rt::log("the game's online mode was chosen: this port has none, and the game says it can't connect");
+    c.r[0] = 0;
 }
 
 // 0x8C0D0C80, the boot ROM exit (Shinobi's last step out): with the bytes
@@ -315,6 +322,7 @@ const rt::Provided kNatives[] = {
     {0x8C0D0B0Cu, "flash_read", flash_read},
     {0x8C0D0B20u, "flash_write", flash_write},
     {0x8C0D0B34u, "flash_delete", flash_delete},
+    {0x8C011860u, "start_online", start_online},
     {0x8C0C7D04u, "run_browser", run_browser},
     {0x8C0D0C80u, "boot_rom_exit", boot_rom_exit},
     {0x8C0CAB2Eu, "shinobi_peripherals_exit", shinobi_peripherals_exit},

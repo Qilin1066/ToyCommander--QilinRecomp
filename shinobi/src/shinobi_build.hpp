@@ -37,6 +37,8 @@ struct Natives {
     uint32_t cache_invalidate, cache_purge, cache_write_back, timer_start, timer_count, timer_diff, copy, clear, call_on_own_stack;
     // Kamui 2's interrupt set-up and removal; the debugger's register, break and trap:
     uint32_t kamui_install_interrupt_handler, kamui_remove_interrupt_handler, read_dbr, debug_break, debug_trap;
+    // The engine's packed-colour vertex, sent through the store queues (library.cpp):
+    uint32_t submit_colour_vertex;
 };
 
 struct Build {
@@ -66,6 +68,9 @@ struct Build {
     // broadcast standard, the disc's (the factory record's bytes 10 and 12).
     uint32_t work_area, kamui_state, own_stack_top;
     uint32_t console_area, console_broadcast;
+    // The menu backdrop's returns from its two calls (in a wedge) that send the
+    // wedge's far corner on its outer and its inner ring (submit_colour_vertex).
+    uint32_t backdrop_outer_edge, backdrop_inner_edge;
     Natives natives;
 };
 

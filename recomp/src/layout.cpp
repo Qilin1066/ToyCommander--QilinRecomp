@@ -184,6 +184,8 @@ constexpr ReplacedFunction kEuropeReplaced[] = {
     {0x8C04D77E, "shinobi_timer_count", "timer 0's count so far"},
     {0x8C04D788, "shinobi_timer_diff", "the ticks between two counts"},
     {0x8C04DB04, "shinobi_cable", "Shinobi's cable query (linked among the middleware here): reads an I/O port"},
+    {0x8C011860, "start_online", "the menu's online choice, which starts the disc's web browser: refused as the game refuses it"},
+    {0x8C0677A0, "submit_colour_vertex", "submits a packed-colour vertex, closing the menu backdrop's final wedge"},
     {0x8C05E108, "memclr", "the C runtime's clear through the store queues (docs/code-analysis.md)"},
     {0x8C090AC6, "kamui_install_interrupt_handler", "puts Kamui 2's handler in the exception table (VBR)"},
     {0x8C090B84, "kamui_remove_interrupt_handler", "takes Kamui 2's handler out of the exception table (VBR) again"},

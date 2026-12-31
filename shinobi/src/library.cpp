@@ -281,6 +281,36 @@ void read_dbr(rt::Context&) { throw rt::Stop{rt::Stop::Unsupported, kBuild.nativ
 void debug_break(rt::Context& c) { throw rt::Stop{rt::Stop::Trap, c.pr - 4, 0x003B}; }
 void debug_trap(rt::Context& c) { throw rt::Stop{rt::Stop::Trap, c.pr - 4, 2}; }
 
+// 0x8C058368 submits a packed-colour vertex through the store queue. The
+// menu backdrop (0x8C029034; Toy Racer's 0x8C0393C0) is a ring of 36 wedges
+// of 0x71C each, 16 angle units short of a full turn: a gap from its centre
+// to its right edge, a line across the menu at more than the console's
+// resolution (issue #9). Close the last wedge with the same inner and outer
+// endpoints as the first, before the vertex reaches the TA.
+void submit_colour_vertex(rt::Context& c) {
+    const uint32_t vertex = c.r[4], colour = c.r[5];
+    uint32_t x = rt::ld32(vertex + 4), y = rt::ld32(vertex + 8);
+    const uint32_t z = rt::ld32(vertex + 12);
+    if ((c.pr == kBuild.backdrop_outer_edge || c.pr == kBuild.backdrop_inner_edge) && c.r[10] == 1) {
+        // The backdrop keeps its centre in r9 and its inner/outer radii
+        // in the first two stack slots. r10 counts down the wedges.
+        const uint32_t centre = c.r[9], frame = c.r[15];
+        const float radius = rt::flt(rt::ld32(frame + (c.pr == kBuild.backdrop_outer_edge ? 4u : 0u)));
+        x = rt::bits(rt::flt(rt::ld32(centre)) + radius);
+        y = rt::ld32(centre + 4);
+    }
+    const uint32_t queue = c.r[14];
+    rt::st32(queue + 24, colour);
+    rt::st32(queue + 12, z);
+    rt::st32(queue + 8, y);
+    rt::st32(queue + 4, x);
+    rt::st32(queue, c.r[6]);
+    constexpr uint32_t kPref = kBuild.natives.submit_colour_vertex + 0x1Cu;
+    QILIN_PC(kPref);
+    rt::pref(queue, kPref);
+    c.r[0] = x, c.r[4] = z, c.r[5] = y, c.r[7] = queue, c.r[14] = queue + 32;
+}
+
 // 0x8C0BAF74, Shinobi's clear: r5 bytes from r4, in units as its copy picks
 // them (8-byte ones are fr0/fr1 zeroed and stored with 64-bit fmov). Through
 // the bus; the registers end as the guest leaves them; a count of 0 stops.
@@ -370,6 +400,7 @@ constexpr rt::Provided kNatives[] = {
     {kBuild.natives.read_dbr, "read_dbr", read_dbr},
     {kBuild.natives.debug_break, "debug_break", debug_break},
     {kBuild.natives.debug_trap, "debug_trap", debug_trap},
+    {kBuild.natives.submit_colour_vertex, "submit_colour_vertex", submit_colour_vertex},
 };
 
 }  // namespace

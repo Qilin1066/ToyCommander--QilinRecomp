@@ -29,6 +29,8 @@ inline constexpr Build kBuild{
     .own_stack_top = 0x8C0C3C20u,
     .console_area = '1',
     .console_broadcast = '0',
+    .backdrop_outer_edge = 0x8C0291C6u,
+    .backdrop_inner_edge = 0x8C029292u,
     .natives = {
         .chain_add = 0x8C0B399Cu,
         .chain_remove = 0x8C0B3CA4u,
@@ -84,6 +86,7 @@ inline constexpr Build kBuild{
         .read_dbr = 0x8C04F0D0u,
         .debug_break = 0x8C099470u,
         .debug_trap = 0x8C09947Cu,
+        .submit_colour_vertex = 0x8C058368u,
     },
 };
 
