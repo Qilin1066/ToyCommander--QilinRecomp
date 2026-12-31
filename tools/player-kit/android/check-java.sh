@@ -21,6 +21,8 @@ public class SDLActivity extends android.app.Activity {
     protected String getMainSharedObject() { return ""; }
     protected String[] getArguments() { return new String[0]; }
     protected static Thread mSDLThread;
+    public static boolean mBrokenLibraries, mIsResumedCalled;
+    public static native void nativeFocusChanged(boolean hasFocus);
     protected static android.view.SurfaceView mSurface;
     protected boolean onUnhandledMessage(int command, Object value) { return false; }
     public static native void nativeSetScreenResolution(int width, int height, int deviceWidth, int deviceHeight, float density, float rate);
@@ -52,6 +54,7 @@ mkdir -p "$scratch/objects"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.ObjectCacheTest "$(cd "$scratch/objects" && { pwd -W 2>/dev/null || pwd; })"
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.TurnipArchiveTest
 "${bin}java" -cp "$classes" io.github.qilin1066.toy.TurnipStartupTest
+"${bin}java" -cp "$classes" io.github.qilin1066.toy.GameFocusTest
 mkdir -p "$scratch/build-out" "$scratch/phones"
 "${bin}javac" -Xlint:all,-path,-auxiliaryclass -Werror -implicit:class --release 17 -encoding UTF-8 -d "$scratch/build-out" -sourcepath "app/src/main/java" \
     $(find ../../../host/tests/android build-test -name '*.java')
