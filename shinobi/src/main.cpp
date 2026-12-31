@@ -223,7 +223,7 @@ int run(int argc, char** argv) {
         shinobi::provide_rtc();
         shinobi::provide_threads();
     }
-    shinobi::insert_disc(*disc);
+    shinobi::insert_disc(*disc, boot_entry);
     dreamcast::map_pvr();
     dreamcast::ta::map();
     const DiscAudio disc_audio(*disc);

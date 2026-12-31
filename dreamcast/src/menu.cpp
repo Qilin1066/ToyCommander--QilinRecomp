@@ -333,6 +333,12 @@ void Menu::open_for(const std::string& why) {
     opening_ = true;
 }
 
+void Menu::ask_about_disc() {
+    if (!ok_) return;
+    disc_question_ = true;
+    if (!wants_pause()) opening_ = true;
+}
+
 uint32_t Menu::game_pad_buttons(uint32_t controller, uint32_t buttons) {
     using qilin::MenuShortcut;
     constexpr uint32_t back = qilin::host::kPadBack, start = qilin::host::kPadStart;
@@ -786,7 +792,7 @@ void Menu::close() {
         save_soon();
     }
     if (open_) ImGui::SetWindowFocus(nullptr);
-    open_ = opening_ = peek_ = live_ = false;
+    open_ = opening_ = peek_ = live_ = disc_question_ = false;
     end_test_ |= testing_, testing_ = false;  // (however the menu closes: left on, no controller could work it again)
     moving_ = {};
     preview_input_.clear();
@@ -844,6 +850,25 @@ void Menu::bind(const Binding& b) {
     end_capture(release_buttons);
 }
 
+// The menu opens: what a visit begins with, before its first frame.
+void Menu::begin_visit() {
+    opening_ = false, open_ = true, hint_ = false;
+    active_until_ = SDL_GetTicks() + 500;
+    // close() clears ImGui's focus, and ImGui focuses a window by itself only when it is new or missed a frame:
+    // with no frames between visits (no overlay up), the window would open unfocused, and a controller or the
+    // keyboard can't move in an unfocused window (GitHub issue 11). So focus it at the first frame of every visit.
+    focus_next_ = true;
+    finger_menu_ = touch_last_ || (touch_device_ && !controller_connected());
+    touch_.release();
+    // The saves' history as it is now: a save since the last visit added a copy (and may have
+    // removed the oldest, which the list still offered, to fail as "the copy is missing").
+    history_loaded_ = false;
+    ask_saves(false);
+    ImGui::GetIO().ClearEventsQueue();
+    ImGui::GetIO().ClearInputKeys();
+    ImGui::GetIO().ClearInputMouse();
+}
+
 void Menu::tick() {
     if (!ok_) return;
     take_written_files();
@@ -852,23 +877,7 @@ void Menu::tick() {
     auto& flags = ImGui::GetIO().ConfigFlags;
     if (display_.cursor_hidden()) flags |= ImGuiConfigFlags_NoMouseCursorChange;
     else flags &= ~ImGuiConfigFlags_NoMouseCursorChange;
-    if (opening_ && parked_) {
-        opening_ = false, open_ = true, hint_ = false;
-        active_until_ = SDL_GetTicks() + 500;
-        // close() clears ImGui's focus, and ImGui focuses a window by itself only when it is new or missed a frame:
-        // with no frames between visits (no overlay up), the window would open unfocused, and a controller or the
-        // keyboard can't move in an unfocused window (GitHub issue 11). So focus it at the first frame of every visit.
-        focus_next_ = true;
-        finger_menu_ = touch_last_ || (touch_device_ && !controller_connected());
-        touch_.release();
-        // The saves' history as it is now: a save since the last visit added a copy (and may have
-        // removed the oldest, which the list still offered, to fail as "the copy is missing").
-        history_loaded_ = false;
-        ask_saves(false);
-        ImGui::GetIO().ClearEventsQueue();
-        ImGui::GetIO().ClearInputKeys();
-        ImGui::GetIO().ClearInputMouse();
-    }
+    if (opening_ && parked_) begin_visit();
     ImGuiIO& io = ImGui::GetIO();
     if (open_ && capture_ >= 0 && capture_ready()) {
         // A pad button or a click pressed since it began sets the control.
@@ -1224,6 +1233,19 @@ void Menu::draw_menu() {
             quit_ = true;
             ImGui::CloseCurrentPopup();
         }
+        end_question();
+    }
+    if (disc_question_ && !ImGui::IsPopupOpen("Disc?")) ImGui::OpenPopup("Disc?");
+    if (begin_question(static_cast<SDL_Window*>(display_.sdl_window()), "Disc?")) {
+        ImGui::TextUnformatted("The disc image can't be read. Connect its drive again, then try again.");
+        ImGui::TextUnformatted("If the drive is connected, the image may be damaged.");
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        if (ImGui::Button("Try again")) {
+            close_asked_ = true;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Quit")) quit_ = true;  // (refused once with a save unwritten: the question stays)
         end_question();
     }
     if (!banner_.empty() && SDL_GetTicks() < banner_until_) ImGui::TextWrapped("%s", banner_.c_str());

@@ -11,12 +11,17 @@
 // them.
 #pragma once
 
+#include <functional>
+
 #include "guest.hpp"
 
 namespace shinobi {
 
 // Registers the natives.
 void provide_threads();
+// Runs `job` on the thread the schedulers run from (the program's main one, the window's), which waits
+// while a guest thread runs; there itself when none does. The game stands still meanwhile.
+void on_main_thread(const std::function<void()>& job);
 // When a stop happened in a guest thread: that thread's context (else null),
 // for the report.
 const qilin::rt::Context* thread_stop_context();

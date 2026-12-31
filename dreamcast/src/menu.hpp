@@ -77,6 +77,8 @@ public:
     void notify(const std::string& text, uint64_t ms = 20000);
     // Opens the menu for the player, saying why (the game parks at its next vertical blank).
     void open_for(const std::string& why);
+    // The disc image can't be read: the menu opens with that question over it. "Try again" closes it.
+    void ask_about_disc();
     // A port can register one game-specific settings tab before opening the window.
     static void set_extra_tab(const char* title, void (*draw)());
     void set_restore_note(const std::string& text) { restore_note_ = text; }
@@ -125,6 +127,7 @@ public:
     void close();
 
 private:
+    void begin_visit();
     friend struct MenuLayoutTest;  // (tests/menu_layout_test.cpp draws its pages)
     qilin::MenuShortcut menu_shortcut_;
     qilin::MenuPreviewInput preview_input_;
@@ -173,6 +176,7 @@ private:
     bool ok_ = false, opening_ = false, open_ = false, quit_ = false, close_asked_ = false;
     bool sdl_backend_ = false, vulkan_backend_ = false, parked_ = false;
     bool hint_ = false, drawn_ = false, peek_ = false, controls_changed_ = false, reload_textures_ = false;
+    bool disc_question_ = false;  // (until the menu closes)
     bool focus_next_ = false;  // focus the settings window at the next draw (each visit's first)
     float dpi_ = 1.0f;
     unsigned sized_ = 100;       // Settings::menu_size as the style has it

@@ -9,11 +9,15 @@
 #include <cstring>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "build.hpp"
 #include "chain.hpp"
+#include "gdrom.hpp"
 #include "gdrom_bios.hpp"
 #include "guest.hpp"
 #include "heap.hpp"
@@ -24,15 +28,18 @@
 #include "system.hpp"
 #include "threads.hpp"
 
-// The program is linked without lifted code: a function table with one function, a handler for
-// the chains' tests (an rts) at an address no game has code at.
+// The program is linked without lifted code: a function table with a dead thread's clean-up (nothing here),
+// a handler for the chains' tests (an rts) and a guest thread that reads the disc, at addresses no game has
+// code at.
 namespace {
 constexpr uint32_t kNothing = 0x8CFF0000u;
 void nothing(qilin::rt::Context& c) { c.ret = c.pr; }
+constexpr uint32_t kReader = 0x8CFF0100u;
+void disc_reader(qilin::rt::Context& c);
 }  // namespace
 namespace qilin::rt {
-extern const FnEntry g_functions[] = {{kNothing, nothing}};
-extern const size_t g_function_count = 1;
+extern const FnEntry g_functions[] = {{shinobi::kBuild.thread_cleanup, nothing}, {kNothing, nothing}, {kReader, disc_reader}};
+extern const size_t g_function_count = 3;
 extern const char g_lifted_sha256[] = "";
 }  // namespace qilin::rt
 
@@ -229,14 +236,74 @@ void test_scheduler() {
 
 void test_gdrom() {
     rt::Context c;
-    // The state of a request never sent.
-    c.r[4] = 77, c.r[5] = 0x8C500100u;
-    CHECK(stops([&] { call(kBuild.natives.gd_check_command, c); }, kBuild.natives.gd_check_command, 77));
-    c.r[4] = 0;
-    CHECK(stops([&] { call(kBuild.natives.gd_check_command, c); }, kBuild.natives.gd_check_command, 0));
+    // The state of a request never sent: none such.
+    for (const uint32_t id : {77u, 0u}) {
+        c.r[4] = id, c.r[5] = 0x8C500100u;
+        call(kBuild.natives.gd_check_command, c);
+        CHECK(c.r[0] == 0 && rt::ld32(0x8C500108u) == 0);
+    }
+    // Two sent: either is known, in any order.
+    uint32_t ids[2];
+    for (uint32_t& id : ids) {
+        c.r[4] = 24, c.r[5] = 0;
+        call(kBuild.natives.gd_send_command, c);
+        id = c.r[0];
+    }
+    for (const uint32_t id : {ids[0], ids[1], ids[0]}) {
+        c.r[4] = id, c.r[5] = 0x8C500100u;
+        call(kBuild.natives.gd_check_command, c);
+        CHECK(c.r[0] == 2);
+    }
     // A stream's DMA: gd_send_command takes no stream command, so reaching it stops.
     c.r[4] = 5;
     CHECK(stops([&] { call(kBuild.natives.gd_dma_transfer, c); }, kBuild.natives.gd_dma_transfer, 5));
+}
+
+// A drive that drops out while a guest thread reads, and comes back: the read waits for it, tried again on the
+// program's main thread (the window's, which alone can ask the player).
+constexpr uint32_t kReadTo = 0x8C510000u, kReadCommand = 0x8C500200u;
+std::thread::id g_asked_on;
+uint32_t g_read_id = 0;
+void test_disc_away() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("qilin-disc-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(folder);
+    const auto file = [&](const char* name, size_t bytes) {
+        std::string data(bytes, '\0');
+        for (size_t k = 0; k < bytes; ++k) data[k] = static_cast<char>('a' + k / 2048 % 26);
+        std::ofstream(folder / name, std::ios::binary) << data;
+    };
+    file("1.bin", 4 * 2048), file("2.raw", 4 * 2352), file("3.bin", 64 * 2048);
+    std::ofstream(folder / "disc.gdi", std::ios::binary) << "3\n1 0 4 2048 1.bin 0\n2 600 0 2352 2.raw 0\n3 45000 4 2048 3.bin 0\n";
+    const auto disc = qilin::gdrom::Disc::open(folder / "disc.gdi");
+    CHECK(disc.has_value());
+    if (!disc) return void(std::fprintf(stderr, "%s\n", disc.error().c_str()));
+    shinobi::insert_disc(*disc);
+    fs::rename(folder / "3.bin", folder / "away.bin");
+    std::thread back([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        fs::rename(folder / "away.bin", folder / "3.bin");
+    });
+    // {frame address (150 before sector 0), sectors, buffer, 0}
+    rt::st32(kReadCommand, 45000 + 150 + 2), rt::st32(kReadCommand + 4, 3), rt::st32(kReadCommand + 8, kReadTo), rt::st32(kReadCommand + 12, 0);
+    constexpr uint32_t kScheduler = 0x8C610000u, kThread = kScheduler + 0x210u;
+    std::memset(rt::g_mem + kScheduler, 0, 0x1000);
+    rt::st32(kScheduler + 0x208u, 1);
+    rt::st32(kThread + 12, 1), rt::st32(kThread + 24, 0x8C620000u), rt::st32(kThread + 24 + 8, kReader);
+    rt::Context c;
+    c.r[4] = kScheduler;
+    call(kBuild.natives.thread_scheduler_pass, c);
+    back.join();
+    CHECK(g_read_id != 0 && g_asked_on == std::this_thread::get_id());
+    CHECK(rt::ld8(kReadTo) == 'c' && rt::ld8(kReadTo + 3 * 2048 - 1) == 'e');
+    for (int pass = 0; pass < 2; ++pass) {  // the thread ends: marked dead, then buried
+        rt::st32(kThread + 12, 2 + pass);
+        c.r[4] = kScheduler;
+        call(kBuild.natives.thread_scheduler_pass, c);
+    }
+    shinobi::insert_disc(*disc);  // (its files closed)
+    std::error_code ec;
+    fs::remove_all(folder, ec);
 }
 
 void test_library() {
@@ -330,6 +397,23 @@ void test_read_ahead() {
     CHECK(ahead.copy(9000, 1, out.data()) == 0 && bad == 1);  // a failed read gives nothing and isn't tried again there
 }
 
+void read_disc_once(rt::Context& c) {
+    shinobi::on_main_thread([] { g_asked_on = std::this_thread::get_id(); });
+    c.r[4] = 16, c.r[5] = kReadCommand;
+    call(kBuild.natives.gd_send_command, c);
+    g_read_id = c.r[0];
+    c.r[4] = 0xFFFFFFFFu;  // until woken: never
+    call(kBuild.natives.thread_yield, c);
+}
+
+}  // namespace
+
+namespace {
+void disc_reader(qilin::rt::Context& c) {
+    const uint32_t back = c.pr;
+    read_disc_once(c);
+    c.pr = back, c.ret = back;
+}
 }  // namespace
 
 int main() {
@@ -354,6 +438,7 @@ int main() {
     test_clock();
     test_scheduler();
     test_gdrom();
+    test_disc_away();
     test_read_ahead();
     test_library();
     if (g_failures) {

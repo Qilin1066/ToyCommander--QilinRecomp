@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -20,6 +21,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if defined(__ANDROID__)
+#include <malloc.h>
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -33,6 +38,7 @@
 #include "menu.hpp"
 #include "path.hpp"
 #include "pvr.hpp"
+#include "qilin/host/disc_help.hpp"
 #include "qilin/host/display.hpp"
 #include "qilin/host/audio.hpp"
 #include "qilin/host/heat.hpp"
@@ -41,6 +47,7 @@
 #include "qilin/host/player_language.hpp"
 #include "qilin/host/quit_request.hpp"
 #include "qilin/host/screen_rest.hpp"
+#include "qilin/host/short_memory.hpp"
 #include "qilin/host/start_mark.hpp"
 #include "qilin/host/thread_priority.hpp"
 #include "qilin/host/writes_under_way.hpp"
@@ -164,7 +171,7 @@ bool drawn(Draw draw) {
 bool poll_window() {
     if (qilin::host::quit_requested()) return false;
     const bool open = g_display->poll();
-    if (g_lost_while_held) draw_again(std::exchange(g_lost_while_held, nullptr));
+    if (g_lost_while_held && !g_display->in_background()) draw_again(std::exchange(g_lost_while_held, nullptr));
     return open || (!may_quit() && g_display->stay_open());
 }
 
@@ -319,24 +326,53 @@ void keep_before_leaving() {
         save_settings_soon(g_data, g_settings, [] { rt::log("settings: couldn't save the menu's changes as the app left the front"); });
     if (!qilin::host::settle_writes(std::chrono::seconds(2))) rt::log("saves: still being written as the app left the front");
     if (g_renderer) g_renderer->save_pipelines();
+#if defined(__ANDROID__) || defined(QILIN_IOS)
+    // The system ends the largest apps first. (Inside SDL's event pump, which no exception may cross.)
+    if (g_renderer) {
+        const bool before = qilin::host::throw_lost(true);
+        try {
+            (void)g_renderer->release_unused();
+        } catch (const qilin::host::DeviceLost& lost) {
+            g_lost_while_held = lost.call;
+        }
+        qilin::host::throw_lost(before);
+    }
+#endif
+#if defined(__ANDROID__)
+    mallopt(M_PURGE, 0);  // (what the program has freed, which its allocator keeps for later)
+#endif
     std::fflush(nullptr);
 }
 
 // [display] pause_unfocused: while another window has the focus the game parks as in the
-// background, its last picture shown.
+// background, its last picture shown, and says why. Not before the first picture: it would stand on a black screen.
 void park_unfocused() {
     const auto away = [] {
-        return g_settings.pause_unfocused && g_display->sdl_window() && !g_display->focused() && !(g_menu && g_menu->wants_pause());
+        return g_pictures != 0 && g_settings.pause_unfocused && g_display->sdl_window() && !g_display->focused() && !(g_menu && g_menu->wants_pause());
     };
     if (!away()) return;
     pause_guest_time(true);
     sound::set_paused(true);
+    // (On Android the other window can keep the focus for good, a handheld's floating panel: a touch on the picture
+    // gives it back to the game, GameActivity.java.)
+#if defined(__ANDROID__)
+    if (g_menu) g_menu->notify("Paused: another app is in front. Touch the picture to go on.", uint64_t{1} << 40);
+#else
+    if (g_menu) g_menu->notify("Paused: another window is in front.", uint64_t{1} << 40);
+#endif
+    rt::log("another window has the focus: the game is paused (pause_unfocused)");
     while (away()) {
         if (!poll_window()) quit();
         qilin::host::rest_screen(true);
-        (void)drawn([] { g_display->present_again(); });
+        if (!g_display->in_background())
+            (void)drawn([] {
+                if (g_menu) g_menu->tick();
+                g_display->present_again();
+            });
         SDL_Delay(30);
     }
+    if (g_menu) g_menu->notify("", 0);
+    rt::log("the game goes on");
     qilin::host::rest_screen(false);
     sound::set_paused(false);
     pause_guest_time(false);
@@ -977,6 +1013,43 @@ void notify(const std::string& message) {
     if (g_menu) g_menu->notify(message, 5000);
 }
 
+bool help_disc(const std::function<bool()>& read) {
+    if (!g_display || !g_display->sdl_window() || !g_menu || !g_menu->ok() || std::this_thread::get_id() != g_thread)
+        return qilin::host::read_patiently(read);
+    qilin::host::DiscHelp help;
+    std::atomic<bool> done{false};
+    std::thread reader = qilin::host::needed_thread([&] {
+        help.read(read);
+        done.store(true);
+    });
+    while (!done.load()) {
+        pause_guest_time(true);
+        sound::set_paused(true);
+        while (!done.load() && !help.wanted()) {
+            if (!poll_window()) quit();
+            if (g_display->in_background()) {
+                park_in_background(true);
+                sound::set_paused(true);
+            }
+            (void)drawn([] {
+                if (g_menu) g_menu->tick();
+                g_display->present_again();
+            });
+            SDL_Delay(15);
+        }
+        sound::set_paused(false);
+        pause_guest_time(false);
+        if (done.load()) break;
+        rt::log("the disc image still can't be read: the player is asked");
+        g_menu->ask_about_disc();
+        run_menu();  // (until it is answered; a graphics device lost meanwhile makes another menu: asked again)
+        help.again();
+        while (help.wanted()) SDL_Delay(1);
+    }
+    reader.join();
+    return true;
+}
+
 static void log_presentation() {
     if (!g_display->sdl_window()) return;
     using clock = std::chrono::steady_clock;
@@ -1082,7 +1155,7 @@ static void show_blank() {
     sound::set_volume(g_settings.volume, silent());
     sound::set_shape(g_settings.sound_mono, g_settings.sound_balance, g_settings.night_mode);
     const unsigned chosen = ease ? kFrameRateOriginal : g_settings.frame_rate;
-    game::set_frame_rate(chosen, chosen == kFrameRateDisplay ? g_display->refresh_rate() : 0.0);
+    game::set_frame_rate(chosen, chosen == kFrameRateDisplay || (chosen == kFrameRateUnlimited && g_settings.vsync) ? g_display->refresh_rate() : 0.0);
     // (A number of the player's own, or the game's blanks; no wish where the pictures follow the screen, or nothing.)
     const unsigned rate = game::frame_rate_choice() ? chosen : kFrameRateOriginal;
     qilin::host::ask_picture_rate(rate == kFrameRateOriginal ? int(std::lround(blank_rate())) : rate == kFrameRateDisplay || rate == kFrameRateUnlimited ? 0 : int(rate));
@@ -1297,6 +1370,10 @@ void poll() {
     if (!poll_window()) quit();
     keep_fullscreen();
     park_in_background(false);
+    if (g_display->take_low_memory() && g_renderer)
+        (void)drawn([] {
+            if (const uint32_t n = g_renderer->release_unused()) rt::log("the system asked for memory back: %u textures let go", n);
+        });
     park_unfocused();
 }
 
