@@ -1077,7 +1077,7 @@ int renderer() {
         tile.tcw[0] = tcw(tex::kRgb565, false, 0x168000);
         tiles.strips(tile.list).push_back(tile);
         tiles.vertices = {vertex(4, 4, 0.5f, 1, 1, 1, 0, 0), vertex(12, 4, 0.5f, 1, 1, 1, 1, 0),
-                          vertex(12, 12, 0.5f, 1, 1, 1, 1, 1), vertex(4, 12, 0.5f, 1, 1, 1, 0, 1)};
+                          vertex(4, 12, 0.5f, 1, 1, 1, 0, 1), vertex(12, 12, 0.5f, 1, 1, 1, 1, 1)};
         auto source = src;
         source.scene = &tiles, source.frame_buffer = 0x169000;
         source.read = [](uint32_t offset, uint8_t* out, uint32_t size) {
@@ -1093,10 +1093,92 @@ int renderer() {
         const auto image = r.read_back();
         const size_t corner = (8 * 128 + 8) * 4;
         expect(image[corner] == 0 && image[corner + 2] >= 248, "upscaled quad: the first texel does not pick up the opposite edges");
+        for (auto& v : tiles.vertices) v.x += 0.5f, v.y += 0.5f;  // (Toy Racer's title: a speck beside its flag)
+        r.draw(source);
+        const auto between = r.read_back();
+        const size_t first = (9 * 128 + 9) * 4;
+        expect(between[first] == 0 && between[first + 2] >= 248, "upscaled quad: nor does one that lies between the pixels");
+        for (auto& v : tiles.vertices) v.x -= 0.5f, v.y -= 0.5f;
         for (auto& v : tiles.vertices) v.u[0] += 1.0f;
         r.draw(source);
         const auto repeated = r.read_back();
         expect(repeated[corner] > 0 && repeated[corner + 2] > 0, "upscaled quad: coordinates outside the tile still repeat");
+        // Two tiles kept in one texture, its left half red and its right half blue (the title's right column):
+        // neither takes in the other's colour, smooth or flat shaded, whichever way round the strip goes.
+        source.read = [](uint32_t offset, uint8_t* out, uint32_t size) {
+            for (uint32_t i = 0; i < size; ++i) {
+                const uint32_t byte = offset - 0x168000u + i;
+                const uint16_t colour = byte / 2 % 8 < 4 ? 0xF800 : 0x001F;
+                out[i] = uint8_t(colour >> ((byte % 2) * 8));
+            }
+        };
+        tiles.vertices = {vertex(4, 4, 0.5f, 1, 1, 1, 0.5f, 0), vertex(8, 4, 0.5f, 1, 1, 1, 1, 0),
+                          vertex(4, 12, 0.5f, 1, 1, 1, 0.5f, 1), vertex(8, 12, 0.5f, 1, 1, 1, 1, 1)};
+        source.generation = [](uint32_t, uint32_t) -> uint64_t { return 2; };
+        for (const bool turned : {false, true}) {
+            if (turned) std::swap(tiles.vertices[1], tiles.vertices[2]);
+            for (const bool smooth : {true, false}) {
+                tiles.strips(ta::kOpaque).front().pcw = (smooth ? gouraud : 0u) | 0x08u;
+                r.draw(source);
+                const auto half = r.read_back();
+                bool whole = true;
+                for (size_t y = 8; y < 24; ++y)
+                    for (size_t x = 8; x < 16; ++x) whole = whole && half[(y * 128 + x) * 4] == 0 && half[(y * 128 + x) * 4 + 2] >= 248;
+                expect(whole, "upscaled quad: a tile takes in nothing of the one beside it in its texture");
+            }
+        }
+        // Nor in a window narrower than 4:3, where a menu is drawn smaller, a pixel and a half to one of its own here.
+        tiles.strips(ta::kOpaque).front().pcw = gouraud | 0x08u;
+        source.widen = 0.75f, source.ui_scene = true;
+        for (const unsigned samples : {1u, 4u}) {
+            r.set_msaa(samples);
+            const auto narrow = r.draw(source);
+            const auto image_narrow = r.read_back(narrow);
+            int blue = 0, red = 0;
+            for (size_t k = 0; k + 3 < image_narrow.size(); k += 4) blue = std::max(blue, int(image_narrow[k + 2])), red = std::max(red, int(image_narrow[k]));
+            std::printf("render_test: narrow window, %u samples: blue %d, red %d\n", samples, blue, red);
+            if (samples == 1) expect(blue >= 248 && red == 0, "narrow window: a tile takes in nothing of the one beside it in its texture");
+        }
+        r.set_msaa(1);
+        source.widen = 1.0f, source.ui_scene = false;
+        // A tile that is a whole texture, its corners of colours no cut keeps: still not repeated at its edges.
+        source.read = [](uint32_t offset, uint8_t* out, uint32_t size) {
+            for (uint32_t i = 0; i < size; ++i) {
+                const uint32_t byte = offset - 0x168000u + i, texel = byte / 2;
+                const uint16_t colour = texel % 8 == 7 || texel / 8 == 7 ? 0xF800 : 0x001F;
+                out[i] = uint8_t(colour >> ((byte % 2) * 8));
+            }
+        };
+        source.generation = [](uint32_t, uint32_t) -> uint64_t { return 3; };
+        tiles.vertices = {vertex(4, 4, 0.5f, 1, 1, 1, 0, 0), vertex(12, 4, 0.5f, 1, 1, 1, 1, 0),
+                          vertex(4, 12, 0.5f, 1, 1, 1, 0, 1), vertex(12, 12, 0.5f, 1, 0.25f, 1, 1, 1)};
+        tiles.strips(ta::kOpaque).front().pcw = gouraud | 0x08u;
+        r.draw(source);
+        const auto uneven = r.read_back();
+        expect(uneven[corner] == 0 && uneven[corner + 2] >= 248, "upscaled quad: one with uneven colours does not pick up the opposite edges");
+        // See-through and sorted by pixel, at every size and with multisampling: blended once everywhere, its
+        // cuts unseen (one plain colour, half its alpha over black).
+        source.read = [](uint32_t, uint8_t* out, uint32_t size) { std::memset(out, 0xFF, size); };
+        source.generation = [](uint32_t, uint32_t) -> uint64_t { return 4; };
+        for (auto& v : tiles.vertices) v.base[0][1] = 1.0f, v.base[0][3] = 0.5f;
+        tile.list = ta::kTranslucent, tile.isp = isp_ge | 1u << 26;
+        tile.tsp[0] = 1u << 13 | 1u << 20 | 3u << 6 | 4u << 29 | 5u << 26 | 2u << 22;
+        tiles.strips(ta::kOpaque).clear(), tiles.strips(ta::kTranslucent).push_back(tile);
+        source.presort = false;
+        for (const unsigned samples : {1u, 4u})
+            for (const uint32_t scale : {2u, 3u}) {
+                r.set_msaa(samples), r.set_scale(scale);
+                r.draw(source), r.draw(source);
+                const auto glass = r.read_back();
+                const size_t width = size_t{64} * scale;
+                const uint8_t* const middle = &glass[(8 * scale * width + 8 * scale) * 4];
+                bool plain = middle[0] > 64;
+                for (size_t y = 4 * scale; y < 12 * scale; ++y)
+                    for (size_t x = 4 * scale; x < 12 * scale; ++x)
+                        for (size_t c = 0; c < 3; ++c) plain = plain && std::abs(int(glass[(y * width + x) * 4 + c]) - int(middle[c])) <= 1;
+                expect(plain, "upscaled quad: a see-through tile's cuts are not seen");
+            }
+        r.set_msaa(1);
         r.set_scale(1);
     }
     // Drawn again with nothing changed: no new upload.
