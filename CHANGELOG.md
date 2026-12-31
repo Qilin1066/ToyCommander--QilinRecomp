@@ -62,6 +62,8 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - New: [help when something doesn't work](docs/troubleshooting.md).
 - Sound: when the system changes to another playback device (a Bluetooth headset connecting), the game no longer stands still until that one is open.
 - Steam Deck: in game mode the full screen box in the menu is the desktop's setting only, F11 leaves the game over the whole screen, and the screen's refresh rate is left to game mode.
+- The first press of Enter, or of a controller's A, answers the menu's questions ("Disc?", "Quit?", "Sure?"), and one held since the game answers nothing. The first press did nothing, and without the arrows or the D-pad none did.
+- The disc's music comes back a moment after a lost drive does. Up to four seconds more stayed silent, and a repeating track's beginning did at every turn.
 
 ## [0.22.2] - 2026-12-29
 

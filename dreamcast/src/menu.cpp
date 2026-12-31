@@ -102,6 +102,8 @@ void usable_area(SDL_Window* window, ImVec2& pos, ImVec2& size) {
 
 // A question over the menu: in the middle of what the system leaves free, its words no wider than that
 // (end_question pops the edge).
+// Its first answer, the one that loses nothing, is highlighted whatever opened it and wherever a click fell:
+// while ImGui's highlight is hidden, as after a mouse or a touch, no key and no controller button presses anything.
 bool begin_question(SDL_Window* window, const char* name) {
     ImVec2 at, size;
     usable_area(window, at, size);
@@ -109,12 +111,17 @@ bool begin_question(SDL_Window* window, const char* name) {
     ImGui::SetNextWindowPos(ImVec2(at.x + size.x / 2, at.y + size.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), size);
     if (!ImGui::BeginPopupModal(name, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return false;
+    ImGui::SetNavCursorVisible(true);
     ImGui::PushTextWrapPos(std::max(1.0f, size.x - 2 * st.WindowPadding.x));
     return true;
 }
 void end_question() {
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();
+}
+// Esc, or a controller's B: everything stays as it is.
+bool question_left() {
+    return ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
 }
 
 float menu_scale(SDL_Window* window) {
@@ -164,7 +171,7 @@ bool asked(SDL_Window* window, const char* button, const char* question, const c
     if (begin_question(window, "Sure?")) {
         ImGui::TextUnformatted(question);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        if (ImGui::Button(keep) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        if (ImGui::Button(keep) || question_left()) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (ImGui::Button(go)) {
             yes = true;
@@ -513,6 +520,9 @@ bool Menu::handle(const void* event) {
         }
         default: break;
     }
+    // (A key held since before the menu or its question came up only repeats: ImGui would take that for a new press,
+    // and answer. It makes its own repeats of the keys it has seen pressed.)
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.repeat) return shown;
     if (!sync_backend && (open_ || e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED))
         ImGui_ImplSDL3_ProcessEvent(&e);
     if (!shown) return false;
@@ -1215,7 +1225,10 @@ void Menu::draw_menu() {
     ImGui::SetNextWindowPos(at);
     ImGui::SetNextWindowSize(size);
     ImGui::SetNextWindowBgAlpha(0.88f);
-    if (std::exchange(focus_next_, false)) ImGui::SetNextWindowFocus();
+    if (std::exchange(focus_next_, false)) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNavCursorVisible(true);  // (the first press of a controller's A or Enter counts: begin_question)
+    }
     ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(QILIN_APP_TITLE " - settings (the game is paused)");
@@ -1235,7 +1248,7 @@ void Menu::draw_menu() {
     if (begin_question(static_cast<SDL_Window*>(display_.sdl_window()), "Quit?")) {
         ImGui::TextUnformatted("Quit " QILIN_APP_TITLE "? Progress since the game last saved is lost.");
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        if (ImGui::Button("Keep playing") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Keep playing") || question_left()) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (ImGui::Button("Quit")) {
             quit_ = true;
