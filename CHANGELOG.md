@@ -36,6 +36,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Toy Racer: no more thin line from the middle to the right edge behind the round menus, as Toy Commander's was mended before (#9).
 - Toy Racer: choosing the online mode shows the game's own "not registered" message and goes back to the menu; it ended the game.
 - A read or write through an empty pointer in the games' own code is passed over, as on the console, and noted in the log. It ended the game.
+- Toy Commander: Options, Graphics, Screen Borders can no longer open in its narrow layout for a picture (#6).
 - New: [help when something doesn't work](docs/troubleshooting.md).
 
 ## [0.22.2] - 2026-12-29

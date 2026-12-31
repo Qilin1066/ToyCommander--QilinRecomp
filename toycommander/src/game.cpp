@@ -84,7 +84,10 @@ hud::Viewports hud_viewports(const ta::Scene& scene) {
     // 4:3 layout for one picture (issue #6).
     static hud::AdjustmentPage borders;
     const float borders_depth = flt(ld32(kGame.borders_depth)) - 0.02f;
-    const auto frame = borders.frame(menu & 0x800u, scene, {0, 0, 639, 479}, 50, borders_depth);
+    // (Nor may the page's very first picture be such a render: with no page bit at all outside play,
+    // the scene alone tells.)
+    const bool page = (menu & 0x800u) || (!(menu & ~0x23u) && menu_scene());
+    const auto frame = borders.frame(page, scene, {0, 0, 639, 479}, 50, borders_depth);
     if ((menu & 0x800u) && !frame) return out;
     if (frame) {
         out.minimum_depth = borders_depth;
