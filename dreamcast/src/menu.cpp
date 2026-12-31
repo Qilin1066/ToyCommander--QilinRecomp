@@ -335,6 +335,8 @@ void Menu::open_for(const std::string& why) {
 void Menu::ask_about_disc() {
     if (!ok_) return;
     disc_question_ = true;
+    peek_ = false, moving_ = {};           // (the menu put aside, to look at the picture or move the controls: back to ask)
+    active_until_ = SDL_GetTicks() + 500;  // (drawn now, had it been open and at rest)
     if (!wants_pause()) opening_ = true;
 }
 

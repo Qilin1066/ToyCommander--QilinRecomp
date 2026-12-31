@@ -55,6 +55,11 @@ void notify(const std::string& message);
 // player quitting ends the program. On the window's thread, from the game's own code. Without a window or a menu nobody
 // can be asked: false after the two seconds.
 bool help_disc(const std::function<bool()>& read);
+// One read of the disc image, and whether it worked. The system can leave a read unanswered (a drive waking up, a network
+// folder out of reach) instead of failing it, and the window with it: after a second the game stands still and says why,
+// the window answering, until the read is over. `on_window` runs what it is given on the window's thread, which waits for
+// the caller meanwhile (or is the caller). Without a window the read is just done.
+bool read_disc(const std::function<bool()>& read, const std::function<void(const std::function<void()>&)>& on_window);
 uint64_t pictures_shown();
 
 // Shows a picture the port made itself, `rgba` width x height,

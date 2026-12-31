@@ -111,15 +111,19 @@ bool on_disc(uint32_t sector, uint32_t count) {
               error.c_str());
 }
 
-// A read that fails is tried again, then the player is asked to connect the drive (video.hpp). One past the
-// disc's end never can work: the game asked for what the dump doesn't hold.
+// A read that hangs is waited for with the game paused; one that fails is tried again, then the player is asked to
+// connect the drive (video.hpp). One past the disc's end never can work: the game asked for what the dump doesn't hold.
 void read_now(uint32_t sector, uint32_t count, std::span<uint8_t> out) {
-    const auto read = g_reader->read(sector, count, out);
-    if (read) return;
+    std::string error;
+    if (video::read_disc([&] {
+            const auto read = g_reader->read(sector, count, out);
+            if (!read) error = read.error();
+            return read.has_value();
+        }, on_main_thread)) return;
     if (!on_disc(sector, count))
         rt::fatal("the disc image doesn't hold what the game asks for (%s): is it complete? Dump the disc again, or choose another image.",
-                  read.error().c_str());
-    rt::log("gdrom: a read failed (%s): tried again", read.error().c_str());
+                  error.c_str());
+    rt::log("gdrom: a read failed (%s): tried again", error.c_str());
     bool ok = false;
     on_main_thread([&] {
         ok = video::help_disc([&] {
@@ -127,7 +131,7 @@ void read_now(uint32_t sector, uint32_t count, std::span<uint8_t> out) {
             return anew.read(sector, count, out).has_value() && same_disc();
         });
     });
-    if (!ok) unreadable(read.error());
+    if (!ok) unreadable(error);
     g_reader.emplace(*g_disc);
     rt::log("gdrom: the disc image can be read again");
 }

@@ -29,6 +29,7 @@
 #include <SDL3/SDL.h>
 
 #include "clock.hpp"
+#include "disc_hand.hpp"
 #include "frame_tools.hpp"
 #include "held_back.hpp"
 #include "qilin/host/file_store.hpp"
@@ -1023,6 +1024,49 @@ void notify(const std::string& message) {
     if (g_menu) g_menu->notify(message, 5000);
 }
 
+// The game stands still while the disc's drive is waited for, on the window's thread: its time and sound stopped, its last
+// picture and the reason shown, the window answering, until `over()`.
+template <class Over>
+static void wait_for_drive(Over over) {
+    pause_guest_time(true);
+    sound::set_paused(true);
+    while (!over()) {
+        if (!poll_window()) quit();
+        if (g_display->in_background()) {
+            park_in_background(true);
+            sound::set_paused(true);
+        }
+        (void)drawn([] {
+            if (g_menu) {
+                g_menu->pause_note("Paused: waiting for the disc image's drive.");
+                g_menu->tick();
+            }
+            show_last_picture();
+        });
+        if (g_menu && g_menu->quit_requested() && may_quit()) {  // (the menu can be opened meanwhile)
+            rt::log("quit from the settings menu");
+            quit();
+        }
+        SDL_Delay(15);
+    }
+    if (g_menu) g_menu->pause_note("");
+    sound::set_paused(false);
+    pause_guest_time(false);
+}
+
+bool read_disc(const std::function<bool()>& read, const std::function<void(const std::function<void()>&)>& on_window) {
+    if (!g_display || !g_display->sdl_window() || !g_menu || !g_menu->ok()) return read();
+    // (Never taken down: the program may end with a read still unanswered.)
+    static DiscHand& hand = *new DiscHand([] { (void)qilin::host::raise_this_thread(qilin::host::ThreadRole::game); });
+    hand.begin(read);
+    if (!hand.over(std::chrono::seconds(1))) {
+        rt::log("a read of the disc image has gone unanswered for a second: the game is paused until it is over");
+        on_window([] { wait_for_drive([] { return hand.over(std::chrono::milliseconds(0)); }); });
+        rt::log("the read is over");
+    }
+    return hand.ok();
+}
+
 bool help_disc(const std::function<bool()>& read) {
     if (!g_display || !g_display->sdl_window() || !g_menu || !g_menu->ok() || std::this_thread::get_id() != g_thread)
         return qilin::host::read_patiently(read);
@@ -1033,22 +1077,7 @@ bool help_disc(const std::function<bool()>& read) {
         done.store(true);
     });
     while (!done.load()) {
-        pause_guest_time(true);
-        sound::set_paused(true);
-        while (!done.load() && !help.wanted()) {
-            if (!poll_window()) quit();
-            if (g_display->in_background()) {
-                park_in_background(true);
-                sound::set_paused(true);
-            }
-            (void)drawn([] {
-                if (g_menu) g_menu->tick();
-                show_last_picture();
-            });
-            SDL_Delay(15);
-        }
-        sound::set_paused(false);
-        pause_guest_time(false);
+        wait_for_drive([&] { return done.load() || help.wanted(); });
         if (done.load()) break;
         rt::log("the disc image still can't be read: the player is asked");
         g_menu->ask_about_disc();
