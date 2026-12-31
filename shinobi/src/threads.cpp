@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,7 @@
 
 #include "system.hpp"
 #include "qilin/host/crash_stack.hpp"
+#include "qilin/host/sent_messages.hpp"
 #include "qilin/host/short_memory.hpp"
 #include "qilin/host/thread_priority.hpp"
 
@@ -68,11 +70,24 @@ bool g_have_stop_context = false;
 
 const void* self() { return g_current ? static_cast<const void*>(g_current) : &g_caller_token; }
 
+const std::function<void()>* g_job = nullptr;  // on_main_thread's, a guest thread waiting for it
+
 // Hands the turn to `to` and waits for it to come back to `me`.
 void hand_over(std::unique_lock<std::mutex>& lock, const void* to, const void* me) {
     g_running = to;
     g_turn.notify_all();
-    g_turn.wait(lock, [&] { return g_running == me; });
+    for (;;) {
+        // (The window's thread answers the graphics driver meanwhile: a guest thread may be the one showing a picture.)
+        if (me == &g_caller_token) qilin::host::wait_answering(g_turn, lock, [&] { return g_running == me || g_job; });
+        else g_turn.wait(lock, [&] { return g_running == me; });
+        if (g_running == me) return;
+        const auto* const job = g_job;
+        lock.unlock();
+        (*job)();
+        lock.lock();
+        g_job = nullptr;
+        g_turn.notify_all();
+    }
 }
 
 // Host threads need room: lifted code nests as deeply as the guest calls.
@@ -263,6 +278,14 @@ constexpr rt::Provided kNatives[] = {
 };
 
 }  // namespace
+
+void on_main_thread(const std::function<void()>& job) {
+    if (!g_current) return job();
+    std::unique_lock<std::mutex> lock(g_lock);
+    g_job = &job;
+    g_turn.notify_all();
+    g_turn.wait(lock, [] { return !g_job; });
+}
 
 void provide_threads() {
     g_running = &g_caller_token;

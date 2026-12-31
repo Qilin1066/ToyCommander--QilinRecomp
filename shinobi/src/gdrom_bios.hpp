@@ -8,12 +8,14 @@
 
 namespace qilin::gdrom {
 class Disc;
+struct File;
 }
 
 namespace shinobi {
 
-// The disc the drive holds (it must outlive the run).
-void insert_disc(const qilin::gdrom::Disc& disc);
+// The disc the drive holds (it must outlive the run), and its boot file: a disc image that went away and came
+// back is known again by it.
+void insert_disc(const qilin::gdrom::Disc& disc, const qilin::gdrom::File* boot = nullptr);
 // Registers the system calls' natives.
 void provide_gdrom_bios();
 

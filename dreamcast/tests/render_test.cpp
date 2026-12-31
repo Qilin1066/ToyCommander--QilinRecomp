@@ -2322,6 +2322,12 @@ int renderer() {
         r.draw(src);
         expect(r.stats().textures == decoded + 1, "texture cache: drawn again, it's decoded anew");
         expect(r.read_back() == px, "texture cache: into the same picture");
+        // The system short of memory: what the last picture used stays, the rest goes at once.
+        expect(r.release_unused() == 0 && r.stats().cached >= 1, "memory asked for back: the last picture's textures stay");
+        r.draw(plain);
+        expect(r.release_unused() >= 1 && r.stats().cached == 0, "memory asked for back: a texture it didn't use goes");
+        r.draw(src);
+        expect(r.read_back() == px, "memory asked for back: decoded anew into the same picture");
     }
 
     // Texture packs: the scene's texture dumped once, named by its size and

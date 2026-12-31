@@ -10,6 +10,16 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Settings: a file cut short by a power cut is taken from the last good copy, as an empty one already was.
 - Windows: earlier saves are kept in a very long data folder too.
 - Android: a Turnip driver that has worked before stays selected after one start that ends before the first picture (#14).
+- Android: choosing another Turnip ZIP after such a start keeps the working driver to go back to, and a ZIP with notes, a notice or a Mac's own folder in it is taken (#14).
+- Android: a touch on the game takes it out of its pause while another window keeps the focus (a handheld's floating panel, a chat bubble, a split screen), and the pause says why it is there. It no longer begins before the first picture.
+- Android: the system's bars no longer lie over the game.
+- Android: back from another app, however short the time away, the window's surface is made anew, where some makers' drivers refused the old one until the game ended.
+- The game's last picture stays on the screen while it is paused for another window, and while its own window is being resized. It was black, or a start-up movie's last picture.
+- A pause for another window no longer wipes another message away, such as the one that a save couldn't be written.
+- Windows: the game no longer stands still for good when the graphics driver asks something of the window as the game shows a picture from one of its own threads.
+- Phones and tablets: textures no longer in use are given back as the app leaves the front, or when the system is short of memory.
+- A disc image that can't be read for a moment (a USB or network drive asleep, unplugged or out of reach) no longer ends the game: it is read again, and if that doesn't help the game pauses and asks you to connect the drive, with "Try again" and "Quit".
+- When the graphics driver stops, the log holds the driver's own reason, where it gives one.
 - Android: changing the phone's text size or language while the game is in the background no longer ends the game.
 - At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
 - The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
@@ -29,7 +39,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Android: with no controller connected, the device's own motor can play the rumble, and "Feel each press" adds a short tick to each press. Both are off until you turn them on.
 - Phones and tablets: "Ease off..." on the Display page (off until you turn it on) leaves out anti-aliasing and upscaling and keeps to the game's own frame rate while the device is hot or told to save its battery.
 - Android: **Save troubleshooting log** puts every log into one file: both games' last two runs with their settings, the driver test's and the build's. It saved only the newest.
-- The DREAMON 16 demo disc (Christmas and Summer missions) is recognised and refused with its own name; it can't be played yet (#19).
+- The DREAMON 16 demo disc (Christmas and Summer missions) is recognised and refused with its own name; it can't be played yet (#19). So is any other disc that holds a demo of Toy Commander or Toy Racer, with the details a report needs.
 - Android: uninstalling the app offers to keep its data.
 - Texture packs: a texture keeps one name every time. Bytes the picture doesn't use (padding, unused colours, the colours' place in memory) no longer change it, in any texture format. Packs made before still work (#16).
 - A mistake in a picture's drawing list, or a texture that gives two different sides where the console takes one, no longer ends the game.

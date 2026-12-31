@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace qilin::host { class AudioOut; }
@@ -49,6 +50,11 @@ void on_blank(void (*hook)());
 // Gameplay work that must run on the guest thread at vertical blank.
 void on_gameplay_blank(void (*hook)());
 void notify(const std::string& message);
+// A read of the disc image failed: `read` (one try, the image opened anew: qilin/host/disc_help.hpp) is tried again for
+// two seconds, on a thread of its own with the game paused, then whenever the player says so. True once it worked; the
+// player quitting ends the program. On the window's thread, from the game's own code. Without a window or a menu nobody
+// can be asked: false after the two seconds.
+bool help_disc(const std::function<bool()>& read);
 uint64_t pictures_shown();
 
 // Shows a picture the port made itself, `rgba` width x height,

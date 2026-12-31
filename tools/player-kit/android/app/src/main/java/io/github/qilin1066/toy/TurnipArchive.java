@@ -62,8 +62,8 @@ final class TurnipArchive {
     }
 
     private static void unpack(ZipFile zip, Path directory, byte[] buffer) throws IOException {
+        if (zip.size() > 256) throw new IOException(INVALID);
         boolean bundle = zip.getEntry("manifest.json") != null && zip.getEntry("android/meta.json") != null;
-        if (zip.size() > (bundle ? 256 : 32)) throw new IOException(INVALID);
         String prefix = bundle ? "android/" : "";
         if (!bundle && zip.getEntry("meta.json") == null) {
             // Repacked drivers sometimes wrap the payload in one folder. Match exactly
@@ -92,9 +92,11 @@ final class TurnipArchive {
                 if (name.startsWith(prefix)) name = name.substring(prefix.length());
                 else if (bundle) continue;
             }
-            // Documentation is never unpacked. Match whole names so paths and libraries
-            // cannot be mistaken for optional sidecars.
-            if (name.matches("(?i)(readme|license|licence|copying)([.](md|txt))?")) continue;
+            // Whatever else a pack holds (its licence, notes, a Mac's "__MACOSX" folder) is never unpacked.
+            // A path that climbs out, and a library or a meta.json in another folder, are still refused below.
+            boolean climbs = ("/" + name + "/").contains("/../") || name.startsWith("/") || name.indexOf('\\') >= 0;
+            if (!climbs && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".so") && !name.equals("meta.json")
+                && !name.endsWith("/meta.json")) continue;
             boolean metadata = name.equals("meta.json");
             boolean nativeLibrary = libraryName(name);
             if (entry.isDirectory() || !(metadata || nativeLibrary) || !seen.add(name) || seen.size() > 32)

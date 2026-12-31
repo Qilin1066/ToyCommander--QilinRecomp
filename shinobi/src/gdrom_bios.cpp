@@ -14,11 +14,15 @@
 #include <vector>
 
 #include "chain.hpp"
+#include "gd_requests.hpp"
 #include "gdrom.hpp"
 #include "guest.hpp"
 #include "read_ahead.hpp"
+#include "sha256.hpp"
 #include "sound.hpp"
 #include "system.hpp"
+#include "threads.hpp"
+#include "video.hpp"
 
 namespace shinobi {
 
@@ -46,11 +50,8 @@ enum Command : uint32_t {
 
 // A request: the drive does each command as it is sent, so every request is
 // complete when gdd first asks after it. `bytes` is what it transferred.
-struct Request {
-    uint32_t id = 0;
-    uint32_t bytes = 0;
-};
-Request g_last;
+using Request = GdRequest;
+GdRequests g_requests;
 
 // CD audio is the sound chip's to play (sound.cpp): its external inputs
 // are the drive's audio. Its state is read from there.
@@ -81,12 +82,54 @@ std::optional<qilin::gdrom::DataReader> g_reader;
 std::unique_ptr<ReadAhead> g_ahead;  // null before the first read, or where it can't start
 bool g_ahead_tried = false;
 
+qilin::gdrom::File g_boot;  // the disc's boot file (size 0: not known)
+
+// Whether the image that can be read again is the disc the game began with.
+bool same_disc() {
+    if (!g_boot.size) return true;
+    const auto bytes = g_disc->read_file(g_boot);
+    return bytes && qilin::sha256_hex(*bytes) == rt::g_lifted_sha256;
+}
+
+// Whether the disc has these sectors, in data tracks.
+bool on_disc(uint32_t sector, uint32_t count) {
+    for (const uint64_t end = uint64_t{sector} + count; sector < end;) {
+        const auto& tracks = g_disc->tracks();
+        const auto t = std::ranges::find_if(tracks, [&](const auto& each) { return !each.audio && sector >= each.file_start && sector < each.end(); });
+        if (t == tracks.end()) return false;
+        if (t->end() >= end) return true;
+        sector = t->end();
+    }
+    return true;
+}
+
 // A disc image that can't be read mid-game (a track file moved, deleted or damaged since the
-// start, a drive unplugged): what went wrong, and what the player can do about it.
+// start, a drive unplugged), with nobody there to ask: what went wrong, and what the player can do about it.
 [[noreturn]] void unreadable(const std::string& error) {
     rt::fatal("the disc image can't be read (%s). Check that its files are all still there and "
               "readable (a .cue's or .gdi's track files beside it), then start the game again.",
               error.c_str());
+}
+
+// A read that fails is tried again, then the player is asked to connect the drive (video.hpp). One past the
+// disc's end never can work: the game asked for what the dump doesn't hold.
+void read_now(uint32_t sector, uint32_t count, std::span<uint8_t> out) {
+    const auto read = g_reader->read(sector, count, out);
+    if (read) return;
+    if (!on_disc(sector, count))
+        rt::fatal("the disc image doesn't hold what the game asks for (%s): is it complete? Dump the disc again, or choose another image.",
+                  read.error().c_str());
+    rt::log("gdrom: a read failed (%s): tried again", read.error().c_str());
+    bool ok = false;
+    on_main_thread([&] {
+        ok = video::help_disc([&] {
+            qilin::gdrom::DataReader anew(*g_disc);
+            return anew.read(sector, count, out).has_value() && same_disc();
+        });
+    });
+    if (!ok) unreadable(read.error());
+    g_reader.emplace(*g_disc);
+    rt::log("gdrom: the disc image can be read again");
 }
 
 // `count` sectors to `out`: what was read ahead is copied, the rest read now, and what follows asked
@@ -94,7 +137,7 @@ bool g_ahead_tried = false;
 void read_disc(uint32_t sector, uint32_t count, std::span<uint8_t> out) {
     const uint32_t had = g_ahead ? g_ahead->copy(sector, count, out.data()) : 0;
     if (had < count)
-        if (auto r = g_reader->read(sector + had, count - had, out.subspan(size_t{had} * ReadAhead::kSector)); !r) unreadable(r.error());
+        read_now(sector + had, count - had, out.subspan(size_t{had} * ReadAhead::kSector));
     if (!std::exchange(g_ahead_tried, true)) {
         try {
             // (A disc and a reader of its own: files, and a .chd's decompression.)
@@ -257,20 +300,21 @@ void gd_send_command(rt::Context& c) {
     default: throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_send_command, command};
     }
     if (g_next_id == 0) g_next_id = 1;
-    g_last = r;
+    g_requests.add(r);
     c.r[0] = r.id;
 }
 
 // 0x8C0C1534, call 1: the state of request r4, with four words at r5: the
 // error (sense key), its detail, the bytes transferred, and a fourth gdd
 // copies with the bytes. Returns 2, complete: the drive did it when it was
-// sent. Asking after a request that was never sent stops.
+// sent. One never sent, or long done with, is the boot ROM's 0: no such request.
 void gd_check_command(rt::Context& c) {
     deliver_pending(c);
     const uint32_t id = c.r[4], status = c.r[5];
-    if (id == 0 || id != g_last.id) throw rt::Stop{rt::Stop::Unsupported, kBuild.natives.gd_check_command, id};
-    rt::st32(status, 0), rt::st32(status + 4, 0), rt::st32(status + 8, g_last.bytes), rt::st32(status + 12, 0);
-    c.r[0] = 2;
+    const Request* const request = g_requests.find(id);
+    if (static bool said = false; !request && !std::exchange(said, true)) rt::log("gdrom: the state of request %u, which isn't known, is asked for", id);
+    rt::st32(status, 0), rt::st32(status + 4, 0), rt::st32(status + 8, request ? request->bytes : 0), rt::st32(status + 12, 0);
+    c.r[0] = request ? 2 : 0;
 }
 
 // 0x8C0C1548, call 2: the boot ROM's turn to process commands, which gdd
@@ -341,7 +385,10 @@ constexpr rt::Provided kCalls[] = {
 
 }  // namespace
 
-void insert_disc(const qilin::gdrom::Disc& disc) { g_ahead.reset(), g_ahead_tried = false, g_disc = &disc, g_reader.reset(); }
+void insert_disc(const qilin::gdrom::Disc& disc, const qilin::gdrom::File* boot) {
+    g_ahead.reset(), g_ahead_tried = false, g_disc = &disc, g_reader.reset();
+    g_boot = boot ? *boot : qilin::gdrom::File{};
+}
 
 void provide_gdrom_bios() { rt::provide(kCalls); }
 

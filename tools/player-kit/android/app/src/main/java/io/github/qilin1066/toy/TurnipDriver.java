@@ -50,7 +50,7 @@ final class TurnipDriver {
     }
 
     private static File knownGood(File driver) {
-        return driver != null && Files.isRegularFile(readyMark(driver)) && !Files.exists(startupMark(driver)) ? driver : null;
+        return driver != null && TurnipStartup.works(driver.toPath().getParent()) ? driver : null;
     }
 
     private static void save(SharedPreferences.Editor edit, File driver, String folderKey, String libraryKey) {

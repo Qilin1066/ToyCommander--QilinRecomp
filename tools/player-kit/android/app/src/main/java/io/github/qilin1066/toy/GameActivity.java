@@ -5,6 +5,9 @@ import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.PowerManager;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import org.libsdl.app.SDLActivity;
@@ -128,6 +131,32 @@ public final class GameActivity extends SDLActivity {
             @Override public void surfaceDestroyed(SurfaceHolder holder) {}
         });
         getSystemService(DisplayManager.class).registerDisplayListener(screens, null);
+    }
+
+    // Another window's focus doesn't keep the player from the game (GameFocus).
+    private final GameFocus focus = new GameFocus();
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        focus.system(hasFocus);
+    }
+    private void playedHere() {
+        if (!mBrokenLibraries && mIsResumedCalled && focus.input()) nativeFocusChanged(true);
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) playedHere();
+        return super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) playedHere();
+        return super.dispatchKeyEvent(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        // (A stick pushed, not one that trembles about its middle.)
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_MOVE)
+            for (int axis : new int[] {MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y})
+                if (Math.abs(event.getAxisValue(axis)) > 0.5f) { playedHere(); break; }
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override protected void onDestroy() {
