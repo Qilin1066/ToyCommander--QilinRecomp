@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <fstream>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "disc_track_path.hpp"
@@ -108,6 +109,22 @@ Identity answer(int code, std::string message) {
     return i;
 }
 
+// A demo of one of these games on a disc that starts another program (a magazine's demo disc): its boot file, in
+// a folder of its own. It is its own version of the game's program, which nothing here describes.
+struct Demo {
+    std::string_view game;
+    const gdrom::File* file = nullptr;
+};
+Demo demo_on(std::span<const gdrom::File> files) {
+    constexpr std::pair<std::string_view, std::string_view> kBootFiles[] = {{"1GUTH.BIN", "Toy Commander"}, {"1TOYRACE.BIN", "Toy Racer"}};
+    for (const auto& [name, game] : kBootFiles)
+        for (const gdrom::File& f : files) {
+            const size_t slash = f.path.rfind('/');
+            if (slash != std::string::npos && iso9660::same_path(std::string_view(f.path).substr(slash + 1), name)) return {game, &f};
+        }
+    return {};
+}
+
 // The length of the well-formed UTF-8 sequence at the start of `s` (overlong forms, surrogates
 // and code points past U+10FFFF refused, as the launcher's JSON reader refuses them), 0 if none.
 std::size_t utf8_sequence(std::string_view s) {
@@ -182,6 +199,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
     // The boot file's bytes: from the disc (the file its bootstrap names), or
     // the boot file itself.
     std::vector<uint8_t> bytes;
+    Identity held_demo;  // the answer for a disc that only holds a demo of a game (demo.title set)
     std::string says;  // what the bootstrap says the disc is
     gdrom::Bootstrap ip;
     std::string ip_sha256;  // IP.BIN's: the high-density area's first 16 sectors, as the game hashes it
@@ -223,8 +241,23 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
             return i;
         }
         if (!files) return answer(2, "Can't read this disc's files: " + files.error() + ".");
+        if (const Demo found = demo_on(*files); found.file) {
+            std::string hash;
+            if (found.file->size == 0 || found.file->size > kRamSize - (kBootFileBase - kRamBase)) hash = "not a program's size";
+            else if (const auto program = disc->read_file(*found.file)) hash = "SHA-256 " + sha256_hex(*program);
+            else hash = "can't be read: " + program.error();
+            const std::string game(found.game);
+            held_demo = answer(3, "This disc (" + says + ") holds a demo of " + game + ", " + found.file->path + " (" + hash +
+                                 "). A demo is its own version of the game's program, which this download can't play yet: if you "
+                                 "would like it added, please report this message." + needed);
+            // (The combined launcher keeps a rejection's details when the title names one of its games.)
+            held_demo.title = game + " (demo)";
+            held_demo.id = ip.product;
+            held_demo.version = plain_version(ip.version);
+        }
         const auto* file = gdrom::boot_entry(*files, ip.boot_file);
         if (!file) {
+            if (!held_demo.title.empty()) return held_demo;
             Identity i = answer(3, "This disc (" + says + ") has no " + ip.boot_file + ", the file it starts." + needed);
             i.title = ip.title;
             i.id = ip.product;
@@ -278,6 +311,7 @@ Identity identify(const fs::path& input, std::string_view want, std::span<const 
         return i;
     }
     if (!build) {
+        if (!held_demo.title.empty()) return held_demo;
         // What it is (its region and the kind of file too), and what's needed.
         Identity i = answer(3, says.empty() ? "This boot file isn't a version this download knows (SHA-256 " + sha + ")." + needed
                                             : "This disc isn't a version this download knows. It is " + image_kind(input) +

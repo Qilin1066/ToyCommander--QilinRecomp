@@ -1554,6 +1554,17 @@ void test_identify() {
         CHECK(!alternate.ok && alternate.code == 3 && alternate.version == "1.000");
         CHECK(alternate.message.contains("demo executable differs") && alternate.message.contains(boot_sha));
 
+        // The same folder on any other demo disc: said to hold a demo, with what a report needs.
+        {
+            std::memcpy(track.data() + 16 + 64, "T-12345   ", 10);
+            demo.write_all();
+            const KnownBuild none[] = {{zero, "T-99999", "V2.010", "Other Game (Europe)", "", ""}};
+            const Identity held = identify(demo.cue(), "", none);
+            CHECK(!held.ok && held.code == 3 && held.title == "Toy Commander (demo)" && held.id == "T-12345");
+            CHECK(held.message.contains("TOY_COMMANDER/1GUTH.BIN") && held.message.contains(boot_sha));
+            std::memcpy(track.data() + 16 + 64, "8320051 50", 10);
+        }
+
         FakeDisc::both32(directory, demo_record + 10, 0);
         FakeDisc::put_sector(track, 18, directory);
         demo.write_all();
