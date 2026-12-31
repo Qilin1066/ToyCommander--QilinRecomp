@@ -440,17 +440,23 @@ uint32_t interrupt_controller_read(uint32_t a, unsigned size) {
 void map_interrupt_controller() { rt::map({0xFFD00000u, 0xFFD80000u, "SH-4 interrupt controller", interrupt_controller_read, nullptr}); }
 
 // The boot ROM, 0x00000000-0x001FFFFF. The port has none (it is Sega's), and the games don't use
-// it; a null pointer leads here, and the console lets the access pass. It ended the game (18
+// it; a null pointer leads here, and the console lets the access pass (a read gives the ROM's bytes there). It ended the game (18
 // Wheeler's and Metropolis Street Racer's own code reads through one in a race).
 namespace {
+// (Where in the game, in a build that keeps it: a fault of the port's own must not hide here.)
+void say_where() {
+#ifdef QILIN_CHECKED_MEMORY
+    rt::log("  by the instruction at %08X", rt::g_pc);
+#endif
+}
 uint32_t boot_rom_read(uint32_t a, unsigned) {
     static unsigned said = 0;
-    if (said < 4) ++said, rt::log("the game reads the boot ROM at %08X (a null pointer?): 0 given", a);
+    if (said < 4) ++said, rt::log("the game reads the boot ROM at %08X (a null pointer?): 0 given", a), say_where();
     return 0;
 }
 void boot_rom_write(uint32_t a, uint32_t v, unsigned n) {
     static unsigned said = 0;
-    if (said < 4) ++said, rt::log("the game writes the boot ROM at %08X (a null pointer?; %u bytes, value %08X): dropped", a, n, v);
+    if (said < 4) ++said, rt::log("the game writes the boot ROM at %08X (a null pointer?; %u bytes, value %08X): dropped", a, n, v), say_where();
 }
 }  // namespace
 void map_boot_rom() { rt::map({0x00000000u, 0x00200000u, "boot ROM (absent)", boot_rom_read, boot_rom_write}); }
