@@ -21,6 +21,7 @@
 
 #include "system.hpp"
 #include "qilin/host/crash_stack.hpp"
+#include "qilin/host/sent_messages.hpp"
 #include "qilin/host/short_memory.hpp"
 #include "qilin/host/thread_priority.hpp"
 
@@ -76,7 +77,9 @@ void hand_over(std::unique_lock<std::mutex>& lock, const void* to, const void* m
     g_running = to;
     g_turn.notify_all();
     for (;;) {
-        g_turn.wait(lock, [&] { return g_running == me || (g_job && me == &g_caller_token); });
+        // (The window's thread answers the graphics driver meanwhile: a guest thread may be the one showing a picture.)
+        if (me == &g_caller_token) qilin::host::wait_answering(g_turn, lock, [&] { return g_running == me || g_job; });
+        else g_turn.wait(lock, [&] { return g_running == me; });
         if (g_running == me) return;
         const auto* const job = g_job;
         lock.unlock();

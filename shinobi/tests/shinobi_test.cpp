@@ -15,6 +15,16 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "build.hpp"
 #include "chain.hpp"
 #include "gdrom.hpp"
@@ -263,6 +273,10 @@ void test_gdrom() {
 // program's main thread (the window's, which alone can ask the player).
 constexpr uint32_t kReadTo = 0x8C510000u, kReadCommand = 0x8C500200u;
 std::thread::id g_asked_on;
+bool g_window_answered = true;  // (Windows) a message to the window, sent by a guest thread as a graphics driver does
+#if defined(_WIN32)
+HWND g_window = nullptr;
+#endif
 uint32_t g_read_id = 0;
 void test_disc_away() {
     namespace fs = std::filesystem;
@@ -292,7 +306,15 @@ void test_disc_away() {
     rt::st32(kThread + 12, 1), rt::st32(kThread + 24, 0x8C620000u), rt::st32(kThread + 24 + 8, kReader);
     rt::Context c;
     c.r[4] = kScheduler;
+#if defined(_WIN32)
+    g_window = CreateWindowExW(0, L"STATIC", L"window", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    CHECK(g_window != nullptr);
+#endif
     call(kBuild.natives.thread_scheduler_pass, c);
+    CHECK(g_window_answered);
+#if defined(_WIN32)
+    DestroyWindow(g_window);
+#endif
     back.join();
     CHECK(g_read_id != 0 && g_asked_on == std::this_thread::get_id());
     CHECK(rt::ld8(kReadTo) == 'c' && rt::ld8(kReadTo + 3 * 2048 - 1) == 'e');
@@ -398,6 +420,10 @@ void test_read_ahead() {
 }
 
 void read_disc_once(rt::Context& c) {
+#if defined(_WIN32)
+    DWORD_PTR length = 0;
+    g_window_answered = SendMessageTimeoutW(g_window, WM_GETTEXTLENGTH, 0, 0, SMTO_NORMAL, 3000, &length) != 0 && length == 6;
+#endif
     shinobi::on_main_thread([] { g_asked_on = std::this_thread::get_id(); });
     c.r[4] = 16, c.r[5] = kReadCommand;
     call(kBuild.natives.gd_send_command, c);
