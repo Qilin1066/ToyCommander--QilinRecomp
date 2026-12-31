@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "build.hpp"
+#include "bus.hpp"
 #include "chain.hpp"
 #include "gdrom_bios.hpp"
 #include "guest.hpp"
@@ -330,6 +331,57 @@ void test_read_ahead() {
     CHECK(ahead.copy(9000, 1, out.data()) == 0 && bad == 1);  // a failed read gives nothing and isn't tried again there
 }
 
+// The menu backdrop's ring (issue #9): the last of its 36 wedges ends on the points the first began
+// with, not 16 angle units short; every other vertex goes to the store queue as the game made it.
+void test_backdrop() {
+    constexpr uint32_t kVertex = 0x8C500000u, kCentre = 0x8C500020u, kFrame = 0x8C500040u;
+    constexpr uint32_t kQueue = 0x8C500100u;  // (RAM in the store queue's place, to read back what is sent)
+    rt::st32(kVertex + 4, rt::bits(700.0f)), rt::st32(kVertex + 8, rt::bits(239.0f)), rt::st32(kVertex + 12, rt::bits(0.5f));
+    rt::st32(kCentre, rt::bits(320.0f)), rt::st32(kCentre + 4, rt::bits(240.0f));
+    rt::st32(kFrame, rt::bits(100.0f)), rt::st32(kFrame + 4, rt::bits(400.0f));  // the inner and outer radii
+    const auto sent = [&](uint32_t pr, uint32_t wedges_left, float x, float y) {
+        rt::Context c;
+        c.r[4] = kVertex, c.r[5] = 0xFF123456u, c.r[6] = 0xE0000000u, c.r[9] = kCentre, c.r[10] = wedges_left;
+        c.r[14] = kQueue, c.r[15] = kFrame, c.pr = pr;
+        call(kBuild.natives.submit_colour_vertex, c);
+        return c.r[0] == rt::bits(x) && c.r[5] == rt::bits(y) && c.r[4] == rt::bits(0.5f) && c.r[7] == kQueue && c.r[14] == kQueue + 32 &&
+               rt::ld32(kQueue) == 0xE0000000u && rt::ld32(kQueue + 4) == rt::bits(x) && rt::ld32(kQueue + 8) == rt::bits(y) &&
+               rt::ld32(kQueue + 12) == rt::bits(0.5f) && rt::ld32(kQueue + 24) == 0xFF123456u;
+    };
+    CHECK(sent(kBuild.backdrop_outer_edge, 1, 720.0f, 240.0f));
+    CHECK(sent(kBuild.backdrop_inner_edge, 1, 420.0f, 240.0f));
+    CHECK(sent(kBuild.backdrop_outer_edge, 2, 700.0f, 239.0f));
+    CHECK(sent(kBuild.backdrop_inner_edge, 36, 700.0f, 239.0f));
+    CHECK(sent(kBuild.game_main, 1, 700.0f, 239.0f));
+}
+
+// A null pointer leads to the boot ROM (reads 0, writes dropped); past its 2 MB the bus still stops.
+void test_null_pointers() {
+    shinobi::map_boot_rom();
+    const auto passes = [](uint32_t a) {
+        try {
+            for (const unsigned n : {1u, 2u, 4u}) {
+                rt::bus_write(a & ~3u, 0x12345678u, n);
+                if (rt::bus_read(a & ~3u, n) != 0) return false;
+            }
+        } catch (const rt::Stop&) {
+            return false;
+        }
+        return true;
+    };
+    for (const uint32_t a : {0u, 0x5Du, 0x001FFFFCu, 0x80000000u, 0xA0000010u}) CHECK(passes(a));
+    CHECK(!passes(0x00200000u) && !passes(0x02000000u));
+}
+
+// Toy Racer's online menu choice: the answer is the game's own "no", not a stop.
+void test_online_choice() {
+    if (kBuild.natives.submit_colour_vertex != 0x8C0677A0u) return;
+    rt::Context c;
+    c.r[0] = 1;
+    call(0x8C011860u, c);
+    CHECK(c.r[0] == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -348,6 +400,7 @@ int main() {
     shinobi::provide_rtc();
     shinobi::provide_threads();
     shinobi::provide_gdrom_bios();
+    shinobi::provide_game_natives();
     test_heap();
     test_heap_init_native();
     test_chain();
@@ -356,6 +409,9 @@ int main() {
     test_gdrom();
     test_read_ahead();
     test_library();
+    test_backdrop();
+    test_null_pointers();
+    test_online_choice();
     if (g_failures) {
         std::fprintf(stderr, "shinobi_test: %d failed\n", g_failures);
         return 1;

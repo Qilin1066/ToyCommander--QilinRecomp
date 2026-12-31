@@ -23,6 +23,9 @@ void timer_interrupt(qilin::rt::Context& c, uint32_t intevt);
 // Maps the interrupt controller's priority registers, which the shared
 // timer service reads (as at reset: the timers' interrupts masked).
 void map_interrupt_controller();
+// Maps the boot ROM's 2 MB at address 0, where null pointers lead: reads give 0, writes are
+// dropped, as the console's ROM drops them. The first few of each are logged.
+void map_boot_rom();
 // The Dreamcast's own settings the game reads: its language (Shinobi's
 // numbers, 0 Japanese to 5 Italian; the settings file gives 1 English,
 // 2 German, 3 French or 4 Spanish; another stops) and stereo or mono sound.

@@ -230,6 +230,7 @@ int run(int argc, char** argv) {
     dreamcast::map_aica(&disc_audio);
     dreamcast::map_sh4_peripherals();
     shinobi::map_interrupt_controller();
+    shinobi::map_boot_rom();
     if (!dreamcast::program::unchecked()) dreamcast::video::offer_draw_distance();
     dreamcast::video::start();
     dreamcast::sound::start();
