@@ -1426,6 +1426,17 @@ struct Renderer::Impl {
         return textures.size() != held;
     }
 
+    // What the last picture didn't use, given back (between renders): the textures let go.
+    uint32_t release_unused() {
+        wait();
+        free_retired();
+        const uint32_t before = stats.evicted;
+        evict_textures(1);
+        trim_set_pools();
+        stats.cached = uint32_t(textures.size());
+        return stats.evicted - before;
+    }
+
     // A texture's image without the memory for it: what isn't needed goes first, and then false (a texture
     // pack's picture gives way to the game's own, that to one half as large): the game ended here.
     bool make_texture_image(Image& image, uint32_t width, uint32_t height, uint32_t levels) {
@@ -2906,6 +2917,7 @@ Picture Renderer::draw(const Source& source) {
     return picture;
 }
 void Renderer::set_anisotropy(unsigned level) { impl_->set_anisotropy(level); }
+uint32_t Renderer::release_unused() { return impl_->release_unused(); }
 void Renderer::set_msaa(unsigned samples) { impl_->set_msaa(samples); }
 void Renderer::set_scale(uint32_t scale) { impl_->set_scale(std::max(scale, 1u)); }
 std::string Renderer::take_refusal() { return std::exchange(impl_->refusal, {}); }
