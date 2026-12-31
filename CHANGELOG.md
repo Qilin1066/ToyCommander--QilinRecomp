@@ -11,6 +11,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - Windows: earlier saves are kept in a very long data folder too.
 - Android: a Turnip driver that has worked before stays selected after one start that ends before the first picture (#14).
 - Android: choosing another Turnip ZIP after such a start keeps the working driver to go back to, and a ZIP with notes, a notice or a Mac's own folder in it is taken (#14).
+- Android: a Turnip ZIP with broken file names or metadata is refused with a message. It closed the app.
 - Android: a touch on the game takes it out of its pause while another window keeps the focus (a handheld's floating panel, a chat bubble, a split screen), and the pause says why it is there. It no longer begins before the first picture.
 - Android: the system's bars no longer lie over the game.
 - Android: back from another app, however short the time away, the window's surface is made anew, where some makers' drivers refused the old one until the game ended.
@@ -21,7 +22,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - A disc image that can't be read for a moment (a USB or network drive asleep, unplugged or out of reach) no longer ends the game: it is read again, and if that doesn't help the game pauses and asks you to connect the drive, with "Try again" and "Quit". While a read goes unanswered the game stands still and says so, and its window can still be moved and closed.
 - When the graphics driver stops, the log holds the driver's own reason, where it gives one.
 - Android: changing the phone's text size or language while the game is in the background no longer ends the game.
-- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet, nor in windows narrower than 4:3.
+- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet, nor in windows narrower than 4:3, and Toy Racer's title no longer shows a speck beside its flag.
 - The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
 - A key or stick held as the menu closes no longer blocks the controls for longer than a moment.
 - Full screen moved to another monitor takes that monitor's refresh rate.
