@@ -18,10 +18,10 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - A pause for another window no longer wipes another message away, such as the one that a save couldn't be written.
 - Windows: the game no longer stands still for good when the graphics driver asks something of the window as the game shows a picture from one of its own threads.
 - Phones and tablets: textures no longer in use are given back as the app leaves the front, or when the system is short of memory.
-- A disc image that can't be read for a moment (a USB or network drive asleep, unplugged or out of reach) no longer ends the game: it is read again, and if that doesn't help the game pauses and asks you to connect the drive, with "Try again" and "Quit".
+- A disc image that can't be read for a moment (a USB or network drive asleep, unplugged or out of reach) no longer ends the game: it is read again, and if that doesn't help the game pauses and asks you to connect the drive, with "Try again" and "Quit". While a read goes unanswered the game stands still and says so, and its window can still be moved and closed.
 - When the graphics driver stops, the log holds the driver's own reason, where it gives one.
 - Android: changing the phone's text size or language while the game is in the background no longer ends the game.
-- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet.
+- At internal resolutions above 1x, pictures put together from texture tiles no longer show lines where the tiles meet, nor in windows narrower than 4:3.
 - The graphics memory SMAA and FSR used is given back soon after they are turned off, and a screenshot the graphics card has no memory for is left out instead of ending the game.
 - A key or stick held as the menu closes no longer blocks the controls for longer than a moment.
 - Full screen moved to another monitor takes that monitor's refresh rate.
@@ -45,7 +45,7 @@ Starting with 0.19.9, this is the changelog for both Toy Commander and Toy Racer
 - A mistake in a picture's drawing list, or a texture that gives two different sides where the console takes one, no longer ends the game.
 - Toy Racer: no more thin line from the middle to the right edge behind the round menus, as Toy Commander's was mended before (#9).
 - Toy Racer: choosing the online mode shows the game's own "not registered" message and goes back to the menu; it ended the game.
-- A read or write through an empty pointer in the games' own code is passed over, as on the console, and noted in the log. It ended the game.
+- A read or write through an empty pointer in the games' own code is passed over and noted in the log. It ended the game.
 - Toy Commander: Options, Graphics, Screen Borders can no longer open in its narrow layout for a picture (#6).
 - New: [help when something doesn't work](docs/troubleshooting.md).
 
