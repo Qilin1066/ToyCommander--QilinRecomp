@@ -90,7 +90,13 @@ public final class TurnipArchiveTest {
             checkPack(parent, zip("../", LIBRARY, 183, 2), false);
             checkPack(parent, zip("", LIBRARY, 183, 2, "../README.md"), false);
             checkPack(parent, zip("", LIBRARY, 183, 2, "README.md.so"), false);
-            checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE/"), false);
+            // What a pack may hold besides: never unpacked, no reason to refuse it.
+            checkPack(parent, zip("", LIBRARY, 183, 2, "LICENSE/", "LICENSE/mesa.txt", "NOTICE", "changelog.txt",
+                "Release notes (R8).md", ".DS_Store", "__MACOSX/._meta.json"), true);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "Other/" + LIBRARY), false);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "Other/meta.json"), false);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "notes/../../a.txt"), false);
+            checkPack(parent, zip("", LIBRARY, 183, 2, "..\\a.txt"), false);
             checkPack(parent, zip(LIBRARY, 62, 2), false);
             checkPack(parent, zip("../" + LIBRARY, 183, 2), false);
             checkPack(parent, zip(LIBRARY, 183, 17 * 1024), false);

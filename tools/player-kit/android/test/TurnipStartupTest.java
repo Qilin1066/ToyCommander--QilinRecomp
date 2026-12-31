@@ -20,14 +20,17 @@ final class TurnipStartupTest {
         Path folder = Files.createTempDirectory("turnip-startup");
         try {
             check(TurnipStartup.tryIt(folder), "a new driver is tried");
+            check(!TurnipStartup.works(folder), "it isn't known to work yet");
             start(folder);
             check(!TurnipStartup.tryIt(folder), "a driver that never showed a picture isn't tried again");
             picture(folder);
             check(TurnipStartup.tryIt(folder), "one that did is");
+            check(TurnipStartup.works(folder), "and it is one to go back to");
             start(folder);
+            check(TurnipStartup.works(folder), "also after a start without a picture: another ZIP chosen then keeps it");
             check(TurnipStartup.tryIt(folder), "one start without a picture doesn't cost a working driver");
             start(folder);
-            check(!TurnipStartup.tryIt(folder), "two in a row do");
+            check(!TurnipStartup.works(folder) && !TurnipStartup.tryIt(folder), "two in a row do");
             picture(folder);
             check(TurnipStartup.tryIt(folder), "a picture clears the count");
             start(folder);

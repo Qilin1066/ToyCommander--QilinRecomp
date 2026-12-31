@@ -12,6 +12,12 @@ final class TurnipStartup {
 
     private TurnipStartup() {}
 
+    // Whether the driver in this folder has shown a picture and not failed twice in a row since (tryIt): one to keep
+    // and to go back to, also when its last start was swiped away.
+    static boolean works(Path folder) {
+        return Files.isRegularFile(folder.resolve(READY)) && !(Files.exists(folder.resolve(PENDING)) && Files.exists(folder.resolve(MISSED)));
+    }
+
     // Whether the game may start with the driver in this folder. A driver that has shown a picture before gets one
     // more try: a start that is swiped away while it loads, or ended for want of memory, isn't the driver's fault.
     static boolean tryIt(Path folder) throws IOException {
